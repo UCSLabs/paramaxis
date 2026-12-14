@@ -10623,6 +10623,27 @@ mod tests {
         read(answer).unwrap();
         assert!(file.exists());
         std::fs::remove_file(&file).unwrap();
+        // Sheets that it makes are written as a PDF by the app.
+        let file = file.with_extension("pdf");
+        let path = json!({"path": file.to_str().unwrap()});
+        let answer = ask(&mut ui, "export_pdf", path.clone());
+        ui.choose("Allow");
+        assert!(read(answer).unwrap_err().contains("no sheets"));
+        let sheet = json!({"name": "Sheet", "operations": [
+            {"op": "create_sheet", "name": "Plans", "size": "A3", "as": "sheet"},
+            {"op": "place_view", "sheet": "$sheet", "view": "L1"}]});
+        read(ask(&mut ui, "edit", sheet)).unwrap();
+        for allowed in [true, false] {
+            let answer = ask(&mut ui, "export_pdf", path.clone());
+            ui.choose("Allow");
+            match allowed {
+                true => assert_eq!(read(answer).unwrap()["pages"], 1),
+                // Not over one that is there, unless told to.
+                false => assert!(read(answer).unwrap_err().contains("already there")),
+            }
+        }
+        assert!(std::fs::read(&file).unwrap().len() > 2000);
+        std::fs::remove_file(&file).unwrap();
         // It cannot swap the project for another.
         let (call, answer) = Call::new(
             json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",

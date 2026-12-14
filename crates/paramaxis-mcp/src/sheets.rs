@@ -1,0 +1,707 @@
+//! Views, what is written on them, and the sheets that they are put on.
+
+use std::collections::BTreeSet;
+
+use paramaxis_core::{
+    Category, Document, ElementId, Facing, Line2, Note, PaperSize, Part, Placed, Point2, Reference,
+    Revision, Schedule, Sheet, Transaction, ViewKind, Viewport,
+};
+use serde_json::{Map, Value as Json, json};
+
+use crate::args::Args;
+use crate::edit::Kind::{Flag, Id, Ids, Number, Numbers, Point, Points, Text};
+use crate::edit::{Field, Operation, Problem};
+use crate::read::{at, tidy};
+use crate::{Names, Outcome, Project};
+
+const PLAN: Field = (
+    "view",
+    Id,
+    "A plan, by its number as list_views gives it, or a level for its floor plan.",
+);
+const PLACED: Field = (
+    "view",
+    Id,
+    "The number of a plan, section, schedule or 3D view, or North, East, South, West, 3D or \
+     Keynotes. A level stands for its floor plan.",
+);
+const SHEET: Field = ("sheet", Id, "");
+const SHEET_FIELDS: [Field; 8] = [
+    ("size", Text, "A0 to A4, always with the long side across."),
+    ("date", Text, ""),
+    ("drawn_by", Text, ""),
+    ("checked_by", Text, ""),
+    (
+        "title_block",
+        Text,
+        "One of the project's by name, or empty for the usual one.",
+    ),
+    (
+        "revisions",
+        Numbers,
+        "The ids of all the revisions it has, besides those of clouds on its views.",
+    ),
+    ("number", Text, "Such as A101. Each sheet has its own."),
+    ("name", Text, ""),
+];
+
+pub const OPERATIONS: &[Operation] = &[
+    Operation {
+        name: "create_section",
+        about: "Adds a section through the building. It looks to the left of the line. Plans \
+                write its name before the start of the line, where a crop must leave room for it.",
+        required: &[("from", Point, ""), ("to", Point, "")],
+        optional: &[
+            ("depth", Number, "How far it sees. 10000 if left out."),
+            ("name", Text, ""),
+        ],
+    },
+    Operation {
+        name: "create_callout",
+        about: "Adds a plan of part of another at a larger scale, marked on it.",
+        required: &[
+            PLAN,
+            ("name", Text, ""),
+            ("corners", Points, "Two opposite corners of what it shows."),
+        ],
+        optional: &[("scale", Number, "Such as 20, for 1:20.")],
+    },
+    Operation {
+        name: "duplicate_view",
+        about: "Adds another plan like one there is.",
+        required: &[PLAN, ("name", Text, "")],
+        optional: &[
+            ("with_writing", Flag, "Copy its notes, tags and dimensions."),
+            (
+                "as_part",
+                Flag,
+                "It shares what is written on the first, now and later. For a plan too big for \
+                 one sheet: crop each part to what its own sheet shows.",
+            ),
+        ],
+    },
+    Operation {
+        name: "set_view",
+        about: "Changes how large a plan is drawn and how much of it is shown.",
+        required: &[PLAN],
+        optional: &[
+            ("scale", Number, "Such as 50, for 1:50."),
+            ("crop", Points, "Two opposite corners of what to show."),
+            ("cropped", Flag, "False shows everything again."),
+        ],
+    },
+    Operation {
+        name: "create_text",
+        about: "Writes a note on a plan.",
+        required: &[
+            PLAN,
+            ("at", Point, "The left end of its first line."),
+            ("text", Text, "\\n starts a new line."),
+        ],
+        optional: &[
+            (
+                "width",
+                Number,
+                "Where its lines wrap, in mm on paper. They do not if left out.",
+            ),
+            ("points_to", Point, "Draws a line from it to here."),
+        ],
+    },
+    Operation {
+        name: "create_tags",
+        about: "Labels elements on a plan with their marks, numbers or the like. Any that have \
+                a tag there already are left alone. Plans show the names and areas of rooms \
+                without one.",
+        required: &[PLAN, ("ids", Ids, "")],
+        optional: &[(
+            "offset",
+            Point,
+            "How far from the middle of each, east and north. Doors and windows have theirs \
+             just inside if left out, and others in the middle.",
+        )],
+    },
+    Operation {
+        name: "create_dimension",
+        about: "Measures between walls, grids, doors and windows that are parallel, on a plan.",
+        required: &[
+            PLAN,
+            ("ids", Ids, "Two or more, or one to measure across it."),
+            ("at", Point, "A point for the line of dimensions to pass."),
+        ],
+        optional: &[(
+            "to",
+            Text,
+            "What to measure to: centres, outside or inside faces of walls, or edges, which are \
+             both faces of walls and both sides of openings. Centres if left out, or edges \
+             for one.",
+        )],
+    },
+    Operation {
+        name: "create_schedule",
+        about: "Adds a schedule of a category, with the usual columns for it.",
+        required: &[("category", Text, ""), ("name", Text, "")],
+        optional: &[],
+    },
+    Operation {
+        name: "create_revision",
+        about: "Adds a revision to the project's list. Its id here is what sheets take; what it \
+                is called, such as P01, follows from its numbering and place in the list.",
+        required: &[("description", Text, "")],
+        optional: &[
+            ("date", Text, ""),
+            ("issued_to", Text, ""),
+            ("issued_by", Text, ""),
+            (
+                "numbering",
+                Text,
+                "Preliminary, Contractual, Numbers, Letters or another that the project has. \
+                 Preliminary if left out.",
+            ),
+            ("sheets", Ids, "Sheets to put it on."),
+        ],
+    },
+    Operation {
+        name: "create_sheet",
+        about: "Adds a drawing sheet. Anything left out is as on the last sheet, and its number \
+                is the next.",
+        required: &[("name", Text, "")],
+        optional: SHEET_FIELDS.split_at(7).0,
+    },
+    Operation {
+        name: "set_sheet",
+        about: "Changes what a sheet is called and what its title block says.",
+        required: &[SHEET],
+        optional: &SHEET_FIELDS,
+    },
+    Operation {
+        name: "place_view",
+        about: "Puts a view on a sheet, or moves one that is on it. Only schedules, the usual \
+                3D view and keynotes can be on more than one sheet. The usual title block takes \
+                up the bottom right corner.",
+        required: &[SHEET, PLACED],
+        optional: &[
+            (
+                "at",
+                Point,
+                "Where its middle is, in mm on paper from the bottom left corner of the \
+                 sheet. The middle of the sheet if left out.",
+            ),
+            (
+                "scale",
+                Number,
+                "Of an elevation, section or 3D view. 100 if left out. Plans have their own, \
+                 which set_view changes.",
+            ),
+            (
+                "number",
+                Text,
+                "Its number on the sheet. A view that has it already swaps with it.",
+            ),
+        ],
+    },
+    Operation {
+        name: "remove_view",
+        about: "Takes a view off a sheet. The view itself stays.",
+        required: &[SHEET, PLACED],
+        optional: &[],
+    },
+];
+
+/// A plan, by its own number or that of its level, or the name of the level.
+fn plan(doc: &Document, names: &Names, a: &Args<'_>) -> Result<ElementId, Problem> {
+    let given = a.need("view")?;
+    let is_name = given.as_str().is_some_and(|n| !n.starts_with('$'));
+    let id = match is_name {
+        true => a.level(doc, names, "view")?,
+        // A level makes several views, of which the first is meant here.
+        false => *a
+            .ids(doc, names, "view")?
+            .first()
+            .ok_or("\"view\" must be a single view")?,
+    };
+    if doc.view_kind(id).is_ok() {
+        return Ok(id);
+    }
+    if !doc.levels().contains(&id) {
+        return Err(
+            format!("element {id} is not a plan: list_views gives the numbers of plans").into(),
+        );
+    }
+    let plan = doc.view_of(ViewKind::FloorPlan { level: id });
+    Ok(plan.ok_or("that level has no floor plan")?)
+}
+
+fn placed(doc: &Document, names: &Names, a: &Args<'_>) -> Result<Placed, Problem> {
+    let given = a.need("view")?;
+    if let Some(name) = given.as_str().filter(|n| !n.starts_with('$')) {
+        let name = name.trim();
+        let facing = Facing::ALL.into_iter();
+        let mut facing = facing.filter(|f| f.name().eq_ignore_ascii_case(name));
+        if let Some(facing) = facing.next() {
+            return Ok(Placed::Elevation(facing));
+        }
+        if name.eq_ignore_ascii_case("3d") {
+            return Ok(Placed::Model);
+        }
+        if name.eq_ignore_ascii_case("keynotes") {
+            return Ok(Placed::Keynotes);
+        }
+        return Ok(Placed::Plan(plan(doc, names, a)?));
+    }
+    let id = a.id(doc, names, "view")?;
+    Ok(if doc.section_cut(id).is_ok() {
+        Placed::Section(id)
+    } else if doc.schedule(id).is_ok() {
+        Placed::Schedule(id)
+    } else if doc.is_named_view(id) {
+        Placed::Saved(id)
+    } else {
+        Placed::Plan(plan(doc, names, a)?)
+    })
+}
+
+fn scale(a: &Args<'_>) -> Result<Option<u32>, Problem> {
+    let Some(_) = a.get("scale") else {
+        return Ok(None);
+    };
+    let scale = a.number("scale")?;
+    match (1.0..=10_000.0).contains(&scale) && scale.fract() == 0.0 {
+        true => Ok(Some(scale as u32)),
+        false => Err("a scale is a whole number such as 100, for 1:100".into()),
+    }
+}
+
+fn corners(a: &Args<'_>, key: &str) -> Result<[Point2; 2], Problem> {
+    let points = <[Point2; 2]>::try_from(a.points(key)?);
+    Ok(points.map_err(|_| format!("{key:?} needs two points"))?)
+}
+
+/// Changes what was given of a sheet.
+fn fill(t: &Document, a: &Args<'_>, sheet: &mut Sheet) -> Result<(), Problem> {
+    for (key, field) in [
+        ("number", &mut sheet.number),
+        ("name", &mut sheet.name),
+        ("date", &mut sheet.date),
+        ("drawn_by", &mut sheet.drawn_by),
+        ("checked_by", &mut sheet.checked_by),
+    ] {
+        if let Some(text) = a.optional(key)? {
+            *field = text.trim().into();
+        }
+    }
+    if let Some(wanted) = a.optional("size")? {
+        let mut sizes = PaperSize::ALL.into_iter();
+        let size = sizes.find(|s| s.name().eq_ignore_ascii_case(wanted.trim()));
+        sheet.size = size.ok_or("\"size\" must be A0, A1, A2, A3 or A4")?;
+    }
+    if let Some(wanted) = a.optional("title_block")? {
+        let blocks = t.project().title_blocks;
+        let names: Vec<_> = blocks.into_iter().map(|b| b.name).collect();
+        sheet.title_block = match wanted.trim() {
+            "" => None,
+            wanted => Some(
+                names
+                    .iter()
+                    .find(|n| n.eq_ignore_ascii_case(wanted))
+                    .cloned()
+                    .ok_or_else(|| {
+                        format!(
+                            "there is no title block {wanted:?}. There are: {}",
+                            names.join(", ")
+                        )
+                    })?,
+            ),
+        };
+    }
+    if let Some(given) = a.numbers("revisions")? {
+        let all = t.revisions();
+        let known = |n: f64| all.all.iter().map(|r| r.id).find(|id| f64::from(*id) == n);
+        let revised = given
+            .into_iter()
+            .map(|n| known(n).ok_or_else(|| format!("there is no revision with the id {n}")));
+        sheet.revised = revised.collect::<Result<_, _>>()?;
+    }
+    Ok(())
+}
+
+/// Where the tag of something goes, a little way inside for what is in a wall.
+fn tag_place(t: &Document, view: ElementId, id: ElementId) -> Result<Point2, Problem> {
+    let middle = t.anchor(id);
+    let middle = middle.ok_or_else(|| format!("element {id} is nowhere in plan"))?;
+    let Ok(wall) = t.host_of(id).and_then(|host| t.wall_geometry(host)) else {
+        return Ok(middle);
+    };
+    let face = wall.interior_face.nearest(middle);
+    let away = Line2::new(middle, face);
+    if away.length() < 1.0 {
+        return Ok(middle);
+    }
+    let clear = 5.0 * f64::from(t.view_scale(view)?);
+    let by = 1.0 + clear / away.length();
+    Ok(Point2::new(
+        middle.x + (face.x - middle.x) * by,
+        middle.y + (face.y - middle.y) * by,
+    ))
+}
+
+fn references(t: &Document, a: &Args<'_>, ids: &[ElementId]) -> Result<Vec<Reference>, Problem> {
+    let usual = if ids.len() == 1 { "edges" } else { "centres" };
+    let to = a.optional("to")?.unwrap_or(usual);
+    let mut all = vec![];
+    for &element in ids {
+        let is_wall = t.category(element)? == Category::Walls;
+        let is_opening = t.host_of(element).is_ok();
+        let parts: &[Part] = match to.trim().to_lowercase().as_str() {
+            "centres" | "centre" | "centers" | "center" => &[Part::Centre],
+            "outside" if is_wall => &[Part::Exterior],
+            "inside" if is_wall => &[Part::Interior],
+            "edges" if is_wall => &[Part::Exterior, Part::Interior],
+            "edges" if is_opening => &[Part::Near, Part::Far],
+            "outside" | "inside" | "edges" => &[Part::Centre],
+            _ => return Err("\"to\" must be centres, outside, inside or edges".into()),
+        };
+        all.extend(parts.iter().map(|&part| Reference { element, part }));
+    }
+    Ok(all)
+}
+
+pub fn run(
+    t: &mut Transaction<'_>,
+    names: &Names,
+    op: &str,
+    a: &Args<'_>,
+) -> Result<Vec<ElementId>, Problem> {
+    let one = |id| Ok(vec![id]);
+    match op {
+        "create_section" => {
+            let line = Line2::new(a.point("from")?, a.point("to")?);
+            let id = t.create_section(line, a.number_or("depth", 10_000.0)?)?;
+            if let Some(name) = a.optional("name")? {
+                t.rename(id, name)?;
+            }
+            one(id)
+        }
+        "create_callout" => {
+            let of = plan(t, names, a)?;
+            let id = t.create_callout(of, a.text("name")?, corners(a, "corners")?)?;
+            if let Some(scale) = scale(a)? {
+                t.set_view_scale(id, scale)?;
+            }
+            one(id)
+        }
+        "duplicate_view" => {
+            let (of, name) = (plan(t, names, a)?, a.text("name")?);
+            one(match a.flag("as_part")? {
+                true => t.create_part(of, name)?,
+                false => t.duplicate_view(of, name, a.flag("with_writing")?)?,
+            })
+        }
+        "set_view" => {
+            let view = plan(t, names, a)?;
+            if let Some(scale) = scale(a)? {
+                t.set_view_scale(view, scale)?;
+            }
+            if a.get("crop").is_some() {
+                t.set_crop(view, Some(corners(a, "crop")?))?;
+            }
+            if a.get("cropped").is_some() {
+                t.set_crop_off(view, !a.flag("cropped")?)?;
+            }
+            Ok(vec![])
+        }
+        "create_text" => {
+            let view = plan(t, names, a)?;
+            let mut note = Note::new(a.point("at")?, a.text("text")?.trim());
+            if a.get("width").is_some() {
+                note.width = Some(a.number("width")?);
+            }
+            if a.get("points_to").is_some() {
+                note.leader = vec![a.point("points_to")?];
+            }
+            one(t.create_note(view, note)?)
+        }
+        "create_tags" => {
+            let view = plan(t, names, a)?;
+            let mut tagged: BTreeSet<_> = t.tagged(view).into_iter().collect();
+            let by = a.get("offset").map(|_| a.point("offset")).transpose()?;
+            let mut made = vec![];
+            for id in a.ids(t, names, "ids")? {
+                if !tagged.insert(id) {
+                    continue;
+                }
+                let at = match (by, t.anchor(id)) {
+                    (Some(by), Some(middle)) => Point2::new(middle.x + by.x, middle.y + by.y),
+                    _ => tag_place(t, view, id)?,
+                };
+                made.push(t.create_tag(view, id, at, by.is_some())?);
+            }
+            Ok(made)
+        }
+        "create_dimension" => {
+            let view = plan(t, names, a)?;
+            let ids = a.ids(t, names, "ids")?;
+            let between = references(t, a, &ids)?;
+            one(t.create_dimension(view, between, a.point("at")?)?)
+        }
+        "create_schedule" => {
+            let category = a.category("category")?.ok_or("\"category\" is missing")?;
+            one(t.create_schedule(Schedule {
+                name: a.text("name")?.into(),
+                ..Schedule::standard(category)
+            })?)
+        }
+        "create_revision" => {
+            let mut all = t.revisions();
+            let wanted = a.optional("numbering")?.unwrap_or("Preliminary");
+            let mut numberings = all.numberings.iter();
+            let numbering = numberings.find(|n| n.name.eq_ignore_ascii_case(wanted));
+            let numbering = numbering.ok_or_else(|| {
+                let names: Vec<_> = all.numberings.iter().map(|n| n.name.as_str()).collect();
+                format!(
+                    "there is no numbering {wanted:?}. There are: {}",
+                    names.join(", ")
+                )
+            })?;
+            let text = |key| Ok::<_, String>(a.optional(key)?.unwrap_or_default().trim().into());
+            let id = all.all.iter().map(|r| r.id).max().unwrap_or(0) + 1;
+            let revision = Revision {
+                id,
+                numbering: Some(numbering.name.clone()),
+                date: text("date")?,
+                description: text("description")?,
+                issued_to: text("issued_to")?,
+                issued_by: text("issued_by")?,
+                ..Revision::default()
+            };
+            all.all.push(revision);
+            t.set_revisions(all, &[])?;
+            if a.get("sheets").is_some() {
+                for sheet in a.ids(t, names, "sheets")? {
+                    let mut changed = t.sheet(sheet)?.clone();
+                    changed.revised.insert(id);
+                    t.set_sheet(sheet, changed)?;
+                }
+            }
+            // It is no element, and list_views gives its id.
+            Ok(vec![])
+        }
+        "create_sheet" => {
+            let last = t.sheets().last().and_then(|id| t.sheet(*id).ok()).cloned();
+            let mut sheet = Sheet {
+                number: t.next_sheet_number(),
+                viewports: vec![],
+                revisions: String::new(),
+                revised: BTreeSet::new(),
+                ..last.unwrap_or_default()
+            };
+            fill(t, a, &mut sheet)?;
+            one(t.create_sheet(sheet)?)
+        }
+        "set_sheet" => {
+            let id = a.id(t, names, "sheet")?;
+            let mut sheet = t.sheet(id)?.clone();
+            fill(t, a, &mut sheet)?;
+            t.set_sheet(id, sheet)?;
+            Ok(vec![])
+        }
+        "place_view" => {
+            let id = a.id(t, names, "sheet")?;
+            let mut sheet = t.sheet(id)?.clone();
+            let view = placed(t, names, a)?;
+            if let Some(other) = t.sheet_of(view).filter(|other| *other != id) {
+                let other = &t.sheet(other)?.number;
+                return Err(format!("that view is on sheet {other} already").into());
+            }
+            let scale = scale(a)?;
+            if scale.is_some() && !view.is_scaled_here() {
+                return Err(
+                    "that has no scale of its own on a sheet: set_view changes that of a plan"
+                        .into(),
+                );
+            }
+            let found = sheet.viewports.iter().position(|v| v.view == view);
+            let i = found.unwrap_or_else(|| {
+                let (w, h) = sheet.size.size();
+                sheet.viewports.push(Viewport {
+                    view,
+                    at: Point2::new(w / 2.0, h / 2.0),
+                    scale: 100,
+                });
+                sheet.viewports.len() - 1
+            });
+            let viewport = &mut sheet.viewports[i];
+            if a.get("at").is_some() {
+                viewport.at = a.point("at")?;
+            }
+            viewport.scale = scale.unwrap_or(viewport.scale);
+            if let Some(number) = a.optional("number")? {
+                if sheet.number_of(view).is_none() {
+                    return Err("tables have no number on a sheet".into());
+                }
+                sheet.renumber(view, number);
+            }
+            t.set_sheet(id, sheet)?;
+            Ok(vec![])
+        }
+        "remove_view" => {
+            let id = a.id(t, names, "sheet")?;
+            let mut sheet = t.sheet(id)?.clone();
+            let view = placed(t, names, a)?;
+            let before = sheet.viewports.len();
+            sheet.viewports.retain(|v| v.view != view);
+            if sheet.viewports.len() == before {
+                return Err("that view is not on that sheet".into());
+            }
+            t.set_sheet(id, sheet)?;
+            Ok(vec![])
+        }
+        _ => Err("there is no such operation".into()),
+    }
+}
+
+fn number_of(view: Placed) -> Json {
+    match view {
+        Placed::Plan(id) | Placed::Section(id) | Placed::Schedule(id) | Placed::Saved(id) => {
+            json!(id.number())
+        }
+        Placed::Elevation(facing) => json!(facing.name()),
+        Placed::Model => json!("3D"),
+        Placed::Keynotes => json!("Keynotes"),
+    }
+}
+
+/// Every view and sheet.
+pub fn views(project: &mut Project) -> Outcome {
+    let doc = &project.doc;
+    let name = |id| doc.name(id).unwrap_or_default().to_string();
+    let about = |view: Placed| {
+        let mut out = Map::new();
+        out.insert("view".into(), number_of(view));
+        if let Some(place) = doc.place_on_sheet(view) {
+            out.insert("on_sheet".into(), json!(place));
+        }
+        out
+    };
+    let plans = doc.views().into_iter().map(|(id, kind)| {
+        let mut out = about(Placed::Plan(id));
+        let said = match kind {
+            ViewKind::FloorPlan { .. } => "floor plan",
+            ViewKind::CeilingPlan { .. } => "ceiling plan",
+            ViewKind::AreaPlan { .. } => "area plan",
+        };
+        out.insert("kind".into(), json!(said));
+        out.insert("name".into(), json!(name(id)));
+        out.insert("level".into(), json!(name(kind.level())));
+        out.insert("scale".into(), json!(doc.view_scale(id).ok()));
+        if let Some([low, high]) = doc.crop(id) {
+            out.insert("crop".into(), json!([at(low), at(high)]));
+        }
+        let whole = doc.whole_view(id);
+        if whole != id {
+            out.insert("part_of".into(), json!(whole.number()));
+        }
+        Json::Object(out)
+    });
+    let sections = doc.sections().into_iter().map(|id| {
+        let mut out = about(Placed::Section(id));
+        out.insert("name".into(), json!(name(id)));
+        if let Ok((line, depth)) = doc.section_cut(id) {
+            out.insert("from".into(), at(line.start));
+            out.insert("to".into(), at(line.end));
+            out.insert("depth".into(), tidy(depth));
+        }
+        Json::Object(out)
+    });
+    let named = |view, id| {
+        let mut out = about(view);
+        out.insert("name".into(), json!(name(id)));
+        Json::Object(out)
+    };
+    let elevations = Facing::ALL.into_iter();
+    let elevations = elevations.map(|f| Json::Object(about(Placed::Elevation(f))));
+    let saved = doc.named_views().into_iter();
+    let schedules = doc.schedules().into_iter();
+    let sheets = doc.sheets().into_iter().filter_map(|id| {
+        let sheet = doc.sheet(id).ok()?;
+        let (w, h) = sheet.size.size();
+        let views = sheet.viewports.iter().map(|v| {
+            let mut out = Map::new();
+            out.insert("view".into(), number_of(v.view));
+            out.insert("at".into(), at(v.at));
+            if let Some(number) = sheet.number_of(v.view) {
+                out.insert("number".into(), json!(number));
+            }
+            if v.view.is_scaled_here() {
+                out.insert("scale".into(), json!(v.scale));
+            }
+            Json::Object(out)
+        });
+        let revisions = doc
+            .sheet_revisions(sheet)
+            .into_iter()
+            .map(|r| json!({"number": r.number, "date": r.date, "description": r.description}));
+        Some(json!({
+            "sheet": id.number(), "number": sheet.number, "name": sheet.name,
+            "size": sheet.size.name(), "paper": [w, h],
+            "date": sheet.date, "drawn_by": sheet.drawn_by, "checked_by": sheet.checked_by,
+            "title_block": sheet.title_block,
+            "views": views.collect::<Vec<_>>(),
+            "revisions": revisions.collect::<Vec<_>>(),
+        }))
+    });
+    let revisions = doc.revisions();
+    let revisions = revisions.all.iter().map(|r| {
+        json!({"id": r.id, "numbering": r.numbering, "date": r.date,
+               "description": r.description, "issued": r.issued})
+    });
+    let walls = project.model.walls().values();
+    let ends = walls.flat_map(|w| {
+        let g = &w.geometry;
+        [g.exterior_face, g.interior_face].map(|f| [f.start, f.end])
+    });
+    let ends: Vec<_> = ends.flatten().collect();
+    let reach = |of: fn(&Point2) -> f64| {
+        let all = ends.iter().map(of);
+        (
+            all.clone().fold(f64::MAX, f64::min),
+            all.fold(f64::MIN, f64::max),
+        )
+    };
+    let (x, y) = (reach(|p| p.x), reach(|p| p.y));
+    let walls =
+        (!ends.is_empty()).then(|| json!([at(Point2::new(x.0, y.0)), at(Point2::new(x.1, y.1))]));
+    let blocks = doc.project().title_blocks.into_iter().map(|b| b.name);
+    Ok(json!({
+        "walls_reach": walls,
+        "plans": plans.collect::<Vec<_>>(),
+        "sections": sections.collect::<Vec<_>>(),
+        "elevations": elevations.collect::<Vec<_>>(),
+        "views_3d": saved.map(|id| named(Placed::Saved(id), id)).collect::<Vec<_>>(),
+        "schedules": schedules.map(|id| named(Placed::Schedule(id), id)).collect::<Vec<_>>(),
+        "sheets": sheets.collect::<Vec<_>>(),
+        "revisions": revisions.collect::<Vec<_>>(),
+        "title_blocks": blocks.collect::<Vec<_>>(),
+    }))
+}
+
+/// The sheets asked for by their numbers on paper or their own, or all.
+pub fn chosen(doc: &Document, a: &Args<'_>) -> Result<Vec<ElementId>, String> {
+    let all = doc.sheets();
+    if all.is_empty() {
+        return Err("there are no sheets: create_sheet, an operation of edit, makes one".into());
+    }
+    let Some(given) = a.get("sheets") else {
+        return Ok(all);
+    };
+    let given = given.as_array().filter(|g| !g.is_empty());
+    let given = given.ok_or("\"sheets\" must be a list of sheets")?;
+    let found = given.iter().map(|wanted| {
+        let is = |id: &&ElementId| match wanted.as_str() {
+            Some(number) => doc.sheet(**id).is_ok_and(|s| s.number == number),
+            None => wanted.as_u64() == Some(id.number()),
+        };
+        let found = all.iter().find(is).copied();
+        found.ok_or_else(|| format!("there is no sheet {wanted}"))
+    });
+    found.collect()
+}

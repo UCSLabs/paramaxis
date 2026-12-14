@@ -6,6 +6,7 @@ mod args;
 mod edit;
 pub mod live;
 mod read;
+mod sheets;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -26,7 +27,8 @@ const INSTRUCTIONS: &str = "\
 Reads and edits building models. Start with open_project or new_project, then \
 overview. Lengths and coordinates are in millimetres, x east, y north and z up; \
 areas are in m², volumes in m³ and angles in degrees, anticlockwise from east. \
-Elements are known by number. All changes go through edit, which takes a list of \
+Elements are known by number. Drawings are made with edit too, and list_views \
+gives the views and sheets that there are. All changes go through edit, which takes a list of \
 operations and does all of them or none. Nothing is written to disk until \
 save_project or export_ifc. The desktop app does not see changes until the file \
 is saved and opened there again.";
@@ -36,7 +38,8 @@ Reads and edits the building model that is open in Paramaxis, while the person \
 using it watches and works on it too. Start with overview, and get_selection to \
 see what they have picked. Lengths and coordinates are in millimetres, x east, y \
 north and z up; areas are in m², volumes in m³ and angles in degrees, anticlockwise \
-from east. Elements are known by number. All changes go through edit, which takes a \
+from east. Elements are known by number. Drawings are made with edit too, and list_views \
+gives the views and sheets that there are. All changes go through edit, which takes a \
 list of operations and does all of them or none. They show at once, and the person \
 can undo them. undo also takes back what the person did, so use it only for your own \
 last change. Saving and exporting ask the person first.";
@@ -44,7 +47,7 @@ last change. Saving and exporting ask the person first.";
 /// Tools that only make sense with nobody at the app.
 const ALONE: [&str; 2] = ["new_project", "open_project"];
 /// And those that need them to be there.
-const TOGETHER: [&str; 2] = ["get_selection", "select_elements"];
+const TOGETHER: [&str; 3] = ["get_selection", "select_elements", "export_pdf"];
 
 type Outcome = Result<Json, String>;
 
@@ -130,12 +133,49 @@ pub fn wants(line: &str) -> Wants {
     match message["params"]["name"].as_str() {
         Some("edit" | "undo" | "redo") => Wants::Change,
         Some("save_project") => Wants::Ask(Question::Save),
-        Some("export_ifc" | "export_gbxml") => {
+        Some("export_ifc" | "export_gbxml" | "export_pdf") => {
             let path = given["path"].as_str().unwrap_or_default();
             Wants::Ask(Question::Export(path.into()))
         }
         _ => Wants::Read,
     }
+}
+
+/// Sheets for the app to write as a PDF.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pdf {
+    pub path: PathBuf,
+    pub sheets: Vec<ElementId>,
+}
+
+/// What to write if a message is for a PDF, or why it cannot be.
+pub fn pdf(line: &str, doc: &Document) -> Option<Result<Pdf, String>> {
+    let message: Json = serde_json::from_str(line).ok()?;
+    if message["params"]["name"] != "export_pdf" {
+        return None;
+    }
+    let read = || {
+        let given = message["params"]["arguments"].as_object();
+        let args = Args::new(given.ok_or("the arguments must be an object")?);
+        args.check(|key| ["path", "overwrite", "sheets"].contains(&key))?;
+        let path = PathBuf::from(args.text("path")?);
+        if !has_extension(&path, "pdf") {
+            return Err("sheets are written to .pdf files".into());
+        }
+        if path.exists() && !args.flag("overwrite")? {
+            return Err(already_there(&path));
+        }
+        let sheets = sheets::chosen(doc, &args)?;
+        Ok(Pdf { path, sheets })
+    };
+    Some(read())
+}
+
+fn already_there(path: &Path) -> String {
+    format!(
+        "{} is already there: set overwrite if the user agrees to replace it",
+        path.display()
+    )
 }
 
 /// The answer to a call of a tool that the app has dealt with itself.
@@ -163,13 +203,13 @@ fn written(path: &Path) -> Option<SystemTime> {
 }
 
 /// Replaces a file in one step, so that a failure leaves the old one whole.
-fn write(path: &Path, text: &str) -> Result<(), String> {
+pub fn write(path: &Path, contents: &[u8]) -> Result<(), String> {
     let mut name = path.file_name().unwrap_or_default().to_owned();
     name.push(format!(".{}.tmp", std::process::id()));
     let temporary = path.with_file_name(name);
     let done = fs::File::create(&temporary)
         .and_then(|mut file| {
-            file.write_all(text.as_bytes())?;
+            file.write_all(contents)?;
             file.sync_all()
         })
         .and_then(|()| fs::rename(&temporary, path));
@@ -319,7 +359,10 @@ impl Server {
             }
             "save_project" => self.save(&args),
             "export_ifc" | "export_gbxml" => self.export(&args, name == "export_gbxml"),
+            // Only the app can draw.
+            "export_pdf" => Err("open the project in the app to make PDFs".into()),
             "overview" => read::overview(self.project()?),
+            "list_views" => sheets::views(self.project()?),
             "list_elements" => read::list(self.project()?, &args),
             "get_elements" => read::get(self.project()?, &args),
             "list_types" => read::types(self.project()?, &args),
@@ -404,10 +447,7 @@ impl Server {
         }
         if !overwrite && path.exists() {
             if project.path.as_ref() != Some(&path) {
-                return Err(format!(
-                    "{} is already there: set overwrite if the user agrees to replace it",
-                    path.display()
-                ));
+                return Err(already_there(&path));
             }
             if written(&path) != project.written {
                 return Err(
@@ -418,7 +458,7 @@ impl Server {
                 );
             }
         }
-        write(&path, &project.doc.to_file())?;
+        write(&path, project.doc.to_file().as_bytes())?;
         project.saved = project.doc.state();
         project.written = written(&path);
         project.path = Some(path.clone());
@@ -436,10 +476,7 @@ impl Server {
             return Err("IFC models are saved as .ifc files".into());
         }
         if path.exists() && !overwrite {
-            return Err(format!(
-                "{} is already there: set overwrite if the user agrees to replace it",
-                path.display()
-            ));
+            return Err(already_there(&path));
         }
         let name = path.file_stem().unwrap_or_default().to_string_lossy();
         let text = match energy {
@@ -475,7 +512,7 @@ impl Server {
                 write_ifc(doc, &model, &name, &when)
             }
         };
-        write(&path, &text)?;
+        write(&path, text.as_bytes())?;
         Ok(json!({"exported": path.display().to_string()}))
     }
 }
@@ -560,6 +597,29 @@ fn tools() -> Vec<Json> {
             "Describes the open project: levels with their elevations, how many elements \
              there are of each category, its schedules, the families that can be loaded, and \
              whether there are unsaved changes.",
+            true,
+            json!({}),
+            &[],
+        ),
+        tool(
+            "export_pdf",
+            "Writes sheets as a PDF, one to a page at their true size.",
+            false,
+            json!({
+                "path": text("Full path, ending in .pdf."),
+                "overwrite": overwrite,
+                "sheets": {
+                    "type": "array", "items": {"type": ["string", "integer"]},
+                    "description": "Such as \"A101\", in the order wanted. All if left out.",
+                },
+            }),
+            &["path"],
+        ),
+        tool(
+            "list_views",
+            "The plans, sections, elevations, 3D views and schedules, the sheets with what is \
+             on them, and the revisions. Also how far the walls reach, to work out what fits: \
+             a building 20 m wide is 200 mm on paper at 1:100.",
             true,
             json!({}),
             &[],

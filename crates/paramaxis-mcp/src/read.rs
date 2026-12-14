@@ -19,7 +19,7 @@ pub fn tidy(v: f64) -> Json {
     }
 }
 
-fn at(p: paramaxis_core::Point2) -> Json {
+pub fn at(p: paramaxis_core::Point2) -> Json {
     json!([tidy(p.x), tidy(p.y)])
 }
 

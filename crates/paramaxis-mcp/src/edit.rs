@@ -12,11 +12,11 @@ use paramaxis_core::{
 use serde_json::{Map, Value as Json, json};
 
 use crate::args::{self, Args, id_schema, point_schema};
-use crate::{Names, Outcome, Project};
+use crate::{Names, Outcome, Project, sheets};
 
 /// What something in an operation must look like.
 #[derive(Clone, Copy)]
-enum Kind {
+pub enum Kind {
     Id,
     Ids,
     Text,
@@ -33,13 +33,13 @@ enum Kind {
     Anything,
 }
 
-type Field = (&'static str, Kind, &'static str);
+pub type Field = (&'static str, Kind, &'static str);
 
-struct Operation {
-    name: &'static str,
-    about: &'static str,
-    required: &'static [Field],
-    optional: &'static [Field],
+pub struct Operation {
+    pub name: &'static str,
+    pub about: &'static str,
+    pub required: &'static [Field],
+    pub optional: &'static [Field],
 }
 
 use Kind::{Anything, Flag, Id, Ids, Layers, Lines, Number, Numbers, Point, Points, Slopes, Text};
@@ -850,6 +850,11 @@ const OPERATIONS: &[Operation] = &[
     },
 ];
 
+/// Every operation there is.
+fn all_operations() -> impl Iterator<Item = &'static Operation> {
+    OPERATIONS.iter().chain(sheets::OPERATIONS)
+}
+
 /// What an operation can be.
 pub fn schema() -> Json {
     let field = |(_, kind, about): &Field| {
@@ -887,7 +892,7 @@ pub fn schema() -> Json {
         }
         schema
     };
-    let all = OPERATIONS.iter().map(|o| {
+    let all = all_operations().map(|o| {
         let mut properties = Map::new();
         properties.insert("op".into(), json!({"const": o.name}));
         for f in o.required.iter().chain(o.optional) {
@@ -950,7 +955,7 @@ fn apply(
         let args = Args::new(map);
         let op = args.text("op").map_err(|e| at_operation(i, "?", &e))?;
         let wrong = |e: String| at_operation(i, op, &e);
-        let known = OPERATIONS.iter().find(|o| o.name == op);
+        let known = all_operations().find(|o| o.name == op);
         let known = known.ok_or_else(|| wrong("there is no such operation".into()))?;
         let fields = || known.required.iter().chain(known.optional);
         args.check(|key| key == "op" || key == "as" || fields().any(|f| f.0 == key))
@@ -969,7 +974,7 @@ fn apply(
 }
 
 /// Something wrong, as words.
-struct Problem(String);
+pub struct Problem(pub String);
 
 impl From<String> for Problem {
     fn from(why: String) -> Self {
@@ -1729,7 +1734,7 @@ fn run(
             t.set_project(info)?;
             Ok(vec![])
         }
-        _ => Err("there is no such operation".into()),
+        _ => sheets::run(t, names, op, a),
     }
 }
 

@@ -8,12 +8,12 @@ use iced::widget::{column, row, space, text};
 use iced::{Element, Fill, Task};
 use paramaxis_core::Document;
 use paramaxis_mcp::live::{self, Call};
-use paramaxis_mcp::{Open, Question, Server, Wants, result_of, wants};
+use paramaxis_mcp::{Open, Question, Server, Wants, pdf, result_of, wants, write};
 use serde_json::json;
 
 use crate::app::{App, Message as AppMessage};
 use crate::dialog;
-use crate::files;
+use crate::{files, sheet};
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -43,10 +43,9 @@ impl Assistant {
         let (question, _) = self.question.as_ref()?;
         let asks = match question {
             Question::Save => "An assistant wants to save this project.".into(),
-            Question::Export(path) => format!(
-                "An assistant wants to write the model to a file:\n{}",
-                path.display()
-            ),
+            Question::Export(path) => {
+                format!("An assistant wants to write to a file:\n{}", path.display())
+            }
         };
         let card = column![
             dialog::title("An Assistant Asks", None, None),
@@ -212,7 +211,20 @@ impl App {
                 task.map(AppMessage::File)
             }
             Question::Export(_) => {
-                let answer = self.serve(&call.line);
+                self.apply_drafts();
+                let answer = match pdf(&call.line, &self.doc) {
+                    Some(wanted) => {
+                        let outcome = wanted.and_then(|wanted| {
+                            let pages =
+                                sheet::pdf(&self.doc, &self.model, &self.scene, &wanted.sheets);
+                            write(&wanted.path, &pages)?;
+                            let path = wanted.path.display().to_string();
+                            Ok(json!({"exported": path, "pages": wanted.sheets.len()}))
+                        });
+                        result_of(&call.line, outcome)
+                    }
+                    None => self.serve(&call.line),
+                };
                 call.answer(answer);
                 Task::none()
             }

@@ -747,3 +747,164 @@ fn rooflights_are_cut_in_one_roof() {
     let made = edit(&mut server, build(1000.0)).unwrap();
     assert_eq!(made["results"][1]["ids"].as_array().unwrap().len(), 1);
 }
+
+#[test]
+fn a_set_of_drawings_can_be_made() {
+    let mut server = opened();
+    let door = type_like(&mut server, "Doors", "Single");
+    let made = edit(
+        &mut server,
+        json!([
+            {"op": "create_walls", "level": "L1", "as": "south", "points": [[8000, 0], [0, 0]]},
+            {"op": "create_walls", "level": "L1", "as": "west", "points": [[0, 0], [0, 6000]]},
+            {"op": "create_walls", "level": "L1", "as": "east",
+             "points": [[0, 6000], [8000, 6000], [8000, 0]]},
+            {"op": "create_openings", "wall": "$south", "type": door, "at": [[4000, 0]], "as": "door"},
+            {"op": "create_room", "level": "L1", "at": [4000, 3000], "as": "room"},
+            {"op": "create_section", "from": [-2000, 3000], "to": [10000, 3000], "as": "cut",
+             "name": "Section A"},
+            {"op": "set_view", "view": "L1", "scale": 50, "crop": [[-2000, -2000], [10000, 8000]]},
+            {"op": "create_callout", "view": "L1", "name": "Door", "scale": 10, "as": "detail",
+             "corners": [[3000, -500], [5000, 500]]},
+            {"op": "create_text", "view": "L1", "at": [1000, 2000], "text": "Check on site",
+             "points_to": [4000, 100], "width": 40},
+            {"op": "create_tags", "view": "L1", "ids": ["$door", "$room"], "as": "tags"},
+            {"op": "create_dimension", "view": "L1", "ids": ["$west", "$east"], "to": "outside",
+             "at": [4000, -1500]},
+            {"op": "create_dimension", "view": "L1", "ids": "$door", "at": [4000, -1000]},
+            {"op": "create_schedule", "category": "Doors", "name": "Doors on L1", "as": "table"},
+            {"op": "create_sheet", "name": "Ground floor", "size": "a2", "drawn_by": "MB",
+             "as": "sheet"},
+            {"op": "place_view", "sheet": "$sheet", "view": "L1", "at": [200, 250]},
+            {"op": "place_view", "sheet": "$sheet", "view": "$cut", "scale": 50, "at": [450, 300]},
+            {"op": "place_view", "sheet": "$sheet", "view": "North", "number": "1"},
+            {"op": "place_view", "sheet": "$sheet", "view": "$table"},
+            {"op": "create_sheet", "name": "Details", "as": "second"},
+            {"op": "place_view", "sheet": "$second", "view": "$detail"},
+            {"op": "create_revision", "description": "First issue", "date": "14/12/26",
+             "sheets": ["$sheet", "$second"]},
+        ]),
+    )
+    .unwrap();
+    let made = |i: usize| made["results"][i]["ids"][0].clone();
+    assert!(made(9).is_number() && made(11).is_number());
+
+    let views = call(&mut server, "list_views", json!({})).unwrap();
+    assert_eq!(views["walls_reach"], json!([[-100, -100], [8100, 6100]]));
+    let sheets = &views["sheets"];
+    assert_eq!(
+        (&sheets[0]["number"], &sheets[0]["size"]),
+        (&json!("A101"), &json!("A2"))
+    );
+    // The next one is like it.
+    assert_eq!(sheets[1]["number"], "A102");
+    assert_eq!(
+        (&sheets[1]["size"], &sheets[1]["drawn_by"]),
+        (&json!("A2"), &json!("MB"))
+    );
+    for sheet in [&sheets[0], &sheets[1]] {
+        let first = json!([{"number": "P01", "date": "14/12/26", "description": "First issue"}]);
+        assert_eq!(sheet["revisions"], first);
+    }
+    let on = |i: usize| sheets[0]["views"][i].clone();
+    assert_eq!(
+        (&on(0)["at"], &on(0)["number"]),
+        (&json!([200, 250]), &json!("3"))
+    );
+    assert_eq!(on(1)["view"], made(5));
+    assert_eq!(on(1)["scale"], 50);
+    assert_eq!(
+        (&on(2)["view"], &on(2)["number"]),
+        (&json!("North"), &json!("1"))
+    );
+    assert_eq!(on(3)["number"], Json::Null);
+    assert_eq!(views["sections"][0]["on_sheet"], "2 / A101");
+    assert_eq!(views["sections"][0]["name"], "Section A");
+    let plan = views["plans"].as_array().unwrap().iter();
+    let plan = plan
+        .clone()
+        .find(|p| p["name"] == "L1" && p["kind"] == "floor plan")
+        .unwrap();
+    assert_eq!(plan["scale"], 50);
+    assert_eq!(plan["crop"], json!([[-2000, -2000], [10000, 8000]]));
+
+    // Moving one keeps what is not mentioned, and nothing is tagged twice.
+    let (sheet, cut) = (made(13), made(5));
+    let again = edit(
+        &mut server,
+        json!([
+            {"op": "place_view", "sheet": sheet, "view": cut, "at": [300, 100]},
+            {"op": "remove_view", "sheet": sheet, "view": "north"},
+            {"op": "set_sheet", "sheet": sheet, "revisions": [], "number": "X1"},
+            {"op": "create_tags", "view": "L1", "ids": made(3)},
+        ]),
+    );
+    assert_eq!(again.unwrap()["results"][3]["ids"], json!([]));
+    let views = call(&mut server, "list_views", json!({})).unwrap();
+    let sheet_now = &views["sheets"][1];
+    assert_eq!(sheet_now["number"], "X1");
+    assert_eq!(sheet_now["revisions"], json!([]));
+    assert_eq!(sheet_now["views"].as_array().unwrap().len(), 3);
+    let moved = &sheet_now["views"][1];
+    assert_eq!(
+        (&moved["at"], &moved["scale"]),
+        (&json!([300, 100]), &json!(50))
+    );
+
+    for (operation, why) in [
+        (
+            json!({"op": "place_view", "sheet": made(18), "view": "L1"}),
+            "on sheet X1 already",
+        ),
+        (
+            json!({"op": "place_view", "sheet": sheet, "view": "L1", "scale": 20}),
+            "set_view",
+        ),
+        (
+            json!({"op": "place_view", "sheet": sheet, "view": "Attic"}),
+            "there is no level",
+        ),
+        (
+            json!({"op": "place_view", "sheet": sheet, "view": "$nothing"}),
+            "must be",
+        ),
+        (
+            json!({"op": "remove_view", "sheet": sheet, "view": "North"}),
+            "not on that sheet",
+        ),
+        (
+            json!({"op": "set_sheet", "sheet": sheet, "number": "A102"}),
+            "A102",
+        ),
+        (
+            json!({"op": "set_sheet", "sheet": sheet, "size": "B1"}),
+            "A0, A1",
+        ),
+        (
+            json!({"op": "set_sheet", "sheet": sheet, "revisions": [9]}),
+            "no revision",
+        ),
+        (
+            json!({"op": "set_sheet", "sheet": sheet, "title_block": "Ours"}),
+            "no title block",
+        ),
+        (
+            json!({"op": "set_view", "view": sheet, "scale": 50}),
+            "not a plan",
+        ),
+        (
+            json!({"op": "set_view", "view": "L1", "scale": 0.5}),
+            "whole number",
+        ),
+        (
+            json!({"op": "create_dimension", "view": "L1", "ids": made(4), "at": [0, 0]}),
+            "parallel",
+        ),
+    ] {
+        let problem = edit(&mut server, json!([operation])).unwrap_err();
+        assert!(problem.contains(why), "{operation}: {problem}");
+    }
+    // Only the app draws, so there is no tool for it here.
+    let list = server.handle(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#);
+    assert!(!list.unwrap().contains("export_pdf"));
+}

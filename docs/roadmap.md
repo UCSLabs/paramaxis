@@ -169,6 +169,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 158. Matchlines, and references to the sheets of other views (8.6, 9.11)
 159. Numbers of the views on a sheet, quoted by sections, callouts and references (8.6, 9.11)
 160. Bold, italic and underlined words and lists in text notes (9.7)
+161. Assistants making views, notes, tags, dimensions, schedules, revisions and sheets, and PDFs of them
 
 Cloud features are excluded, as in the spec (21).
 
@@ -383,7 +384,9 @@ Cloud features are excluded, as in the spec (21).
   schedules and annotations. They export IFC but not drawings, and neither does the command
   line, as drawings are made by the app. With several windows open to assistants, they reach
   the one opened last. Undo does not tell an assistant's changes from the person's. It has been
-  driven by tests and by hand with the real app on macOS, not yet by an assistant.
+  driven by tests and by hand with the real app on macOS, not yet by an assistant. It writes notes, tags
+  and dimensions on plans only, all in one look, and cannot make clouds, matchlines, guide
+  grids or title blocks, or see a picture of what it has drawn. PDFs need the app to be open.
 - Phases have the usual seven filters and fixed colours for what they single out,
   with no way to make others. Categories with no status of their own in
   IFC, such as furniture and services, are written without one, and a file read back has two phases whatever it came from. Separation lines, grids and annotation have no phase.
