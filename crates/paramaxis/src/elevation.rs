@@ -109,7 +109,7 @@ pub enum Message {
     CalloutTo(ElementId, [Point2; 2], Transform),
     /// It was let go.
     CalloutMoved,
-    /// A double click on one.
+    /// A double click on one, or on what refers to another view.
     Opened(ElementId),
     /// An edge of the frame is being dragged, in a view.
     CropTo([Point2; 2], Transform),
@@ -219,6 +219,8 @@ pub struct Elevation {
     crop: Option<(f64, f64)>,
     /// Opposite corners of the only part to show, if it is cut off.
     pub frame: Option<[Point2; 2]>,
+    /// Those of its marks that stand for other views.
+    referring: BTreeSet<ElementId>,
     /// Whether the edges of that are left out.
     pub hides_frame: bool,
     /// Which parts of it other views enlarge, and the one that was clicked.
@@ -299,6 +301,7 @@ impl Elevation {
             steps: vec![],
             crop: None,
             frame: None,
+            referring: BTreeSet::new(),
             hides_frame: false,
             callouts: vec![],
             chosen: None,
@@ -518,6 +521,15 @@ impl Elevation {
         let marks = marks.into_iter().flatten();
         let marks = marks.map(|(id, written)| (id, Mark::new(doc, written)));
         self.marks = marks.collect();
+        let refers = |id: &ElementId| {
+            let draft = doc.draft(*id);
+            matches!(
+                draft,
+                Some(paramaxis_core::Draft::Reference { to: Some(_), .. })
+            )
+        };
+        let referring = self.marks.iter().map(|(id, _)| *id);
+        self.referring = referring.filter(refers).collect();
         if doc.paints(&upright)
             && let Ok(look) = doc.upright_look(&upright, model)
         {
@@ -1517,6 +1529,12 @@ impl canvas::Program<Message> for Overlay<'_> {
                 state.last = (!is_double).then_some((now, at));
                 let callout = self.callout_at(at, size).map(|c| c.id);
                 if let Some(id) = callout.filter(|_| is_double) {
+                    return publish(Message::Opened(id)).map(canvas::Action::and_capture);
+                }
+                if is_double
+                    && let Some(id) = self.pick(at, size)
+                    && self.elevation.referring.contains(&id)
+                {
                     return publish(Message::Opened(id)).map(canvas::Action::and_capture);
                 }
                 if let Some(edge) = self.callout_edge_at(at, size) {

@@ -144,7 +144,14 @@ fn matchlines_and_references_join_up_the_parts() {
             let everywhere = true;
             let line = t.create_draft(left, Draft::Matchline { points, everywhere })?;
             let to = Some(Placed::Plan(right));
-            let note = t.create_draft(left, Draft::Reference { at: middle, to })?;
+            let note = t.create_draft(
+                left,
+                Draft::Reference {
+                    at: middle,
+                    to,
+                    mark: None,
+                },
+            )?;
             Ok((line, note))
         })
         .unwrap();
@@ -213,4 +220,92 @@ fn matchlines_and_references_join_up_the_parts() {
         })
         .unwrap();
     assert_eq!(says(&p.doc), "See ?");
+}
+
+#[test]
+fn marks_stand_for_views_there_are_already() {
+    let mut p = project();
+    let view = p.doc.view_of(ViewKind::FloorPlan { level: p.l1 }).unwrap();
+    let north = Side::Facing(Facing::North);
+    let (detail, all, on_side) = p
+        .doc
+        .transact("Marks", |t| {
+            let detail = t.create_drafting_view(Some("Eaves"), 10)?;
+            let to = Some(Placed::Section(detail));
+            let mark = |shape| Draft::Reference {
+                at: at(0.0, 0.0),
+                to,
+                mark: Some(ViewMark {
+                    shape,
+                    end: at(3000.0, 2000.0),
+                }),
+            };
+            let [a, b, c] = MarkShape::ALL.map(|s| t.create_draft(view, mark(s)));
+            let side = t.create_draft_on(north, mark(MarkShape::Callout))?;
+            Ok((detail, [a?, b?, c?], side))
+        })
+        .unwrap();
+    let drawn = |doc: &Document, id| {
+        let all = doc.annotations(view, &BuildingModel::new(doc));
+        let found = all.into_iter().find(|(other, _)| *other == id);
+        match found {
+            Some((_, Annotation::Drawn(_, drawn))) => drawn,
+            other => panic!("{other:?}"),
+        }
+    };
+    let says = |doc: &Document, id| drawn(doc, id).label.unwrap().1;
+    assert!(all.iter().all(|id| says(&p.doc, *id) == "Eaves"));
+    // An outline is dashed, as the line of a section is, with two arrows that
+    // point to its left.
+    let outline = drawn(&p.doc, all[0]);
+    assert!(outline.lines.len() == 1 && outline.lines[0].1);
+    assert!(outline.lines[0].0.contains(&at(3000.0, 0.0)));
+    let cut = drawn(&p.doc, all[1]).lines;
+    assert_eq!(cut.len(), 3);
+    let line = Line2::new(at(0.0, 0.0), at(3000.0, 2000.0));
+    assert!(
+        cut[1..]
+            .iter()
+            .all(|(arrow, _)| line.left_of(arrow[1]) > 100.0)
+    );
+    // It is on the elevation too.
+    let shown = p.doc.drawn_on(north, 100.0);
+    assert!(shown.iter().any(|(id, ..)| *id == on_side));
+
+    // Where that is on the sheets goes with its name.
+    let viewport = Viewport {
+        view: Placed::Section(detail),
+        at: at(200.0, 200.0),
+        scale: 10,
+        part: None,
+    };
+    let sheet = Sheet {
+        number: "A500".into(),
+        name: "Details".into(),
+        viewports: vec![viewport],
+        ..Sheet::default()
+    };
+    p.doc.transact("Sheet", |t| t.create_sheet(sheet)).unwrap();
+    assert_eq!(says(&p.doc, all[2]), "Eaves, 1 / A500");
+
+    // They stay when that is deleted, and can be given another.
+    p.doc.transact("Delete", |t| t.delete(detail)).unwrap();
+    assert_eq!(says(&p.doc, all[0]), "?");
+    let to = Some(Placed::Elevation(Facing::South));
+    p.doc
+        .transact("Refer", |t| t.set_reference(all[0], to))
+        .unwrap();
+    assert_eq!(says(&p.doc, all[0]), "South");
+
+    // One with no size is no mark.
+    let flat = Draft::Reference {
+        at: at(0.0, 0.0),
+        to,
+        mark: Some(ViewMark {
+            shape: MarkShape::Callout,
+            end: at(3000.0, 0.0),
+        }),
+    };
+    let made = p.doc.transact("Flat", |t| t.create_draft(view, flat));
+    assert!(made.is_err());
 }

@@ -116,7 +116,7 @@ pub use curtain::{Bar, CLOSEST, Glazing, GridLine, Panel, Way};
 pub use cut::ShaftShape;
 pub use document::{DeletionImpact, Document};
 pub use drafting::HEIGHT_OVER;
-pub use drafting::{Draft, Drawn, DrawnEdge, RegionFill, Side};
+pub use drafting::{Draft, Drawn, DrawnEdge, MarkShape, RegionFill, Side, ViewMark};
 pub use edging::EdgeProfile;
 pub use energy::{
     Beyond, EnergyModel, EnergyMonth, EnergyOpening, EnergySettings, EnergySpace, EnergySurface,

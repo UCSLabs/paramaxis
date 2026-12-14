@@ -2522,12 +2522,18 @@ impl Canvas<'_> {
     /// What a double click would open.
     fn opens(&self, pointer: Pointer) -> Option<ElementId> {
         let first = self.plan.pickable(pointer).first().copied();
-        let is_section = |id: &ElementId| {
+        let stands_for_one = |id: &ElementId| {
             let mut lines = self.plan.lines.iter();
-            lines.any(|l| l.id == *id && l.category == Category::Sections)
+            let refers = || {
+                matches!(
+                    self.doc.draft(*id),
+                    Some(paramaxis_core::Draft::Reference { to: Some(_), .. })
+                )
+            };
+            lines.any(|l| l.id == *id && l.category == Category::Sections) || refers()
         };
         match first {
-            Some(id) => Some(id).filter(is_section),
+            Some(id) => Some(id).filter(stands_for_one),
             None => Some(self.plan.callout_at(pointer)?.id),
         }
     }

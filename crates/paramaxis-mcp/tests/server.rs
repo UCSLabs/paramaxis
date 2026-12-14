@@ -1088,6 +1088,20 @@ fn details_are_drawn_on_drafting_views() {
     assert!(sections.iter().all(|s| s["view"] != view));
     let one = json!([{"op": "create_detail_lines", "view": view, "points": [[0, 0]]}]);
     assert!(edit(&mut server, one).is_err());
+
+    // Others say where to find it.
+    let box_ = json!([[0, 0], [900, 600]]);
+    let refer = |on: &str, shape: &str, points: &Json| {
+        json!([{"op": "create_view_reference", "view": on, "refers_to": view, "shape": shape,
+                "points": points}])
+    };
+    edit(&mut server, refer("South", "callout", &box_)).unwrap();
+    edit(&mut server, refer("L1", "section", &box_)).unwrap();
+    assert!(edit(&mut server, refer("L1", "star", &box_)).is_err());
+    assert!(edit(&mut server, refer("L1", "callout", &json!([[0, 0]]))).is_err());
+    let words = json!([{"op": "create_view_reference", "view": "L1", "refers_to": "North",
+                        "points": [[500, 500]]}]);
+    edit(&mut server, words).unwrap();
 }
 
 #[test]

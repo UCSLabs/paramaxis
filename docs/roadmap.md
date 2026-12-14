@@ -214,6 +214,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 203. Elevations, sections and their callouts duplicated (9.6)
 204. Sheets duplicated, with or without their views (9.6)
 205. Schedules that list only what the views on their sheet show, and keynotes only from inside crops (15.5)
+206. Callouts, sections and elevations that refer to a view there is already (10.2)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -362,8 +363,8 @@ Cloud features are excluded, as in the spec (21).
 - Legends show types in plan, from the front or from the side, as they usually are: not sloping,
   nor with what belongs to one that is built. Drafting views have no callouts.
 - Only plans can have parts that share their writing, and those are cropped one at a time.
-  Crops and callouts are always upright rectangles, and callouts are not made by
-  referring to a view there is already. Sections
+  Crops and callouts are always upright rectangles. Marks that refer to a view there is already
+  are moved whole, not by their ends or corners, and a mark that made a view cannot be turned into one. Sections
   are never wider than their line, whatever their crop. A callout's outline
   is not selected along with other things, only by itself. Writing that starts inside a
   crop is printed whole, but cut off at the edge on screen.

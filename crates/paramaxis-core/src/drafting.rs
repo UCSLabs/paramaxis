@@ -106,6 +106,10 @@ pub enum Draft {
         at: Point2,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         to: Option<crate::Placed>,
+        /// How it marks what that view is of. It starts where it is, instead
+        /// of being written there.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mark: Option<ViewMark>,
     },
     /// Points north, so many radians anticlockwise from up the page.
     North {
@@ -154,6 +158,91 @@ pub enum Draft {
         at: Point2,
         leader: bool,
     },
+}
+
+/// What stands for a view that was made some other way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MarkShape {
+    /// An outline round what it shows larger, between opposite corners.
+    Callout,
+    /// A line that it is cut along, and looks to the left of.
+    Section,
+    /// A place that it looks from, towards another.
+    Elevation,
+}
+
+impl MarkShape {
+    pub const ALL: [Self; 3] = [Self::Callout, Self::Section, Self::Elevation];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Callout => "Callout",
+            Self::Section => "Section",
+            Self::Elevation => "Elevation",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ViewMark {
+    pub shape: MarkShape,
+    /// The other corner, the end of the line, or what it looks towards.
+    pub end: Point2,
+}
+
+impl ViewMark {
+    /// The lines of it, and the middle of what is written with it, from where
+    /// it starts. That is so many millimetres across on paper.
+    fn drawn(self, start: Point2, says: String, paper: f64) -> Drawn {
+        let half = says.chars().count() as f64 * 0.75;
+        let end = self.end;
+        let (dx, dy) = match away(start, end) > 0.0 {
+            true => Line2::new(start, end).direction_at(0.0),
+            false => (1.0, 0.0),
+        };
+        // So far on paper ahead of a place, and to the left of that.
+        let from = |p: Point2, ahead: f64, left: f64| {
+            let (x, y) = (ahead * paper, left * paper);
+            Point2::new(p.x + dx * x - dy * y, p.y + dy * x + dx * y)
+        };
+        let (lines, at) = match self.shape {
+            MarkShape::Callout => {
+                let corners = [
+                    start,
+                    Point2::new(end.x, start.y),
+                    end,
+                    Point2::new(start.x, end.y),
+                    start,
+                ];
+                let at = Point2::new(
+                    start.x.min(end.x) + half * paper,
+                    start.y.max(end.y) + paper * 2.5,
+                );
+                (vec![(corners.to_vec(), true)], at)
+            }
+            MarkShape::Section => {
+                let arrow = |p| {
+                    let arrow = [(-2.5, 0.0), (0.0, 4.0), (2.5, 0.0), (-2.5, 0.0)];
+                    (arrow.map(|(x, y)| from(p, x, y)).to_vec(), false)
+                };
+                let lines = vec![(vec![start, end], true), arrow(start), arrow(end)];
+                // Writing is level, so it needs more room beside a level line.
+                (lines, from(start, -4.0 - half * dx.abs(), 0.0))
+            }
+            MarkShape::Elevation => {
+                let round = arc(start, 3.0 * paper, 0.0, TAU);
+                let arrow = [(1.5, 2.6), (6.0, 0.0), (1.5, -2.6)];
+                let arrow = arrow.map(|(x, y)| from(start, x, y)).to_vec();
+                let at = from(start, 8.5 + half * dx.abs(), 0.0);
+                (vec![(round, false), (arrow, false)], at)
+            }
+        };
+        Drawn {
+            lines,
+            label: Some((at, says)),
+            ..Drawn::default()
+        }
+    }
 }
 
 /// A region filled in, as it looks at one scale.
@@ -262,10 +351,13 @@ impl Draft {
             | Self::Radius { at, .. }
             | Self::Spot { at }
             | Self::North { at, .. }
-            | Self::Reference { at, .. }
             | Self::Dimension { at, .. }
             | Self::Tag { at, .. }
             | Self::Item { at, .. } => vec![*at],
+            Self::Reference { at, mark, .. } => {
+                let end = mark.map(|m| m.end);
+                [Some(*at), end].into_iter().flatten().collect()
+            }
             Self::Symbol(symbol) => vec![symbol.at],
             Self::Text(note) => note.points(),
             Self::Row { from, to, .. } | Self::Insulation { from, to, .. } => vec![*from, *to],
@@ -294,8 +386,11 @@ impl Draft {
             | Self::Spot { at }
             | Self::Dimension { at, .. }
             | Self::Tag { at, .. }
-            | Self::Reference { at, .. }
             | Self::North { at, .. } => *at = by.apply(*at),
+            Self::Reference { at, mark, .. } => {
+                let end = mark.iter_mut().map(|m| &mut m.end);
+                end.chain([at]).for_each(|p| *p = by.apply(*p));
+            }
             Self::Text(note) => note.transform(by),
             Self::Symbol(symbol) => symbol.at = by.apply(symbol.at),
             Self::Item {
@@ -565,6 +660,22 @@ impl Draft {
                 check_loops(std::slice::from_ref(outline))
             }
             Self::Matchline { points, .. } => check_run(points, &[]),
+            Self::Reference {
+                at,
+                mark: Some(ViewMark { shape, end }),
+                ..
+            } => {
+                let least = match shape {
+                    MarkShape::Callout => (at.x - end.x).abs().min((at.y - end.y).abs()),
+                    _ => away(*at, *end),
+                };
+                match least >= MIN_SIZE {
+                    true => Ok(()),
+                    false => Err(Error::InvalidValue(
+                        "a mark for a view needs to be larger than that".into(),
+                    )),
+                }
+            }
             Self::Keynote { about: Some(_), .. } => Ok(()),
             Self::Keynote { key, .. } => crate::transaction::check_name(key),
             Self::North { turn, .. } if !turn.is_finite() => {
@@ -631,6 +742,7 @@ impl Document {
                 | Draft::Dimension { .. }
                 | Draft::Tag { .. }
                 | Draft::Height { .. }
+                | Draft::Reference { .. }
         );
         let is_upright = matches!(
             drafting.kind,
@@ -674,8 +786,24 @@ impl Document {
     /// `paper` is how many millimetres each one on paper stands for.
     pub fn drawn_plainly(&self, draft: &Draft, paper: f64) -> Option<Drawn> {
         match *draft {
-            Draft::Reference { at, to } => {
-                let says = to.map_or("See ?".into(), |to| self.referred(to));
+            Draft::Reference {
+                at,
+                to,
+                mark: Some(mark),
+            } => {
+                let says = to.map_or("?".into(), |to| {
+                    let name = self.called(to);
+                    let place = self.place_on_sheet(to);
+                    place.map_or(name.into(), |place| format!("{name}, {place}"))
+                });
+                Some(mark.drawn(at, says, paper))
+            }
+            Draft::Reference { at, to, .. } => {
+                let says = to.map_or("?".into(), |to| {
+                    let place = self.place_on_sheet(to);
+                    place.unwrap_or_else(|| self.called(to).into())
+                });
+                let says = format!("See {says}");
                 let half = says.chars().count() as f64 * paper * 0.9 + paper * 1.5;
                 let corner = |x: f64, y: f64| Point2::new(at.x + half * x, at.y + paper * 2.5 * y);
                 let frame = [
@@ -952,18 +1080,15 @@ impl Document {
         self.drafting(id).map(|d| &d.kind)
     }
 
-    /// What to write where a drawing goes on in another view: the sheet that
-    /// is on, or what it is called until it is on one.
-    fn referred(&self, to: crate::Placed) -> String {
-        let says = match (self.place_on_sheet(to), to) {
-            (Some(place), _) => place,
-            (None, crate::Placed::Elevation(facing)) => facing.name().into(),
-            (None, to) => {
-                let name = to.element().and_then(|id| self.name(id).ok());
-                name.unwrap_or("?").into()
+    /// What a view that something refers to is called.
+    fn called(&self, view: crate::Placed) -> &str {
+        match view {
+            crate::Placed::Elevation(facing) => facing.name(),
+            view => {
+                let name = view.element().and_then(|id| self.name(id).ok());
+                name.unwrap_or("?")
             }
-        };
-        format!("See {says}")
+        }
     }
 
     /// The part of the same plan that is nearest to a point, other than the

@@ -2,8 +2,8 @@
 
 use paramaxis_core::{
     BuildingModel, Category, Document, Draft, Drawn, ElementId, Error, HEIGHT_OVER, KeynoteOf,
-    Line2, Placed, Point2, Reference, Result, Side, SideReference, Symbol, SymbolView, Transaction,
-    profile_lines,
+    Line2, MarkShape, Placed, Point2, Reference, Result, Side, SideReference, Symbol, SymbolView,
+    Transaction, ViewMark, profile_lines,
 };
 
 use crate::annotate::straight_under;
@@ -105,6 +105,7 @@ impl DraftKind {
                 | Self::Insulation
                 | Self::Symbol
                 | Self::Callout
+                | Self::Reference
         )
     }
 }
@@ -271,6 +272,10 @@ pub struct DraftTool {
     pub symbol: Option<(ElementId, SymbolView, f64)>,
     /// The type of region to draw, if not the usual one.
     pub region: Option<ElementId>,
+    /// What references to views are drawn as, if not only written.
+    pub mark: Option<MarkShape>,
+    /// The view that they are to. The next part of a plan, if not given.
+    pub refers_to: Option<Placed>,
     turn: f64,
     references: Vec<(Reference, Line2)>,
     /// What a click on an upright view would give the height of, and that.
@@ -309,6 +314,8 @@ impl DraftTool {
             item: None,
             symbol: None,
             region: None,
+            mark: None,
+            refers_to: None,
             turn: 0.0,
             references: vec![],
             height: None,
@@ -348,6 +355,16 @@ impl DraftTool {
             (DraftKind::Keynote, _, 0) => "Click what the keynote is about.",
             (DraftKind::Keynote, _, 1) => "Click where to write it.",
             (DraftKind::Keynote, ..) => "Type its key, then press Enter.",
+            (DraftKind::Reference, _, placed) if self.mark.is_some() => match (self.mark, placed) {
+                (Some(MarkShape::Callout), 0) => "Click one corner of what the view is of.",
+                (Some(MarkShape::Callout), _) => "Click the opposite corner.",
+                (Some(MarkShape::Section), 0) => "Click where the section line starts.",
+                (Some(MarkShape::Section), _) => {
+                    "Click where it ends. The arrows point to its left."
+                }
+                (_, 0) => "Click where the elevation is seen from.",
+                _ => "Click towards what it looks at.",
+            },
             (DraftKind::Reference, ..) => {
                 "Click where to write which sheet the drawing goes on in."
             }
@@ -527,7 +544,14 @@ impl DraftTool {
                 points,
                 everywhere: true,
             },
-            DraftKind::Reference => Draft::Reference { at, to: None },
+            DraftKind::Reference => {
+                let (at, mark) = match self.mark {
+                    None => (at, None),
+                    Some(shape) => (*self.points.first()?, Some(ViewMark { shape, end: at })),
+                };
+                let to = self.refers_to;
+                Draft::Reference { at, to, mark }
+            }
             DraftKind::Region | DraftKind::Mask if points.len() > 2 => Draft::Region(points.into()),
             DraftKind::Line => return self.line(&self.pen.lines()),
             DraftKind::Region | DraftKind::Mask | DraftKind::Cloud if points.len() > 1 => {
@@ -634,7 +658,7 @@ impl DraftTool {
                 // Held level or upright with it, a box would have no area.
                 let is_box = match is_line {
                     true => self.pen.shape() == Shape::Rectangle,
-                    false => self.kind.is_box(),
+                    false => self.kind.is_box() || self.mark == Some(MarkShape::Callout),
                 };
                 let from = match is_line {
                     true => self.pen.from(),
@@ -702,6 +726,7 @@ impl DraftTool {
             | DraftKind::Matchline
             | DraftKind::Crop
             | DraftKind::Callout
+            | DraftKind::Reference
             | DraftKind::Row
             | DraftKind::Insulation
             | DraftKind::Symbol
@@ -767,6 +792,7 @@ impl DraftTool {
     ) -> Result<Option<ElementId>> {
         let full = match self.kind {
             DraftKind::Item | DraftKind::Symbol => true,
+            DraftKind::Reference => self.mark.is_none() || self.points.len() == 1,
             DraftKind::Row | DraftKind::Spot => self.points.len() == 1,
             DraftKind::Measure | DraftKind::Insulation => self.points.len() == 2,
             DraftKind::North | DraftKind::Crop | DraftKind::Callout => self.points.len() == 1,
@@ -902,9 +928,13 @@ impl DraftTool {
             return extruded_roof(doc, side, &points, curved, start).map(Some);
         }
         match self.draft(at) {
-            Some(Draft::Reference { at, .. }) => {
+            Some(Draft::Reference {
+                at,
+                to: None,
+                mark: None,
+            }) if self.side.is_none() => {
                 let to = doc.next_part(view, at).map(Placed::Plan);
-                self.leave(doc, view, Draft::Reference { at, to })
+                self.leave(doc, view, Draft::Reference { at, to, mark: None })
             }
             Some(draft) => self.leave(doc, view, draft),
             None => Ok(None),
@@ -1044,6 +1074,8 @@ impl DraftTool {
             turn: self.turn,
             key: self.key.take(),
             from: self.from,
+            mark: self.mark,
+            refers_to: self.refers_to,
             ..Self::new(self.kind)
         };
         busy

@@ -97,6 +97,9 @@ pub enum Message {
     MatchlineOnAll(ElementId, bool),
     /// Which view a reference is to.
     ReferTo(ElementId, paramaxis_core::Placed),
+    /// How the next ones are drawn, and the view that they are to.
+    ReferAs(Option<paramaxis_core::MarkShape>),
+    ReferNext(paramaxis_core::Placed),
     Exchange(exchange::Message),
     Walk(walk::Message),
     Study(crate::sun_study::Message),
@@ -1449,6 +1452,17 @@ impl App {
             Message::ReferTo(id, to) => {
                 self.change("View Reference", |t| t.set_reference(id, Some(to)));
             }
+            Message::ReferAs(shape) => {
+                if let Some(Tool::Draft(tool, _)) = &mut self.tool {
+                    tool.escape();
+                    tool.mark = shape;
+                }
+            }
+            Message::ReferNext(to) => {
+                if let Some(Tool::Draft(tool, _)) = &mut self.tool {
+                    tool.refers_to = Some(to);
+                }
+            }
             Message::TitleBlock(_, Ok(None)) => {}
             Message::TitleBlock(_, Err(problem)) => {
                 self.notice = Some(format!("Not used: {problem}"));
@@ -2516,7 +2530,11 @@ impl App {
                 }
             }
             M::CalloutMoved => self.keep_side_callout(source),
-            M::Opened(callout) => self.open_view(Panel::Elevation(Source::Section(callout))),
+            M::Opened(mark) => {
+                if let Some(panel) = self.view_of_mark(mark) {
+                    self.open_view(panel);
+                }
+            }
             M::Boxed(caught, choice) => {
                 self.notice = None;
                 self.choose_side_callout(source, None);
@@ -7669,6 +7687,25 @@ impl App {
                 }),
                 DraftKind::Region => Some(self.line_options(draft.style, None)),
                 DraftKind::Keynote => self.keynote_bar(),
+                DraftKind::Reference => {
+                    use paramaxis_core::MarkShape;
+                    let shapes = [None].into_iter().chain(MarkShape::ALL.map(Some));
+                    let shapes = shapes.map(|shape| {
+                        let name = shape.map_or("Words", MarkShape::name);
+                        let is_on = draft.mark == shape;
+                        tool(name, is_on, Some(Message::ReferAs(shape))).into()
+                    });
+                    let all = sheet::referable(&self.doc);
+                    let now = all.iter().find(|c| Some(c.view) == draft.refers_to);
+                    let pick = pick_list(all.clone(), now.cloned(), |c| Message::ReferNext(c.view))
+                        .placeholder("Choose a view…")
+                        .text_size(12)
+                        .padding([3, 8]);
+                    let pick = row![text("Refers to").size(12), pick];
+                    let pick = pick.spacing(8).align_y(Center);
+                    let shapes = row(shapes).spacing(4);
+                    Some(row![shapes, pick].spacing(16).align_y(Center).into())
+                }
                 _ => None,
             },
             Some(Tool::Text(tool)) => {
@@ -9782,6 +9819,98 @@ mod tests {
     }
 
     #[test]
+    fn marks_are_drawn_for_views_there_are_already() {
+        use paramaxis_core::{Draft, MarkShape, Placed};
+        let (mut ui, [a, b]) = room();
+        ui.named(key::Named::Escape);
+        let plan = ui.0.front_plan().unwrap();
+        let mut detail = None;
+        ui.0.change("Detail", |t| {
+            detail = Some(t.create_drafting_view(Some("Eaves"), 10)?);
+            Ok(())
+        });
+        let detail = Placed::Section(detail.unwrap());
+        ui.0.run(Command::Draft(DraftKind::Reference));
+        ui.choose("Callout");
+        let _ = ui.0.update(Message::ReferNext(detail));
+        let (from, to) = (
+            Point::new(a.x + 30.0, a.y + 30.0),
+            Point::new(a.x + 90.0, a.y + 80.0),
+        );
+        ui.click(from);
+        ui.click(to);
+        let marks = |ui: &Ui| -> Vec<(ElementId, Draft)> {
+            let all = ui.0.doc.annotations(plan, &ui.0.model).into_iter();
+            all.filter_map(|(id, _)| Some((id, ui.0.doc.draft(id)?.clone())))
+                .collect()
+        };
+        let shape_of = |draft: &Draft| match draft {
+            Draft::Reference { to, mark, .. } => (*to, mark.map(|m| m.shape)),
+            other => panic!("{other:?}"),
+        };
+        let made = marks(&ui);
+        assert_eq!(made.len(), 1, "{}", ui.0.status());
+        let is = (Some(detail), Some(MarkShape::Callout));
+        assert_eq!(shape_of(&made[0].1), is);
+        // The tool goes on, for another that looks to the same view.
+        ui.choose("Section");
+        ui.click(Point::new(b.x - 60.0, a.y + 40.0));
+        ui.click(Point::new(b.x - 60.0, a.y + 100.0));
+        let is = (Some(detail), Some(MarkShape::Section));
+        assert_eq!(shape_of(&marks(&ui)[1].1), is, "{}", ui.0.status());
+
+        // A double click opens what it stands for.
+        ui.0.run(Command::Select);
+        let on = Point::new((from.x + to.x) / 2.0, from.y);
+        ui.click(on);
+        assert!(ui.0.view.selected.contains(&made[0].0), "{}", ui.0.status());
+        ui.centre_of("Refers to");
+        let Placed::Section(id) = detail else {
+            unreachable!("it was made as one");
+        };
+        let panel = Panel::Elevation(Source::Section(id));
+        assert_eq!(ui.0.view_in_hand(), Some(panel));
+        let twice = |ui: &mut Ui, at| {
+            ui.act(|s| {
+                s.point_at(at);
+                s.simulate(simulator::click());
+                s.simulate(simulator::click());
+            });
+        };
+        twice(&mut ui, on);
+        assert_eq!(ui.0.active_view(), Some(panel));
+
+        // Elevations have them too.
+        let south = Source::Facing(Facing::South);
+        ui.0.open_view(Panel::Elevation(south));
+        ui.move_to(PLAN);
+        ui.0.run(Command::Draft(DraftKind::Reference));
+        ui.choose("Callout");
+        let _ = ui.0.update(Message::ReferNext(detail));
+        let place = |ui: &Ui, x: f64, y: f64| {
+            let elevation = &ui.0.elevations[&south];
+            let size = elevation.seen.get();
+            let at = paramaxis_core::Point2::new(x, y);
+            in_pane(elevation.transform(size).to_screen(at, size), size)
+        };
+        let [low, high] = ui.0.elevations[&south].built();
+        let on = |ui: &Ui, x: f64, y: f64| {
+            let (w, h) = (high.x - low.x, high.y - low.y);
+            place(ui, low.x + w * x, low.y + h * y)
+        };
+        let (from, to) = (on(&ui, 0.2, 0.3), on(&ui, 0.5, 0.7));
+        ui.click(from);
+        ui.click(to);
+        let side = paramaxis_core::Side::Facing(Facing::South);
+        let drawn = ui.0.doc.drawn_on(side, 100.0);
+        assert_eq!(drawn.len(), 1, "{}", ui.0.status());
+        ui.0.run(Command::Select);
+        let edge = Point::new((from.x + to.x) / 2.0, from.y);
+        twice(&mut ui, edge);
+        assert_eq!(ui.0.active_view(), Some(panel), "{}", ui.0.status());
+    }
+
+    #[test]
     fn elevations_and_sections_are_enlarged_in_callouts() {
         use crate::drawing::{self, Item};
         use paramaxis_core::{Placed, Side, Viewport};
@@ -11731,7 +11860,15 @@ mod tests {
         ui.0.run(Command::Draft(DraftKind::Reference));
         ui.click(Point::new(middle + 40.0, (a.y + b.y) / 2.0));
         let made = drafts(&ui);
-        let (note, Draft::Reference { to: None, .. }) = &made[1] else {
+        let (
+            note,
+            Draft::Reference {
+                to: None,
+                mark: None,
+                ..
+            },
+        ) = &made[1]
+        else {
             panic!("{made:?} {}", ui.0.status());
         };
         ui.0.run(Command::Select);

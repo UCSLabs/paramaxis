@@ -107,9 +107,10 @@ use crate::{
 /// 130 legends,
 /// 131 templates that say the scale of elevations and sections, 132 stairs on
 /// strings and beams, 133 landings of any outline, 134 runs of one,
-/// 135 copies of elevations, and 136 schedules of what their sheets show.
+/// 135 copies of elevations, 136 schedules of what their sheets show, and 137
+/// marks for views that there are already.
 /// Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 136;
+pub const FORMAT_VERSION: u32 = 137;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.

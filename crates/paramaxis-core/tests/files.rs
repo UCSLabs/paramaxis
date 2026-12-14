@@ -568,7 +568,13 @@ fn everything() -> (Project, ElementId) {
             t.create_draft(plan, Draft::Matchline { points, everywhere })?;
             let to = Some(Placed::Plan(half));
             let at = Point2::new(9.0, 9.0);
-            t.create_draft(plan, Draft::Reference { at, to })?;
+            let mark = None;
+            t.create_draft(plan, Draft::Reference { at, to, mark })?;
+            let mark = Some(ViewMark {
+                shape: MarkShape::Section,
+                end: Point2::new(at.x + 500.0, at.y),
+            });
+            t.create_draft(plan, Draft::Reference { at, to, mark })?;
             let sheet = t.create_sheet(Sheet {
                 number: "A101".into(),
                 name: "Plans".into(),
@@ -2189,12 +2195,19 @@ fn files_saved_by_format_135_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_136_still_open() {
+    let doc = Document::from_file(include_str!("data/format-136.paramaxis")).unwrap();
+    assert!(doc.sheets().len() > 1);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_136_still_open() {
-    assert_eq!(FORMAT_VERSION, 136);
-    let text = include_str!("data/format-136.paramaxis");
+fn files_saved_by_format_137_still_open() {
+    assert_eq!(FORMAT_VERSION, 137);
+    let text = include_str!("data/format-137.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

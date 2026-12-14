@@ -45,7 +45,7 @@ pub enum Message {
 }
 
 /// The tab that shows what is on a sheet, if it has one.
-fn panel_of(placed: Placed) -> Option<Panel> {
+pub fn panel_of(placed: Placed) -> Option<Panel> {
     Some(match placed {
         Placed::Plan(id) => Panel::Plan(id),
         Placed::Elevation(facing) => Panel::Elevation(Source::Facing(facing)),

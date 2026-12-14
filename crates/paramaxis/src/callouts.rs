@@ -3,7 +3,7 @@
 
 use iced::widget::canvas::{Frame, Path};
 use iced::{Point, Size};
-use paramaxis_core::{Category, Document, ElementId, Line2, Placed, Point2, Side};
+use paramaxis_core::{Category, Document, Draft, ElementId, Line2, Placed, Point2, Side};
 use paramaxis_tools::Pointer;
 
 use crate::app::App;
@@ -205,6 +205,9 @@ impl App {
     pub fn view_of_mark(&self, id: ElementId) -> Option<Panel> {
         if self.doc.view_kind(id).is_ok() {
             return Some(Panel::Plan(id));
+        }
+        if let Some(Draft::Reference { to, .. }) = self.doc.draft(id) {
+            return crate::referring::panel_of((*to)?);
         }
         let is_section = self.doc.category(id) == Ok(Category::Sections);
         is_section.then_some(Panel::Elevation(Source::Section(id)))

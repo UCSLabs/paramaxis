@@ -3,9 +3,9 @@
 use std::collections::BTreeSet;
 
 use paramaxis_core::{
-    Category, Document, Draft, ElementId, Facing, Line2, Note, PaperSize, Part, Placed, Point2,
-    Reference, Revision, Schedule, SchedulePart, Sheet, Side, Symbol, SymbolView, Transaction,
-    ViewKind, Viewport,
+    Category, Document, Draft, ElementId, Facing, Line2, MarkShape, Note, PaperSize, Part, Placed,
+    Point2, Reference, Revision, Schedule, SchedulePart, Sheet, Side, Symbol, SymbolView,
+    Transaction, ViewKind, ViewMark, Viewport,
 };
 use serde_json::{Map, Value as Json, json};
 
@@ -135,6 +135,32 @@ pub const OPERATIONS: &[Operation] = &[
             ("closed", Flag, "Join the last point to the first."),
             ("dashed", Flag, ""),
         ],
+    },
+    Operation {
+        name: "create_view_reference",
+        about: "Points from one view to another that there is already, such as from a section to \
+                the drafting view of a detail in it. It says what that is called and where it is \
+                on the sheets, and keeps up with both.",
+        required: &[
+            PLACED,
+            (
+                "refers_to",
+                Id,
+                "The view that it is to, given in the same way as the one it is on.",
+            ),
+            (
+                "points",
+                Points,
+                "One, for words with their middle there. Otherwise two: opposite corners of a \
+                 callout, the ends of a section line, which looks to its left, or where an \
+                 elevation is seen from and what it looks towards.",
+            ),
+        ],
+        optional: &[(
+            "shape",
+            Text,
+            "callout, section or elevation, which takes two points. Only words if left out.",
+        )],
     },
     Operation {
         name: "create_callout",
@@ -339,15 +365,19 @@ pub const OPERATIONS: &[Operation] = &[
 
 /// A plan, by its own number or that of its level, or the name of the level.
 fn plan(doc: &Document, names: &Names, a: &Args<'_>) -> Result<ElementId, Problem> {
-    let given = a.need("view")?;
+    plan_at(doc, names, a, "view")
+}
+
+fn plan_at(doc: &Document, names: &Names, a: &Args<'_>, key: &str) -> Result<ElementId, Problem> {
+    let given = a.need(key)?;
     let is_name = given.as_str().is_some_and(|n| !n.starts_with('$'));
     let id = match is_name {
-        true => a.level(doc, names, "view")?,
+        true => a.level(doc, names, key)?,
         // A level makes several views, of which the first is meant here.
         false => *a
-            .ids(doc, names, "view")?
+            .ids(doc, names, key)?
             .first()
-            .ok_or("\"view\" must be a single view")?,
+            .ok_or_else(|| format!("\"{key}\" must be a single view"))?,
     };
     if doc.view_kind(id).is_ok() {
         return Ok(id);
@@ -362,7 +392,11 @@ fn plan(doc: &Document, names: &Names, a: &Args<'_>) -> Result<ElementId, Proble
 }
 
 fn placed(doc: &Document, names: &Names, a: &Args<'_>) -> Result<Placed, Problem> {
-    let given = a.need("view")?;
+    placed_at(doc, names, a, "view")
+}
+
+fn placed_at(doc: &Document, names: &Names, a: &Args<'_>, key: &str) -> Result<Placed, Problem> {
+    let given = a.need(key)?;
     if let Some(name) = given.as_str().filter(|n| !n.starts_with('$')) {
         let name = name.trim();
         let facing = Facing::ALL.into_iter();
@@ -376,9 +410,9 @@ fn placed(doc: &Document, names: &Names, a: &Args<'_>) -> Result<Placed, Problem
         if name.eq_ignore_ascii_case("keynotes") {
             return Ok(Placed::Keynotes);
         }
-        return Ok(Placed::Plan(plan(doc, names, a)?));
+        return Ok(Placed::Plan(plan_at(doc, names, a, key)?));
     }
-    let id = a.id(doc, names, "view")?;
+    let id = a.id(doc, names, key)?;
     Ok(if doc.section_cut(id).is_ok() {
         Placed::Section(id)
     } else if doc.schedule(id).is_ok() {
@@ -386,7 +420,7 @@ fn placed(doc: &Document, names: &Names, a: &Args<'_>) -> Result<Placed, Problem
     } else if doc.is_named_view(id) {
         Placed::Saved(id)
     } else {
-        Placed::Plan(plan(doc, names, a)?)
+        Placed::Plan(plan_at(doc, names, a, key)?)
     })
 }
 
@@ -580,6 +614,32 @@ pub fn run(
                 None => {
                     let view = plan(t, names, a)?;
                     t.create_draft(view, line)?
+                }
+            })
+        }
+        "create_view_reference" => {
+            let to = Some(placed_at(t, names, a, "refers_to")?);
+            let points = a.points("points")?;
+            let shape = match a.optional("shape")? {
+                None => None,
+                Some(name) => {
+                    let mut all = MarkShape::ALL.into_iter();
+                    let found = all.find(|s| s.name().eq_ignore_ascii_case(name));
+                    Some(found.ok_or("\"shape\" is callout, section or elevation")?)
+                }
+            };
+            let (at, mark) = match (shape, &points[..]) {
+                (None, [at]) => (*at, None),
+                (Some(shape), [at, end]) => (*at, Some(ViewMark { shape, end: *end })),
+                (None, _) => return Err("words go at one point: give a shape for two".into()),
+                (Some(_), _) => return Err("that shape takes two points".into()),
+            };
+            let made = Draft::Reference { at, to, mark };
+            one(match drawn_on(t, names, a)? {
+                Some(side) => t.create_draft_on(side, made)?,
+                None => {
+                    let view = plan(t, names, a)?;
+                    t.create_draft(view, made)?
                 }
             })
         }
