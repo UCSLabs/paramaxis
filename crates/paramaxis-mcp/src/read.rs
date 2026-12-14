@@ -86,6 +86,11 @@ pub fn overview(project: &mut Project) -> Outcome {
             "address": info.address, "status": info.status,
         },
         "file": path,
+        "true_north": doc.survey().turn,
+        "survey_point": doc.survey_point().map(|s| json!({
+            "at": [tidy(s.at.x), tidy(s.at.y)], "east": s.east / 1000.0,
+            "north": s.north / 1000.0, "height": s.height / 1000.0, "grid": s.grid,
+        })),
         "unsaved_changes": doc.state() != project.saved,
         "levels": levels.collect::<Vec<_>>(),
         "phases": doc.phases().into_iter().map(|p| {

@@ -159,6 +159,44 @@ fn spot_heights_say_how_high_the_floor_is() {
     assert_eq!(set(ids[2], SpotSays::Coordinates), "E -9.000  N 0.000");
     assert_eq!(set(ids[0], SpotSays::Slope), "Level");
     assert_eq!(set(ids[2], SpotSays::Slope), "?");
+    // With nothing surveyed, its numbers are the project's.
+    assert_eq!(set(ids[2], SpotSays::Survey), "E -9.000  N 0.000");
+    assert_eq!(set(ids[0], SpotSays::SurveyHeight), "0.150 m");
+    p.doc
+        .transact("Survey", |t| {
+            t.set_true_north(90.0)?;
+            t.set_survey_point(Some(SurveyPoint {
+                at: at(1000.0, 1000.0),
+                east: 500_000.0,
+                north: 200_000.0,
+                height: 42_000.0,
+                grid: String::new(),
+            }))
+        })
+        .unwrap();
+    // True north is along the plan, so up it is west.
+    assert_eq!(says(&p, ids[2]), "E 501.000  N 190.000");
+    assert_eq!(says(&p, ids[0]), "42.150 m");
+}
+
+#[test]
+fn arrows_can_keep_to_true_north() {
+    let mut p = project();
+    let (turn, is_true) = (0.0, false);
+    let place = at(0.0, 0.0);
+    let arrow = Draft::North {
+        at: place,
+        turn,
+        is_true,
+    };
+    let id = draw(&mut p, arrow).unwrap();
+    let tip = |p: &Project| shown(p, id).unwrap().lines[0].0[0];
+    p.doc.transact("North", |t| t.set_true_north(90.0)).unwrap();
+    assert!(tip(&p).x.abs() < 1e-6 && tip(&p).y > 1.0);
+    p.doc
+        .transact("True", |t| t.set_north_true(id, true))
+        .unwrap();
+    assert!(tip(&p).y.abs() < 1e-6 && tip(&p).x > 1.0, "{:?}", tip(&p));
 }
 
 #[test]

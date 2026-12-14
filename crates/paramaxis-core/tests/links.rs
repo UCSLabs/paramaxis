@@ -231,3 +231,72 @@ fn curved_grids_are_copied_from_links_as_they_are() {
         .unwrap();
     assert_eq!(p.doc.grid_parts(turned), Ok(parts));
 }
+
+#[test]
+fn links_go_where_their_coordinates_say() {
+    let (mut p, (mut other, _)) = (project(), other());
+    let survey = |at: (f64, f64), east, north, height| SurveyPoint {
+        at: Point2::new(at.0, at.1),
+        east,
+        north,
+        height,
+        grid: "Site".into(),
+    };
+    let link = linked(&mut p, &other, Point2::new(500.0, 0.0));
+    let place = |p: &mut Project| p.doc.transact("Place", |t| t.place_by_survey(link));
+    assert!(place(&mut p).is_err(), "neither has been surveyed");
+    let theirs = survey((2000.0, 1000.0), 530_000.0, 180_000.0, 12_000.0);
+    other
+        .doc
+        .transact("Survey", |t| {
+            t.set_true_north(20.0)?;
+            t.set_survey_point(Some(theirs))
+        })
+        .unwrap();
+    p.doc.set_linked(PATH, Some(Linked::new(&other.doc)));
+    assert!(place(&mut p).is_err() && !p.doc.shares_coordinates(link));
+    let ours = survey((0.0, 0.0), 500_000.0, 170_000.0, 10_000.0);
+    p.doc
+        .transact("Survey", |t| {
+            t.set_true_north(-40.0)?;
+            t.set_survey_point(Some(ours))
+        })
+        .unwrap();
+    assert!(p.doc.shares_coordinates(link));
+    place(&mut p).unwrap();
+
+    // The same place in both has the same numbers, as the shape of it shows.
+    let shown = |p: &Project| {
+        let model = BuildingModel::new(&p.doc);
+        bounds(&model.components()[&link])
+    };
+    let (there, here) = (other.doc.survey(), p.doc.survey());
+    let model = BuildingModel::new(&other.doc);
+    let wall = model.walls().values().next().unwrap().outline();
+    let same = wall.iter().map(|q| here.place(there.of(*q)));
+    let low = same.map(|q| q.x).fold(f64::MAX, f64::min);
+    let now = shown(&p);
+    assert!((now[0] - low).abs() < 1.0, "{now:?} {low}");
+    assert_eq!(now[4], 2000.0, "two metres higher up the survey");
+
+    // Taking them from it as it stands gives back the same.
+    p.doc
+        .transact("Forget", |t| {
+            t.set_true_north(0.0)?;
+            t.set_survey_point(None)
+        })
+        .unwrap();
+    p.doc.transact("Take", |t| t.take_survey(link)).unwrap();
+    let taken = p.doc.survey();
+    let q = Point2::new(7000.0, -3000.0);
+    let (a, b) = (taken.of(q), here.of(q));
+    assert!((a.x - b.x).hypot(a.y - b.y) < 1e-3, "{a:?} {b:?}");
+    assert!((taken.turn - here.turn).abs() < 1e-6);
+    assert!((taken.height(0.0) - here.height(0.0)).abs() < 1e-6);
+    place(&mut p).unwrap();
+    assert_eq!(shown(&p), now);
+    // Nowhere on Earth is so far off.
+    let far = survey((0.0, 0.0), 1e12, 0.0, 0.0);
+    let far = p.doc.transact("Far", |t| t.set_survey_point(Some(far)));
+    assert!(far.is_err());
+}

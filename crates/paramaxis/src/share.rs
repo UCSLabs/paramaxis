@@ -215,6 +215,19 @@ impl App {
                     self.notice = Some(format!("Watching {count} more levels and grids."));
                 }
             }
+            Message::PlaceBySurvey(id) => {
+                self.change("Place by Survey", |t| t.place_by_survey(id));
+                if self.notice.is_none() {
+                    self.notice = Some("It is where its own coordinates say.".into());
+                }
+            }
+            Message::TakeSurvey(id) => {
+                self.change("Take Coordinates", |t| t.take_survey(id));
+                if self.notice.is_none() {
+                    let why = "This project now has the coordinates and true north of the link.";
+                    self.notice = Some(why.into());
+                }
+            }
             Message::Unlink(id) => self.change("Remove Link", |t| t.delete(id)),
             Message::Unwatch(id) => self.change("Stop Monitoring", |t| t.delete(id)),
             Message::Accept(id) => self.change("Accept Change", |t| t.accept_drift(id)),
@@ -225,6 +238,7 @@ impl App {
             Message::Browsing(message) => self.update_browsing(message),
             Message::Revisions(message) => self.update_revisions(message),
             Message::WorkPlane(message) => self.update_work_plane(message),
+            Message::Coordinates(message) => self.update_coordinates(message),
             Message::Sun(message) => self.update_sun(message),
             Message::Materials(message) => self.update_materials(message),
             Message::Patterns(message) => return self.update_patterns(message),
@@ -516,6 +530,7 @@ impl App {
                 let around = self.usual_section_box();
                 self.review.box_size = crate::box_size::Draft::new(around);
             }
+            Page::Coordinates => self.open_coordinates(),
             Page::Templates => self.open_templates(),
             Page::Materials => self.open_materials(),
             Page::Patterns => self.open_patterns(None, None),
@@ -603,13 +618,23 @@ impl App {
         levels.sort_by(|a, b| height(a).total_cmp(&height(b)));
         let base = self.doc.elevation(levels[0]).unwrap_or_default();
         let shown = path.to_string_lossy();
+        let mut made = None;
         self.change("Link Project", |t| {
             let link = t.create_link(levels[0], Point2::new(0.0, 0.0), &shown)?;
+            made = Some(link);
             t.set_parameter(link, BuiltIn::HeightOffset, Value::Length(-base))
         });
         if self.notice.is_none() {
             let problems = self.reload_links();
+            // Both know where they are, so it goes there.
+            let by_survey = made.filter(|link| self.doc.shares_coordinates(*link));
+            if let Some(link) = by_survey {
+                self.change("Place by Survey", |t| t.place_by_survey(link));
+            }
             self.notice = Some(match problems.first() {
+                None if by_survey.is_some() => {
+                    format!("Linked {shown}, where its survey point says.")
+                }
                 None if is_cloud => format!("Reading {shown}. It may take a while."),
                 None => format!("Linked {shown}, origin to origin. It can be moved and turned."),
                 Some(problem) => problem.clone(),
@@ -1057,11 +1082,34 @@ mod tests {
         assert!(app.doc.drifts().is_empty());
         assert_eq!(app.doc.elevation(app.doc.levels()[1]), Ok(3300.0));
 
+        // Once both know where they are, another goes where it says.
+        assert!(!app.doc.shares_coordinates(link));
+        let survey = |east| paramaxis_core::SurveyPoint {
+            east,
+            ..Default::default()
+        };
+        other.change("Survey", |t| t.set_survey_point(Some(survey(500_000.0))));
+        file(&mut other, files::Message::Save);
+        send(&mut app, Message::ReloadLinks);
+        send(&mut app, Message::TakeSurvey(link));
+        assert_eq!(app.doc.survey_point(), Some(survey(500_000.0)));
+        app.change("Survey", |t| t.set_survey_point(Some(survey(480_000.0))));
+        let told = send(&mut app, Message::PlaceBySurvey(link));
+        assert!(told.contains("coordinates say"), "{told}");
+        let told = send(&mut app, Message::Linked(Some(frame.clone())));
+        assert!(told.contains("survey point says"), "{told}");
+        let placed = app.doc.links().into_iter().map(|(id, _)| id);
+        let middles: Vec<_> = placed.map(|id| app.doc.anchor(id)).collect();
+        assert_eq!(middles.len(), 2);
+        assert_eq!(middles[0], middles[1], "both are twenty metres along");
+        let last = app.doc.links()[1].0;
+        send(&mut app, Message::Unlink(last));
+
         // IFC files can be linked just as well.
         let text = paramaxis_exchange::write_ifc(&other.doc, &other.model, "Frame", "now");
         let model = folder.0.join("Frame.ifc");
         fs::write(&model, text).unwrap();
-        assert!(send(&mut app, Message::Linked(Some(model))).contains("origin to origin"));
+        assert!(send(&mut app, Message::Linked(Some(model))).contains("survey point says"));
         let second = app.doc.links()[1].0;
         let walls = |id| app.model.components()[&id].prisms.len();
         assert_eq!(walls(second), walls(link));

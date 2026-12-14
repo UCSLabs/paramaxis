@@ -40,6 +40,8 @@ pub enum Page {
     Backups,
     /// A property line from its sides.
     Bearings,
+    /// Where the project is in the world.
+    Coordinates,
     /// How the browser is sorted.
     Browsing,
     /// What lines are drawn on.
@@ -116,6 +118,7 @@ pub struct Review {
     pub note: crate::notes::Draft,
     pub referring: crate::referring::Draft,
     pub box_size: crate::box_size::Draft,
+    pub coordinates: crate::coordinates::Draft,
     pub pasting: crate::pasting::Draft,
     pub templates: crate::templates::Draft,
     pub materials: crate::materials::Draft,
@@ -164,6 +167,7 @@ pub enum Message {
     Note(crate::notes::Message),
     Referring(crate::referring::Message),
     BoxSize(crate::box_size::Message),
+    Coordinates(crate::coordinates::Message),
     Paste(crate::pasting::Message),
     Templates(crate::templates::Message),
     Compare(usize, Category, bool),
@@ -195,6 +199,9 @@ pub enum Message {
     DrawingLayers(ElementId),
     ShowLayer(ElementId, String, bool),
     CopyDatums(ElementId),
+    /// Puts a link where its coordinates say, or takes them for this project.
+    PlaceBySurvey(ElementId),
+    TakeSurvey(ElementId),
     Unlink(ElementId),
     Accept(ElementId),
     AcceptAll,
@@ -917,6 +924,15 @@ fn links<'a>(doc: &Document) -> Element<'a, Message> {
                 "Copy levels and grids",
                 (loaded && !is_scan).then_some(Message::CopyDatums(id))
             ),
+            action(
+                "Place by survey",
+                doc.shares_coordinates(id)
+                    .then_some(Message::PlaceBySurvey(id))
+            ),
+            action(
+                "Take its survey",
+                doc.survey_of_link(id).map(|_| Message::TakeSurvey(id))
+            ),
             action("Remove", Some(Message::Unlink(id))),
         ]
         .spacing(6)
@@ -1146,6 +1162,7 @@ impl Review {
             note: Default::default(),
             referring: Default::default(),
             box_size: Default::default(),
+            coordinates: Default::default(),
             pasting: Default::default(),
             templates: Default::default(),
             materials: Default::default(),
@@ -1205,6 +1222,9 @@ impl Review {
             Page::Note => crate::notes::view(doc, &self.note).map(Message::Note),
             Page::Referring => crate::referring::view(doc, &self.referring).map(Message::Referring),
             Page::BoxSize => crate::box_size::view(&self.box_size).map(Message::BoxSize),
+            Page::Coordinates => {
+                crate::coordinates::view(doc, &self.coordinates).map(Message::Coordinates)
+            }
             Page::Paste => crate::pasting::view(doc, &self.pasting).map(Message::Paste),
             Page::Templates => crate::templates::view(doc, &self.templates).map(Message::Templates),
             Page::Globals => {
@@ -1238,6 +1258,7 @@ impl Review {
             Page::Note => (640.0, 540.0),
             Page::Referring => (600.0, 460.0),
             Page::BoxSize => (460.0, 300.0),
+            Page::Coordinates => (540.0, 400.0),
             Page::Paste => (420.0, 380.0),
             Page::Templates => (700.0, 520.0),
             Page::Parameters => (700.0, 580.0),

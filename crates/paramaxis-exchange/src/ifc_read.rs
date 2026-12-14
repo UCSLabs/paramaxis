@@ -4,9 +4,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use paramaxis_core::{
     Boundary, BuildingModel, BuiltIn, Category, Color, CurtainGrid, Design, Document, ElementId,
-    Enclosure, Error, Layer, LayerFunction, Line2, Loop, OpeningPlacement, PhaseStatus, Point2,
-    ProjectInfo, SlopeArrow, Solid, SolidShape, TopConstraint, Transaction, Value as Setting,
-    WallExtent, WallPlacement, WallStructure,
+    Enclosure, EnergySettings, Error, Layer, LayerFunction, Line2, Loop, OpeningPlacement,
+    PhaseStatus, Point2, ProjectInfo, SlopeArrow, Solid, SolidShape, SurveyPoint, TopConstraint,
+    Transaction, Value as Setting, WallExtent, WallPlacement, WallStructure,
 };
 
 use crate::ifc_write::{STATUSES, UNSPECIFIED};
@@ -46,6 +46,7 @@ pub fn read_ifc(text: &str) -> Result<Imported, String> {
     let mut import = Import::new(&entities, Shapes::new(&entities, scale, turn));
     let result = doc.transact("Import IFC", |t| import.everything(t));
     result.map_err(|e| e.to_string())?;
+    let unplaced = located(&entities, &mut doc, scale, import.shift);
     // Rooms go in once there are walls to find around them.
     let model = BuildingModel::new(&doc);
     let roofs = std::mem::take(&mut import.under_roofs);
@@ -58,7 +59,7 @@ pub fn read_ifc(text: &str) -> Result<Imported, String> {
     doc.clear_history();
     Ok(Imported {
         doc,
-        notes: import.notes(),
+        notes: import.notes().into_iter().chain(unplaced).collect(),
     })
 }
 
@@ -77,6 +78,82 @@ fn units(entities: &Entities) -> (f64, f64) {
         find("LENGTHUNIT").flatten().unwrap_or(1.0) * 1000.0,
         find("PLANEANGLEUNIT").flatten().unwrap_or(1.0),
     )
+}
+
+/// Takes where the model is from the file. Gives what is wrong with that, if anything.
+fn located(entities: &Entities, doc: &mut Document, scale: f64, shift: [f64; 2]) -> Option<String> {
+    // What was at the origin of the file is here now.
+    let origin = Point2::new(-shift[0], -shift[1]);
+    let all = |kind: &'static str| entities.values().filter(move |e| e.kind == kind);
+    let mut contexts = all("IFCGEOMETRICREPRESENTATIONCONTEXT");
+    let mut turn = contexts.find_map(|c| {
+        let way = entities.get(&c.value(5).reference()?)?.value(0).list();
+        let (x, y) = (way.first()?.number()?, way.get(1)?.number()?);
+        Some(x.atan2(y).to_degrees())
+    });
+    let mut point = None;
+    if let Some(map) = all("IFCMAPCONVERSION").next() {
+        let number = |i: usize| map.value(i).number();
+        let grid = map.value(1).reference().and_then(|id| entities.get(&id));
+        let unit = grid.and_then(|g| entities.get(&g.value(6).reference()?));
+        // In the units of the model, unless the grid has its own.
+        let size = unit.and_then(|u| size(entities, u, 0));
+        let size = size.map_or(scale, |metres| metres * 1000.0);
+        let length = |i| number(i).unwrap_or(0.0) * size;
+        let name = grid.and_then(|g| g.value(0).text()).unwrap_or_default();
+        point = Some(SurveyPoint {
+            at: origin,
+            east: length(2),
+            north: length(3),
+            height: length(4),
+            grid: match name {
+                "Unknown" => String::new(),
+                name => name.into(),
+            },
+        });
+        if let (Some(x), Some(y)) = (number(5), number(6)) {
+            turn = Some(y.atan2(x).to_degrees());
+        }
+    }
+    let turn = turn.filter(|t| *t != 0.0);
+    // So far off, its own coordinates are those of a survey.
+    if point.is_none() && turn.is_none() && shift != [0.0; 2] {
+        point = Some(SurveyPoint {
+            at: origin,
+            ..SurveyPoint::default()
+        });
+    }
+    let angle = |v: &Value| {
+        let parts: Vec<_> = v.list().iter().filter_map(Value::number).collect();
+        let sizes = [1.0, 60.0, 3600.0, 3600.0 * 1e6];
+        let sum = parts.iter().zip(sizes).map(|(v, size)| v / size).sum();
+        (parts.len() > 2).then_some(sum)
+    };
+    let mut sites = all("IFCSITE");
+    let place: Option<(f64, f64)> =
+        sites.find_map(|s| Some((angle(s.value(9))?, angle(s.value(10))?)));
+    if turn.is_none() && point.is_none() && place.is_none() {
+        return None;
+    }
+    let result = doc.transact("Import IFC", |t| {
+        if let Some((latitude, longitude)) = place {
+            let energy = t.energy();
+            t.set_energy(EnergySettings {
+                latitude,
+                longitude,
+                ..energy
+            })?;
+        }
+        if let Some(turn) = turn {
+            t.set_true_north((turn * 1e6).round() / 1e6)?;
+        }
+        if point.is_some() {
+            t.set_survey_point(point)?;
+        }
+        Ok(())
+    });
+    let why = result.err()?;
+    Some(format!("where it is in the world was left out, as {why}"))
 }
 
 /// How many metres or radians there are in a unit.

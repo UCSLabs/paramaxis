@@ -274,6 +274,7 @@ impl App {
                 Page::DrawingLayers => "Linked drawings",
                 Page::Worksets | Page::Backups => "Worksharing",
                 Page::Bearings => "Site",
+                Page::Coordinates => "True north and survey points",
                 Page::Browsing => "Sorting the browser",
                 Page::WorkPlane => "Work planes",
                 Page::Sun => "Sun and shadows",

@@ -266,6 +266,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 255. Symbols of one's own for drawings, as large on paper at any scale, with writing that each has of its own, and bars that show the scale of a view (9.7)
 256. Parameters of one's own for views, sheets and schedules, in Properties and title blocks, and browsers sorted by them (15.17, 15.21)
 257. Sheets as large as their title block, and upright ones (9.7, 9.11)
+258. True north, survey points, coordinates from them, plans turned to true north on sheets, and links and IFC files that share them (2.13, 15.47)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -294,7 +295,7 @@ Views, sheets and documents:
 13. Symbols of one's own for drawings, and a scale bar (done)
 14. Parameters of one's own for views and sheets, and browsers sorted by them (done)
 15. Sheets as large as their title block (done)
-16. True north, a survey point and coordinates from it
+16. True north, a survey point and coordinates from it (done)
 17. Crops that are not rectangles
 18. Colour schemes with chosen colours and ranges
 19. Object styles for parts of categories, line patterns of one's own, and patterns by category
@@ -496,7 +497,12 @@ engineer to look at the results of the structural and energy checks.
   by which way it ran and where it was on the thing: one that is changed into quite another shape can be about another edge than before. Slopes there are as steep as the edge looks, which for one that runs
   at an angle to the view is not as steep as it is. The surface of the ground has edges only where it is cut, and curves need three straight parts or more.
   Triangles for slopes say how far it rises for every hundred along, and nothing else. Coordinates are from the origin of the project
-  and along its plans, with no survey point or true north. Spot slopes do not read ramps. Heights on elevations and sections read the top or the underside
+  and along its plans, or from the survey point. That has one
+  set of numbers for the project, with grid north taken as true north. A plan with true north up
+  the sheet is turned on sheets, in print and in PDFs, but not on screen or in the plan's own DWG and DXF, and
+  writing turns with it; with true north more than a right angle from up the plan, level writing
+  comes out upside down. The survey point has no mark of its own on plans, coordinates cannot be
+  written into a linked file, and nothing turns or mirrors the whole project but selecting it all. Spot slopes do not read ramps. Heights on elevations and sections read the top or the underside
   of a whole thing, a level, a place along an edge, or a place that stays as it is. Elevations and sections have dimensions
   and tags that follow the model, but those dimensions are not locked or spaced equally, go to
   how far a thing reaches and not to a sloping edge or a layer, and stay at the same place

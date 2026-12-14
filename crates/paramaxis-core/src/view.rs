@@ -335,6 +335,9 @@ pub struct ViewSettings {
     /// Whether the sun casts them, on plans that look down.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub shadows: bool,
+    /// Whether true north is up the sheet for a plan. No template says this.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub to_north: bool,
 }
 
 fn is_usual_filter(filter: &PhaseFilter) -> bool {
@@ -388,6 +391,7 @@ impl Default for ViewSettings {
             detail: None,
             style: VisualStyle::default(),
             shadows: false,
+            to_north: false,
         }
     }
 }
@@ -471,7 +475,10 @@ impl ViewTemplate {
     /// What a view keeps as its own when it is to look some way: what it can
     /// say for itself is new, and the rest as it was.
     pub(crate) fn keep(&self, own: &ViewSettings, new: &ViewSettings) -> ViewSettings {
-        own.with(new, |s| !self.governs(s))
+        ViewSettings {
+            to_north: new.to_north,
+            ..own.with(new, |s| !self.governs(s))
+        }
     }
 }
 

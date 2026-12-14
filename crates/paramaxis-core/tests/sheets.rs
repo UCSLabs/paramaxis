@@ -468,6 +468,7 @@ fn sheets_are_drawn_on() {
     let north = Draft::North {
         at: at(0.0, 0.0),
         turn: 0.0,
+        is_true: false,
     };
     let on = |side, draft: &Draft| {
         let draft = draft.clone();

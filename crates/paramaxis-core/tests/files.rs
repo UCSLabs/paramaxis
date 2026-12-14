@@ -782,6 +782,13 @@ fn everything() -> (Project, ElementId) {
                     north: 0.1 + 0.2,
                     ..Default::default()
                 }),
+                survey: Some(SurveyPoint {
+                    at: corner(0.1 + 0.2, -5.0),
+                    east: 531_234_567.8,
+                    north: 1.0 / 3.0,
+                    height: -42.0,
+                    grid: "EPSG:27700".into(),
+                }),
                 sun: Some(SunSettings {
                     minutes: 601,
                     zone: 5.5,
@@ -1036,6 +1043,7 @@ fn everything() -> (Project, ElementId) {
                 detail: Some(DetailLevel::Fine),
                 style: VisualStyle::Shaded,
                 shadows: true,
+                to_north: true,
                 hidden: [Category::Grids].into(),
                 filters: vec![FilterUse {
                     filter,
@@ -2675,12 +2683,19 @@ fn files_saved_by_format_167_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_168_still_open() {
+    let doc = Document::from_file(include_str!("data/format-168.paramaxis")).unwrap();
+    assert!(doc.survey_point().is_none());
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_168_still_open() {
-    assert_eq!(FORMAT_VERSION, 168);
-    let text = include_str!("data/format-168.paramaxis");
+fn files_saved_by_format_169_still_open() {
+    assert_eq!(FORMAT_VERSION, 169);
+    let text = include_str!("data/format-169.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

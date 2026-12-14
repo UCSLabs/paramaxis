@@ -420,6 +420,7 @@ const COUNTS: &[(&str, usize)] = &[
     ("IFCINDEXEDPOLYCURVE", 3),
     ("IFCINDEXEDPOLYGONALFACE", 1),
     ("IFCLOCALPLACEMENT", 2),
+    ("IFCMAPCONVERSION", 8),
     ("IFCMATERIAL", 3),
     ("IFCMATERIALLAYER", 7),
     ("IFCMATERIALLAYERSET", 3),
@@ -435,6 +436,7 @@ const COUNTS: &[(&str, usize)] = &[
     ("IFCPOLYLINE", 1),
     ("IFCPRODUCTDEFINITIONSHAPE", 3),
     ("IFCPROJECT", 9),
+    ("IFCPROJECTEDCRS", 7),
     ("IFCPROPERTYSET", 5),
     ("IFCPROPERTYSINGLEVALUE", 4),
     ("IFCPROPERTYENUMERATEDVALUE", 4),
@@ -701,6 +703,49 @@ fn files_from_other_programs_open() {
     // It was two kilometres away.
     assert!(shape.position.x.abs() < 5000.0, "{:?}", shape.position);
     assert_eq!(notes, ["moved near the origin from a long way off"]);
+    // Where it was is still known.
+    let there = doc.survey().of(shape.position);
+    assert!(there.x.hypot(there.y) > 1e6, "{there:?}");
+}
+
+#[test]
+fn where_a_project_is_goes_out_and_comes_back() {
+    let mut doc = house();
+    let point = SurveyPoint {
+        at: at(1000.0, 2000.0),
+        east: 531_234_567.0,
+        north: 180_456_789.0,
+        height: 12_345.0,
+        grid: "EPSG:27700".into(),
+    };
+    doc.transact("Survey", |t| {
+        let energy = t.energy();
+        t.set_energy(EnergySettings {
+            latitude: -33.5,
+            longitude: -70.508_75,
+            north: 30.0,
+            ..energy
+        })?;
+        t.set_survey_point(Some(point))
+    })
+    .unwrap();
+    fits_the_schema(&doc);
+    let (text, back) = there_and_back(&doc);
+    assert!(text.contains("IFCDIRECTION((0.5,0.866025))"));
+    assert!(text.contains("(-33,-30,0,0),(-70,-30,-31,-500000)"));
+    let (was, now) = (doc.survey(), back.doc.survey());
+    assert_eq!(now.point.grid, "EPSG:27700");
+    assert!((now.turn - 30.0).abs() < 1e-4, "{now:?}");
+    assert!((now.height(0.0) - 12_345.0).abs() < 1e-3);
+    for p in [at(0.0, 0.0), at(9000.0, -4000.0)] {
+        let (a, b) = (was.of(p), now.of(p));
+        assert!((a.x - b.x).hypot(a.y - b.y) < 0.1, "{a:?} {b:?}");
+    }
+    let place = back.doc.energy();
+    assert!((place.latitude + 33.5).abs() < 1e-9 && (place.longitude + 70.508_75).abs() < 1e-9);
+    // One that has not been told says nothing.
+    let (text, back) = there_and_back(&house());
+    assert!(!text.contains("IFCMAPCONVERSION") && back.doc.project().energy.is_none());
 }
 
 #[test]

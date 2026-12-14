@@ -368,6 +368,7 @@ impl Document {
             _ => None,
         });
         let edges = self.edges_on(side, &needed.flatten().collect(), model);
+        let survey = self.survey();
         let about = self.instances().filter_map(|(id, i)| {
             let Shape::Drafting(d) = &i.shape else {
                 return None;
@@ -422,7 +423,7 @@ impl Document {
                     let edge = edges.edge(edge)?;
                     let now = edge.place(*share);
                     let at = Point2::new(at.x + now.x - to.x, at.y + now.y - to.y);
-                    let drawn = edge.told((now, at), *says, &edges.plane?, paper);
+                    let drawn = edge.told((now, at), *says, (&edges.plane?, &survey), paper);
                     let drawn = drawn.unwrap_or_else(|| crate::Drawn {
                         label: Some((at, "?".into())),
                         ..Default::default()

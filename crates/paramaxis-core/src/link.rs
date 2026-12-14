@@ -47,6 +47,8 @@ pub struct Linked {
     levels: Vec<(ElementId, String, f64)>,
     grids: Vec<(ElementId, String, Vec<Line2>)>,
     cloud: Option<Arc<PointCloud>>,
+    /// Where it says that it is, if it does.
+    pub(crate) survey: Option<crate::Survey>,
 }
 
 /// A copy that no longer matches what it was copied from.
@@ -129,6 +131,7 @@ impl Linked {
             levels: levels.collect(),
             grids: grids.collect(),
             cloud: None,
+            survey: doc.survey_point().map(|_| doc.survey()),
         }
     }
 
@@ -150,7 +153,7 @@ impl Link {
         Line2::arc(self.place(line.start), self.place(line.end), bulge)
     }
 
-    fn place(&self, p: Point2) -> Point2 {
+    pub(crate) fn place(&self, p: Point2) -> Point2 {
         let (sin, cos) = self.rotation.sin_cos();
         let x = if self.mirrored { -p.x } else { p.x };
         Point2::new(
@@ -220,7 +223,7 @@ impl Link {
 }
 
 impl Document {
-    fn link(&self, id: ElementId) -> Result<&Link> {
+    pub(crate) fn link(&self, id: ElementId) -> Result<&Link> {
         match self.site(id)? {
             Site::Link(link) => Ok(link),
             _ => Err(wrong_kind(id, "linked project")),

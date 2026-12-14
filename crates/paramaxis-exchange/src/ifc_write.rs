@@ -3,8 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use paramaxis_core::{
-    BuildingModel, Category, Color, ComponentShape, Design, Document, ElementId, Lid, Line2, Loop,
-    PhaseStatus, Point2, Prism, Region, SlabShape, Value, WallOpening, WallShape,
+    BuildingModel, Category, Color, ComponentShape, Design, Document, ElementId, EnergySettings,
+    Lid, Line2, Loop, PhaseStatus, Point2, Prism, Region, SlabShape, Value, WallOpening, WallShape,
 };
 
 use crate::step::{Ref, Writer, list, real, text};
@@ -41,6 +41,15 @@ fn status_set(kind: &str) -> Option<&'static str> {
         "IFCBUILDINGELEMENTPROXY" => "Pset_BuildingElementProxyCommon",
         _ => return None,
     })
+}
+
+/// An angle as degrees, minutes, seconds and millionths of one.
+fn in_degrees(v: f64) -> String {
+    let sign = if v < 0.0 { -1 } else { 1 };
+    let all = (v.abs() * 3600.0 * 1e6).round() as i64;
+    let (seconds, rest) = (all / 1_000_000, all % 1_000_000);
+    let parts = [seconds / 3600, seconds / 60 % 60, seconds % 60, rest];
+    list(parts.map(|p| p * sign))
 }
 
 /// Something solid to write, with heights as elevations.
@@ -122,9 +131,34 @@ pub fn write_ifc(doc: &Document, model: &BuildingModel, name: &str, when: &str) 
     let units = w.add(format!("IFCUNITASSIGNMENT({})", list(units)));
     let origin = w.add("IFCCARTESIANPOINT((0.,0.,0.))");
     let world = w.add(format!("IFCAXIS2PLACEMENT3D({origin},$,$)"));
+    let survey = doc.survey();
+    let (sin, cos) = survey.turn.to_radians().sin_cos();
+    let north = match survey.turn {
+        0.0 => "$".into(),
+        _ => w
+            .add(format!("IFCDIRECTION(({},{}))", real(sin), real(cos)))
+            .to_string(),
+    };
     let context = w.add(format!(
-        "IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,{world},$)"
+        "IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,{world},{north})"
     ));
+    if let Some(point) = doc.survey_point() {
+        // Millimetres here, and metres there.
+        let grid = match point.grid.is_empty() {
+            true => "Unknown",
+            false => &point.grid,
+        };
+        let metre = w.add("IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.)");
+        let grid = w.add(format!("IFCPROJECTEDCRS({},$,$,$,$,$,{metre})", text(grid)));
+        let origin = survey.of(Point2::default());
+        let [east, north, height] =
+            [origin.x, origin.y, survey.height(0.0)].map(|v| real(v / 1000.0));
+        w.add(format!(
+            "IFCMAPCONVERSION({context},{grid},{east},{north},{height},{},{},0.001)",
+            real(cos),
+            real(sin)
+        ));
+    }
     let [body, axis] = [("Body", "MODEL_VIEW"), ("Axis", "GRAPH_VIEW")].map(|(name, view)| {
         w.add(format!(
             "IFCGEOMETRICREPRESENTATIONSUBCONTEXT('{name}','Model',*,*,*,*,{context},$,.{view}.,$)"
@@ -212,10 +246,16 @@ impl Export<'_> {
             },
         ));
         let place = self.w.add(format!("IFCLOCALPLACEMENT($,{world})"));
+        // Only where somebody has said, and not the place taken without.
+        let (now, usual) = (self.doc.energy(), EnergySettings::default());
+        let at = match (now.latitude, now.longitude) == (usual.latitude, usual.longitude) {
+            true => "$,$".into(),
+            false => format!("{},{}", in_degrees(now.latitude), in_degrees(now.longitude)),
+        };
         let root = self.root("site", 0, "Site");
-        let site = self
-            .w
-            .add(format!("IFCSITE({root},$,{place},$,$,.ELEMENT.,$,$,$,$,$)"));
+        let site = self.w.add(format!(
+            "IFCSITE({root},$,{place},$,$,.ELEMENT.,{at},$,$,$)"
+        ));
         let place = self.w.add(format!("IFCLOCALPLACEMENT({place},{world})"));
         let root = self.root("building", 0, name);
         let building = self

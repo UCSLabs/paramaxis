@@ -75,13 +75,30 @@ pub enum SpotSays {
     /// That as a triangle, with how far it rises for every hundred along. Only
     /// on elevations and sections.
     Triangle,
+    /// How far east and north it is on the survey's grid.
+    Survey,
+    /// How high it is by the survey.
+    SurveyHeight,
 }
 
 impl SpotSays {
     /// What can be said on plans.
-    pub const ALL: [Self; 3] = [Self::Height, Self::Coordinates, Self::Slope];
+    pub const ALL: [Self; 5] = [
+        Self::Height,
+        Self::SurveyHeight,
+        Self::Coordinates,
+        Self::Survey,
+        Self::Slope,
+    ];
     /// What can be said on elevations and sections.
-    pub const UPRIGHT: [Self; 4] = [Self::Height, Self::Coordinates, Self::Slope, Self::Triangle];
+    pub const UPRIGHT: [Self; 6] = [
+        Self::Height,
+        Self::SurveyHeight,
+        Self::Coordinates,
+        Self::Survey,
+        Self::Slope,
+        Self::Triangle,
+    ];
 
     fn is_usual(&self) -> bool {
         *self == Self::default()
@@ -93,6 +110,8 @@ impl SpotSays {
             Self::Coordinates => "Coordinates",
             Self::Slope => "Slope",
             Self::Triangle => "Slope as a triangle",
+            Self::Survey => "Survey coordinates",
+            Self::SurveyHeight => "Survey height",
         }
     }
 }
@@ -221,6 +240,9 @@ pub enum Draft {
     North {
         at: Point2,
         turn: f64,
+        /// Whether it keeps to true north instead, wherever that is.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        is_true: bool,
     },
     /// One of a type of detail item.
     Item {
@@ -480,6 +502,16 @@ pub(crate) fn said(z: f64) -> String {
 }
 
 /// Not less than nothing by less than is written.
+/// How far east and north something is.
+pub(crate) fn placed_at(p: Point2) -> String {
+    format!("E {:.3}  N {:.3}", in_metres(p.x), in_metres(p.y))
+}
+
+/// A height as surveys write it.
+pub(crate) fn in_survey(v: f64) -> String {
+    format!("{:.3} m", in_metres(v))
+}
+
 pub(crate) fn in_metres(v: f64) -> f64 {
     if v.abs() < 0.5 { 0.0 } else { v / 1000.0 }
 }
@@ -829,7 +861,7 @@ impl Draft {
                 }],
                 ..Drawn::default()
             },
-            Self::North { at, turn } => {
+            Self::North { at, turn, .. } => {
                 let place = |across: f64, along: f64| {
                     let (sin, cos) = turn.sin_cos();
                     let (x, y) = (across * paper, along * paper);
@@ -1066,7 +1098,7 @@ impl Document {
                 SpotSays::Slope | SpotSays::Triangle if is_upright => {
                     Some("an upright edge has no slope to speak of")
                 }
-                SpotSays::Coordinates if self.is_datum(edge.element) => {
+                SpotSays::Coordinates | SpotSays::Survey if self.is_datum(edge.element) => {
                     Some("that goes on for ever, so it is not at one place")
                 }
                 _ => None,
@@ -1098,6 +1130,13 @@ impl Document {
     /// `paper` is how many millimetres each one on paper stands for.
     pub fn drawn_plainly(&self, draft: &Draft, paper: f64) -> Option<Drawn> {
         match *draft {
+            Draft::North {
+                at, is_true: true, ..
+            } => {
+                let turn = -self.survey().turn.to_radians();
+                let is_true = false;
+                Draft::North { at, turn, is_true }.plainly(paper)
+            }
             Draft::Reference {
                 at,
                 to,
@@ -1345,14 +1384,15 @@ impl Document {
             Draft::Spot { at, says } => {
                 let level = self.view_kind(view).ok()?.level();
                 let text = match says {
-                    SpotSays::Coordinates => {
-                        let [x, y] = [at.x, at.y].map(in_metres);
-                        format!("E {x:.3}  N {y:.3}")
-                    }
-                    _ => {
-                        let height = self.surface_at(level, *at, model?);
-                        height.map_or("?".into(), said)
-                    }
+                    SpotSays::Coordinates => placed_at(*at),
+                    SpotSays::Survey => placed_at(self.survey().of(*at)),
+                    _ => match self.surface_at(level, *at, model?) {
+                        None => "?".into(),
+                        Some(z) if *says == SpotSays::SurveyHeight => {
+                            in_survey(self.survey().height(z))
+                        }
+                        Some(z) => said(z),
+                    },
                 };
                 let arm = paper * 1.5;
                 let line = |dx: f64, dy: f64| {
@@ -1639,6 +1679,18 @@ impl Transaction<'_> {
         self.edit_draft(id, |d| {
             if let Draft::Radius { says, .. } | Draft::SideRadius { says, .. } = d {
                 *says = to;
+            }
+        })
+    }
+
+    /// Has an arrow keep to true north, or else point as it was drawn.
+    pub fn set_north_true(&mut self, id: ElementId, to: bool) -> Result<()> {
+        if !matches!(self.draft(id), Some(Draft::North { .. })) {
+            return Err(wrong_kind(id, "north arrow"));
+        }
+        self.edit_draft(id, |d| {
+            if let Draft::North { is_true, .. } = d {
+                *is_true = to;
             }
         })
     }

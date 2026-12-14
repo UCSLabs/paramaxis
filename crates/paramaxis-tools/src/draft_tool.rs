@@ -359,6 +359,8 @@ pub struct DraftTool {
     side: Option<Side>,
     /// How many times smaller than life that is drawn.
     paper: f64,
+    /// Whether the project knows where it is in the world.
+    surveyed: bool,
     /// The upright view that the pointer is over, if not a plan.
     over: Option<Side>,
     /// Numbers for the stair under the pointer.
@@ -402,6 +404,7 @@ impl DraftTool {
             under: None,
             side: None,
             paper: 100.0,
+            surveyed: false,
             over: None,
             steps: None,
             way: None,
@@ -560,6 +563,14 @@ impl DraftTool {
         picked.map(|e| e.seen.line)
     }
 
+    /// What it says about a place, which is by the survey once there is one.
+    fn spot_says(&self) -> Option<SpotSays> {
+        Some(match self.kind.spot()? {
+            SpotSays::Coordinates if self.surveyed => SpotSays::Survey,
+            says => says,
+        })
+    }
+
     /// Whether the next click on an upright view has to be on an edge.
     pub fn wants_edge(&self) -> bool {
         match self.kind {
@@ -620,14 +631,14 @@ impl DraftTool {
                 at,
                 says: kind.curve()?,
             }),
-            (kind, _) => {
+            _ => {
                 let (edge, to, at) = self.spot_on(at)?;
                 Some(Draft::SideSpot {
                     edge: edge.of,
                     share: edge.seen.share(to),
                     to,
                     at,
-                    says: kind.spot()?,
+                    says: self.spot_says()?,
                 })
             }
         }
@@ -643,10 +654,11 @@ impl DraftTool {
                 let curve = edges.first()?.curve?;
                 Some(curve.measured(at, kind.curve()?, paper))
             }
-            (kind, _) => {
+            _ => {
                 let (edge, to, at) = self.spot_on(at)?;
                 let plane = doc.side_plane(side)?;
-                edge.seen.told((to, at), kind.spot()?, &plane, paper)
+                edge.seen
+                    .told((to, at), self.spot_says()?, (&plane, &doc.survey()), paper)
             }
         }
     }
@@ -712,7 +724,7 @@ impl DraftTool {
             DraftKind::Spot if self.over.is_some() => return Some(self.height_at(at)),
             DraftKind::Spot | DraftKind::Coordinates | DraftKind::Slope => Draft::Spot {
                 at,
-                says: self.kind.spot()?,
+                says: self.spot_says()?,
             },
             DraftKind::Measure => match self.points[..] {
                 [from, to] => Draft::Length { from, to, at },
@@ -751,6 +763,7 @@ impl DraftTool {
                     } else {
                         (-dx).atan2(dy)
                     },
+                    is_true: false,
                 }
             }
             DraftKind::Cloud if points.len() > 2 => Draft::Cloud {
@@ -868,6 +881,7 @@ impl DraftTool {
         pointer: Pointer,
     ) {
         (self.under, self.snap, self.over) = (None, None, None);
+        self.surveyed = doc.survey_point().is_some();
         let mut at = pointer.at;
         match self.kind {
             DraftKind::Angle if self.references.len() < 2 => {
@@ -1065,6 +1079,7 @@ impl DraftTool {
         self.pen.hover(here.then_some(at));
         let is_sheet = matches!(side, Side::Sheet(_));
         self.paper = f64::from(doc.side_scale(side));
+        self.surveyed = doc.survey_point().is_some();
         let paper = self.paper;
         let on_legend = matches!(side, Side::Section(id) if doc.is_legend(id));
         let suits = (self.kind != DraftKind::Symbol || on_legend)
@@ -1125,6 +1140,7 @@ impl DraftTool {
         self.over = Some(side);
         let mut at = at;
         self.paper = f64::from(doc.side_scale(side));
+        self.surveyed = doc.survey_point().is_some();
         if self.is_about_edges() && self.wants_edge() {
             let Some(near) = self.near.take() else {
                 let why = match self.kind.curve() {

@@ -1343,3 +1343,31 @@ fn sheets_can_be_upright() {
     let told = edit(&mut server, wrong).unwrap_err();
     assert!(told.contains("no title block"), "{told}");
 }
+
+#[test]
+fn projects_can_be_put_on_a_survey() {
+    let mut server = opened();
+    let told = json!([{"op": "set_coordinates", "at": [1000, 0], "east": 531234.5,
+                       "north": 180000, "height": 12.25, "true_north": 15, "grid": "EPSG:27700"}]);
+    edit(&mut server, told).unwrap();
+    edit(
+        &mut server,
+        json!([{"op": "set_coordinates", "north": 180001}]),
+    )
+    .unwrap();
+    let now = call(&mut server, "overview", json!({})).unwrap();
+    assert_eq!(now["true_north"], json!(15.0));
+    let point = &now["survey_point"];
+    assert_eq!(point["at"], json!([1000, 0]));
+    assert_eq!(
+        (point["east"].as_f64(), point["north"].as_f64()),
+        (Some(531_234.5), Some(180_001.0))
+    );
+    let forget = json!([{"op": "set_coordinates", "forget": true}]);
+    edit(&mut server, forget).unwrap();
+    let now = call(&mut server, "overview", json!({})).unwrap();
+    assert!(now["survey_point"].is_null());
+    let turn = json!([{"op": "set_view", "view": "South", "true_north_up": true}]);
+    let told = edit(&mut server, turn).unwrap_err();
+    assert!(told.contains("only plans"), "{told}");
+}

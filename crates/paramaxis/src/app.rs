@@ -1119,6 +1119,7 @@ impl App {
                         | review::Message::Keynotes(crate::keynotes::Message::Help)
                         | review::Message::Print(crate::print::Message::Help)
                         | review::Message::BoxSize(crate::box_size::Message::Help)
+                        | review::Message::Coordinates(crate::coordinates::Message::Help)
                         | review::Message::Paste(crate::pasting::Message::Help)
                         | review::Message::Templates(crate::templates::Message::Help)
                 )
@@ -5794,6 +5795,7 @@ impl App {
                 self.change("Change Measurement", |t| match to {
                     properties::Measured::Curve(says) => t.set_curve_says(id, says),
                     properties::Measured::Spot(says) => t.set_spot_says(id, says),
+                    properties::Measured::North(is_true) => t.set_north_true(id, is_true),
                 });
             }
             M::JoinRoof(to) => {
@@ -5964,6 +5966,27 @@ impl App {
             }
             M::ViewScale(view, scale) => {
                 self.change("View Scale", |t| t.set_view_scale(view, scale));
+            }
+            M::ViewNorth(view, to_north) => {
+                let Ok(mut settings) = self.doc.view_settings(view).map(|s| s.into_owned()) else {
+                    return;
+                };
+                settings.to_north = to_north;
+                self.notice = None;
+                self.change("Way Up", |t| t.set_view_settings(view, settings));
+                if self.notice.is_none() && to_north {
+                    let why = match self.doc.survey().turn {
+                        0.0 => {
+                            "True north is up the plan already. Coordinates…, under Massing & \
+                                Site, can say otherwise."
+                        }
+                        _ => {
+                            "True north is up the page on sheets, in PDFs and in print. Here the \
+                              plan stays as it is drawn."
+                        }
+                    };
+                    self.notice = Some(why.into());
+                }
             }
             M::SideScale(side, scale) => {
                 self.change("View Scale", |t| t.set_side_scale(side, scale));
@@ -7296,7 +7319,10 @@ impl App {
                     P::new(
                         "Property",
                         vec![site(i::PROPERTY, "Property line", SiteKind::Property)],
-                        vec![open(i::BEARINGS, "From bearings…", review::Page::Bearings)],
+                        vec![
+                            open(i::BEARINGS, "From bearings…", review::Page::Bearings),
+                            open(i::WORLD, "Coordinates…", review::Page::Coordinates),
+                        ],
                     ),
                 ]
             }
@@ -13021,6 +13047,84 @@ mod tests {
     }
 
     #[test]
+    fn projects_know_where_they_are() {
+        use crate::coordinates::{Field, Message as M};
+        use paramaxis_core::{Draft, Placed, Point2, SpotSays, Viewport};
+        let (mut ui, _) = room();
+        let view = ui.0.active_plan().unwrap();
+        ui.named(key::Named::Escape);
+        ui.0.run(Command::Select);
+        let at = Point2::new(1000.0, 2000.0);
+        let mut made = None;
+        ui.0.change("Draw", |t| {
+            let (says, turn) = (SpotSays::Survey, 0.0);
+            t.create_draft(view, Draft::Spot { at, says })
+                .map(|id| made = Some(id))?;
+            let is_true = true;
+            t.create_draft(view, Draft::North { at, turn, is_true })?;
+            Ok(())
+        });
+        ui.0.select(made);
+        ui.0.run(Command::Review(review::Page::Coordinates));
+        let send = |ui: &mut Ui, message| {
+            let message = review::Message::Coordinates(message);
+            let _ = ui.0.update(Message::Review(message));
+        };
+        let typed = |ui: &mut Ui, field, value: &str| send(ui, M::Typed(field, value.into()));
+        ui.act(|s| drop(s.find("True north").unwrap()));
+        typed(&mut ui, Field::East, "five");
+        send(&mut ui, M::Ok);
+        assert!(ui.0.review.coordinates.problem().contains("East needs"));
+        typed(&mut ui, Field::East, "531234.567");
+        typed(&mut ui, Field::North, "180000");
+        typed(&mut ui, Field::Turn, "30°");
+        send(&mut ui, M::Ok);
+        assert!(ui.0.review.page.is_none(), "{}", ui.0.status());
+        let point = ui.0.doc.survey_point().unwrap();
+        assert_eq!(point.at, at, "where the spot is");
+        assert!((point.east - 531_234_567.0).abs() < 1e-3);
+
+        // The plan says so at once, and on a sheet it turns as it is asked to.
+        let words = |drawing: &crate::drawing::Drawing| {
+            let all = drawing.items.iter().filter_map(|i| match i {
+                crate::drawing::Item::Text { text, angle, .. } => Some((text.clone(), *angle)),
+                _ => None,
+            });
+            all.collect::<Vec<_>>()
+        };
+        let says = "E 531234.567  N 180000.000";
+        let drawn = words(&ui.0.plans[&view].drawing());
+        assert!(drawn.contains(&(says.to_string(), 0.0)), "{drawn:?}");
+        let on_sheet = |ui: &Ui| {
+            let viewport = Viewport {
+                view: Placed::Plan(view),
+                at: Point2::default(),
+                scale: 100,
+                part: None,
+            };
+            let (doc, model, sheet) = (&ui.0.doc, &ui.0.model, paramaxis_core::Sheet::default());
+            crate::drawing::of(doc, model, &ui.0.scene, &sheet, &viewport)
+        };
+        let (a, b) = on_sheet(&ui).bounds().unwrap();
+        let to = properties::Message::ViewNorth(view, true);
+        let _ = ui.0.update(Message::Properties(to));
+        assert!(ui.0.status().contains("on sheets"), "{}", ui.0.status());
+        let turned = on_sheet(&ui);
+        let found = words(&turned);
+        let angle = found.iter().find(|(text, _)| text == says).unwrap().1;
+        assert!((angle - 30_f64.to_radians()).abs() < 1e-9);
+        let level = |(_, angle): &&(String, f64)| angle.abs() <= std::f64::consts::FRAC_PI_2 + 1e-5;
+        assert_eq!(found.iter().filter(level).count(), found.len(), "{found:?}");
+        let (c, d) = turned.bounds().unwrap();
+        assert!(d.x - c.x > b.x - a.x, "a turned room is wider");
+        // It is the same project with its place forgotten.
+        ui.0.run(Command::Review(review::Page::Coordinates));
+        send(&mut ui, M::Forget);
+        assert!(ui.0.doc.survey_point().is_none());
+        assert_eq!(ui.0.doc.survey().turn, 30.0);
+    }
+
+    #[test]
     fn sheets_take_the_size_of_their_title_block() {
         use paramaxis_core::SheetShape;
         use paramaxis_exchange::{CadFormat, CadItem, CadShape, read_cad, write_cad};
@@ -14958,6 +15062,7 @@ mod tests {
             P::Links,
             P::Shown,
             P::Bearings,
+            P::Coordinates,
             P::Worksets,
             P::Browsing,
             P::WorkPlane,
@@ -14983,6 +15088,7 @@ mod tests {
             let mut s = Simulator::with_size(Settings::default(), size, app.view());
             let closes = match page {
                 P::Bearings
+                | P::Coordinates
                 | P::Worksets
                 | P::Browsing
                 | P::WorkPlane

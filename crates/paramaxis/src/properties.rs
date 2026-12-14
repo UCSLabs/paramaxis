@@ -80,6 +80,8 @@ pub enum Message {
     ViewColor(ElementId, Option<ParameterId>),
     /// Sets how many times smaller than life a view prints.
     ViewScale(ElementId, u32),
+    /// Whether true north is up the sheet for a plan.
+    ViewNorth(ElementId, bool),
     /// The same for an elevation or section.
     SideScale(Side, u32),
     ViewNamed(String),
@@ -121,6 +123,8 @@ pub enum Message {
 pub enum Measured {
     Curve(CurveSays),
     Spot(SpotSays),
+    /// Whether an arrow keeps to true north.
+    North(bool),
 }
 
 /// Text typed but not yet applied.
@@ -146,6 +150,16 @@ struct LooksUp(bool);
 impl fmt::Display for LooksUp {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(if self.0 { "Up, at ceilings" } else { "Down" })
+    }
+}
+
+/// What is up the sheet for a plan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct WayUp(bool);
+
+impl fmt::Display for WayUp {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(if self.0 { "True north" } else { "As drawn" })
     }
 }
 
@@ -745,6 +759,13 @@ fn view_palette<'a>(
             way.text_size(TEXT_SIZE).padding([2, 6]).width(Fill).into(),
         )
     });
+    let ways = [WayUp(false), WayUp(true)];
+    let way_up = pick_list(ways, Some(WayUp(settings.to_north)), move |way| {
+        Message::ViewNorth(view, way.0)
+    })
+    .text_size(TEXT_SIZE)
+    .padding([2, 6])
+    .width(Fill);
     let title = crate::dock::Panel::Plan(view).title(doc);
     let rows = column![
         text(title).size(TEXT_SIZE).style(text::secondary),
@@ -757,6 +778,7 @@ fn view_palette<'a>(
         field("Template", templates.into()),
         field("Scale", scale),
         field("Cut height", cut),
+        field("Up the sheet", way_up.into()),
         field("Underlay", underlay.into()),
         looking,
         field("Phase", phase.into()),
@@ -959,6 +981,11 @@ fn measured<'a>(doc: &Document, id: ElementId) -> Option<Element<'a, Message>> {
         paramaxis_core::Draft::SideSpot { says, .. } => {
             let ways = SpotSays::UPRIGHT.map(|s| Named(Measured::Spot(s), s.name().into()));
             (ways.to_vec(), Measured::Spot(*says))
+        }
+        paramaxis_core::Draft::North { is_true, .. } => {
+            let ways = [(false, "North as drawn"), (true, "True north")];
+            let ways = ways.map(|(to, name)| Named(Measured::North(to), name.into()));
+            (ways.to_vec(), Measured::North(*is_true))
         }
         _ => return None,
     };

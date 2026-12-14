@@ -1,6 +1,7 @@
 //! Drawings as lines, fills, text and pictures, in millimetres on paper. The same ones
 //! go on the screen and into PDFs.
 
+use std::f64::consts::{FRAC_PI_2, PI};
 use std::sync::Arc;
 
 use glam::Vec3;
@@ -47,10 +48,77 @@ pub struct Picture {
 impl Picture {
     /// Red, green, blue and solidity of each.
     pub fn pixels(&self) -> &[u8] {
-        match &self.handle {
-            iced::widget::image::Handle::Rgba { pixels, .. } => pixels,
-            _ => &[],
-        }
+        pixels_of(&self.handle)
+    }
+}
+
+fn pixels_of(handle: &iced::widget::image::Handle) -> &[u8] {
+    match handle {
+        iced::widget::image::Handle::Rgba { pixels, .. } => pixels,
+        _ => &[],
+    }
+}
+
+impl Picture {
+    /// What it looks like turned about the origin, and the corners of that, from
+    /// those that it has. What was beyond its edges is clear.
+    fn turned(&self, [low, high]: [Point2; 2], by: f64) -> (Self, [Point2; 2]) {
+        let (sin, cos) = by.sin_cos();
+        let ends = [low, p(high.x, low.y), high, p(low.x, high.y)];
+        let ends = ends.map(|q| p(q.x * cos - q.y * sin, q.x * sin + q.y * cos));
+        let fold = |of: fn(&Point2) -> f64| {
+            let all = ends.iter().map(of);
+            all.fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(v), b.max(v)))
+        };
+        let ((left, right), (bottom, top)) = (fold(|q| q.x), fold(|q| q.y));
+        let (w, h) = self.size;
+        let fine = f64::from(w) / (high.x - low.x).max(1e-9);
+        let size = [right - left, top - bottom].map(|v| (v * fine).round().clamp(1.0, 16_000.0));
+        let (wide, tall) = (size[0] as u32, size[1] as u32);
+        let sampled = |of: &iced::widget::image::Handle| {
+            let from = pixels_of(of);
+            let at = |x: i64, y: i64| -> [f64; 4] {
+                if x < 0 || y < 0 || x >= i64::from(w) || y >= i64::from(h) {
+                    return [0.0; 4];
+                }
+                let i = (y as usize * w as usize + x as usize) * 4;
+                from.get(i..i + 4)
+                    .map_or([0.0; 4], |c| [c[0], c[1], c[2], c[3]].map(f64::from))
+            };
+            let mut pixels = Vec::with_capacity(wide as usize * tall as usize * 4);
+            for j in 0..tall {
+                for i in 0..wide {
+                    let x = left + (f64::from(i) + 0.5) / f64::from(wide) * (right - left);
+                    let y = top - (f64::from(j) + 0.5) / f64::from(tall) * (top - bottom);
+                    let (x, y) = (x * cos + y * sin, y * cos - x * sin);
+                    // Between the middles of the four nearest.
+                    let x = (x - low.x) / (high.x - low.x) * f64::from(w) - 0.5;
+                    let y = (high.y - y) / (high.y - low.y) * f64::from(h) - 0.5;
+                    let (a, b) = (x.floor(), y.floor());
+                    let (u, v) = (x - a, y - b);
+                    let (a, b) = (a as i64, b as i64);
+                    let parts = [
+                        (at(a, b), (1.0 - u) * (1.0 - v)),
+                        (at(a + 1, b), u * (1.0 - v)),
+                        (at(a, b + 1), (1.0 - u) * v),
+                        (at(a + 1, b + 1), u * v),
+                    ];
+                    let solid: f64 = parts.iter().map(|(c, s)| c[3] * s).sum();
+                    for k in 0..3 {
+                        let sum: f64 = parts.iter().map(|(c, s)| c[k] * c[3] * s).sum();
+                        pixels.push((sum / solid.max(1e-9)).round().min(255.0) as u8);
+                    }
+                    pixels.push(solid.round().min(255.0) as u8);
+                }
+            }
+            iced::widget::image::Handle::from_rgba(wide, tall, pixels)
+        };
+        let shown = Self {
+            size: (wide, tall),
+            handle: sampled(&self.handle),
+            dark: self.dark.as_ref().map(sampled),
+        };
+        (shown, [p(left, bottom), p(right, top)])
     }
 }
 
@@ -399,6 +467,68 @@ impl Drawing {
         kept
     }
 
+    /// Turns it all anticlockwise about its origin. What was level stays the right
+    /// way up with the rest, and other writing still reads from below or the right.
+    pub fn turn(&mut self, by: f64) {
+        if by == 0.0 {
+            return;
+        }
+        let (sin, cos) = by.sin_cos();
+        let turned = |q: Point2| p(q.x * cos - q.y * sin, q.x * sin + q.y * cos);
+        let turn = |q: &mut Point2| *q = turned(*q);
+        let mut pictures = vec![];
+        for (i, item) in self.items.iter_mut().enumerate() {
+            match item {
+                Item::Picture { .. } => pictures.push(i),
+                Item::Line { points, .. } => points.iter_mut().for_each(turn),
+                Item::Hatch { lines, .. } => lines.iter_mut().flatten().for_each(turn),
+                Item::Fill { loops, .. } => loops.iter_mut().flatten().for_each(turn),
+                Item::Text {
+                    at, angle, align, ..
+                } => {
+                    turn(at);
+                    let was = *angle;
+                    *angle = (*angle + by + PI).rem_euclid(2.0 * PI) - PI;
+                    if was.abs() > 1e-6 && angle.abs() > FRAC_PI_2 + 1e-6 {
+                        *angle -= PI.copysign(*angle);
+                        *align = match align {
+                            Align::Left => Align::Right,
+                            Align::Centre => Align::Centre,
+                            Align::Right => Align::Left,
+                        };
+                    }
+                }
+            }
+        }
+        // These are only shadows, which take up no room of their own.
+        let rest = self
+            .items
+            .iter()
+            .filter(|i| !matches!(i, Item::Picture { .. }));
+        let rest = Self {
+            items: rest.cloned().collect(),
+            ..Self::default()
+        };
+        let around = rest.bounds();
+        for i in pictures {
+            if let Item::Picture {
+                low,
+                high,
+                within,
+                picture,
+                ..
+            } = &mut self.items[i]
+            {
+                let (shown, corners) = picture.turned([*low, *high], by);
+                *picture = Arc::new(shown);
+                [*low, *high] = corners;
+                *within = around.map_or(corners, |(a, b)| [a, b]);
+            }
+        }
+        // Nothing runs along the sheet any more, so it is lined up by its edges.
+        self.marks = Default::default();
+    }
+
     pub fn shift(&mut self, x: f64, y: f64) {
         for (marks, by) in self.marks.iter_mut().zip([x, y]) {
             marks.iter_mut().for_each(|m| *m += by);
@@ -544,6 +674,9 @@ pub fn of(
                 shade(&mut drawing, &cast, &plan);
             }
             drawing.marks = marks(doc, view);
+            if doc.view_settings(view).is_ok_and(|s| s.to_north) {
+                drawing.turn(doc.survey().turn.to_radians());
+            }
             drawing
         }
         Placed::Elevation(_) | Placed::Section(_) => {

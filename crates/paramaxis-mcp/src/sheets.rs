@@ -247,6 +247,11 @@ pub const OPERATIONS: &[Operation] = &[
             ("scale", Number, "Such as 50, for 1:50."),
             ("crop", Points, "Two opposite corners of what to show."),
             ("cropped", Flag, "False shows everything again."),
+            (
+                "true_north_up",
+                Flag,
+                "Whether true north is up the sheet for a plan, rather than the way it is drawn.",
+            ),
         ],
     },
     Operation {
@@ -862,6 +867,9 @@ pub fn run(
                 if a.get("crop").is_some() || a.get("cropped").is_some() {
                     return Err("only plans are cropped here".into());
                 }
+                if a.get("true_north_up").is_some() {
+                    return Err("only plans can have true north up the sheet".into());
+                }
                 if let Some(scale) = scale(a)? {
                     t.set_side_scale(side, scale)?;
                 }
@@ -876,6 +884,11 @@ pub fn run(
             }
             if a.get("cropped").is_some() {
                 t.set_crop_off(view, !a.flag("cropped")?)?;
+            }
+            if a.get("true_north_up").is_some() {
+                let mut settings = t.view_settings(view)?.into_owned();
+                settings.to_north = a.flag("true_north_up")?;
+                t.set_view_settings(view, settings)?;
             }
             Ok(vec![])
         }

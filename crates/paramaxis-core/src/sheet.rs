@@ -260,6 +260,9 @@ pub struct ProjectInfo {
     /// What the energy model and heat loads go by, once they are changed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub energy: Option<crate::EnergySettings>,
+    /// Where the project is, once a survey has said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub survey: Option<crate::SurveyPoint>,
     /// The sun that casts shadows, once it is changed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sun: Option<crate::SunSettings>,
@@ -309,6 +312,7 @@ impl ProjectInfo {
         let weights = || self.weights.as_ref().and_then(|w| w.problem());
         let suns = || crate::sun::problem_of(&self.suns);
         energy
+            .or_else(|| self.survey.as_ref().and_then(|s| s.problem()))
             .or_else(sun)
             .or_else(suns)
             .or_else(detail)

@@ -9,7 +9,7 @@ pub(crate) const MIN_SIZE: f64 = 1.0;
 /// The most an arc can curve, which is nearly a full circle.
 pub(crate) const MAX_BULGE: f64 = 50.0;
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 pub struct Point2 {
     pub x: f64,
     pub y: f64,

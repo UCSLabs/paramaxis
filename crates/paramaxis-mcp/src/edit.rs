@@ -1008,6 +1008,29 @@ const OPERATIONS: &[Operation] = &[
         optional: &[],
     },
     Operation {
+        name: "set_coordinates",
+        about: "Says what a survey has for one place in the plan, and which way true north is. \
+                Survey coordinates and IFC files go by them. Anything left out stays.",
+        required: &[],
+        optional: &[
+            ("at", Point, "The place in the plan that the survey knows."),
+            ("east", Number, "What the survey has for it, in metres."),
+            ("north", Number, "The same, in metres."),
+            (
+                "height",
+                Number,
+                "What the survey has for a height of 0 in the project, in metres.",
+            ),
+            (
+                "true_north",
+                Number,
+                "Degrees clockwise from up the plan to true north.",
+            ),
+            ("grid", Text, "The survey's grid, such as EPSG:27700."),
+            ("forget", Flag, "True forgets the survey point first."),
+        ],
+    },
+    Operation {
         name: "set_energy_settings",
         about: "Changes what heat loads and the energy model assume. Anything left out stays.",
         required: &[],
@@ -2116,6 +2139,32 @@ fn run(
             let kind = t.group(a.id(t, names, "group")?)?.kind;
             let level = a.level(t, names, "level")?;
             one(t.place_group(kind, level, a.point("at")?)?)
+        }
+        "set_coordinates" => {
+            if a.get("forget").is_some() && a.flag("forget")? {
+                t.set_survey_point(None)?;
+            }
+            let turn = t.survey().turn;
+            t.set_true_north(a.number_or("true_north", turn)?)?;
+            let keys = ["at", "east", "north", "height", "grid"];
+            if keys.iter().any(|key| a.get(key).is_some()) {
+                let mut point = t.survey_point().unwrap_or_default();
+                if a.get("at").is_some() {
+                    point.at = a.point("at")?;
+                }
+                for (key, field) in [
+                    ("east", &mut point.east),
+                    ("north", &mut point.north),
+                    ("height", &mut point.height),
+                ] {
+                    *field = a.number_or(key, *field / 1000.0)? * 1000.0;
+                }
+                if a.get("grid").is_some() {
+                    point.grid = a.text("grid")?.trim().into();
+                }
+                t.set_survey_point(Some(point))?;
+            }
+            Ok(vec![])
         }
         "set_energy_settings" => {
             let mut s = t.energy();

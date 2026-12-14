@@ -7,7 +7,7 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use serde::{Deserialize, Serialize};
 
-use crate::drafting::{arc, away, in_metres, said, steepness};
+use crate::drafting::{arc, away, in_survey, placed_at, said, steepness};
 use crate::model::Shape;
 use crate::upright_cut::cut_of;
 use crate::{
@@ -674,17 +674,26 @@ impl SeenEdge {
         &self,
         (to, at): (Point2, Point2),
         says: SpotSays,
-        plane: &Plane,
+        (plane, survey): (&Plane, &crate::Survey),
         paper: f64,
     ) -> Option<Drawn> {
+        let place = || {
+            let [a, b] = self.depths?;
+            let share = self.share(to);
+            Some(plane.point(to.x, a + (b - a) * share))
+        };
         match says {
             SpotSays::Height => Some(crate::drafting::flagged((at, to), said(to.y), paper, true)),
-            SpotSays::Coordinates => {
-                let [a, b] = self.depths?;
-                let share = self.share(to);
-                let place = plane.point(to.x, a + (b - a) * share);
-                let [x, y] = [place.x, place.y].map(in_metres);
-                let says = format!("E {x:.3}  N {y:.3}");
+            SpotSays::SurveyHeight => {
+                let says = in_survey(survey.height(to.y));
+                Some(crate::drafting::flagged((at, to), says, paper, true))
+            }
+            SpotSays::Coordinates | SpotSays::Survey => {
+                let place = place()?;
+                let says = placed_at(match says {
+                    SpotSays::Survey => survey.of(place),
+                    _ => place,
+                });
                 Some(crate::drafting::flagged((at, to), says, paper, false))
             }
             SpotSays::Slope | SpotSays::Triangle if self.is_upright() => None,
