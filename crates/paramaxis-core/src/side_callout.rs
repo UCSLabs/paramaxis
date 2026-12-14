@@ -4,7 +4,7 @@
 use crate::model::{Section, Shape};
 use crate::side_note::rightwards;
 use crate::{
-    Category, CropFrame, Document, ElementId, Error, Line2, Placed, Point2, Result, Side,
+    Category, CropFrame, Document, ElementId, Error, Line2, Placed, Point2, Result, Setting, Side,
     Transaction, Upright,
 };
 
@@ -56,7 +56,16 @@ impl Document {
         found.collect()
     }
 
-    /// How many times smaller than life a view is drawn: as on its sheet, if it
+    /// The template that says how large an elevation or section is drawn, if
+    /// one does.
+    pub(crate) fn scaled_by(&self, side: Side) -> Option<&crate::ViewTemplate> {
+        let template = self.own_upright(Some(side)).template?;
+        let template = self.template(template).ok()?;
+        template.governs(Setting::Scale).then_some(template)
+    }
+
+    /// How many times smaller than life a view is drawn: as its template says,
+    /// or as on its sheet, if it
     /// is on one, or else as was said. Callouts were once always at 1:50.
     pub fn scale_of(&self, view: Placed) -> u32 {
         let side = match view {
@@ -65,6 +74,9 @@ impl Document {
             Placed::Section(id) => Side::Section(id),
             _ => return USUAL,
         };
+        if let Some(template) = self.scaled_by(side) {
+            return template.settings.scale;
+        }
         let sheet = self.sheet_of(view).and_then(|id| self.sheet(id).ok());
         let on = sheet.and_then(|s| s.viewports.iter().find(|v| v.view == view));
         on.map(|v| v.scale)
@@ -160,16 +172,45 @@ impl Transaction<'_> {
                 return Err(Error::InvalidValue("that has no scale of its own".into()));
             }
         };
+        if let Some(template) = self.scaled_by(side) {
+            return match template.settings.scale == scale {
+                true => Ok(()),
+                false => Err(crate::view::locked(template)),
+            };
+        }
+        self.update_upright(Some(side), |u| u.scale = Some(scale))?;
+        self.scale_on_sheets(view, scale)
+    }
+
+    /// Draws a view at a scale on every sheet that it is on.
+    fn scale_on_sheets(&mut self, view: Placed, scale: u32) -> Result<()> {
         for id in self.sheets() {
             let mut sheet = self.sheet(id)?.clone();
             let on = sheet.viewports.iter_mut();
             let mut on = on.filter(|v| v.view == view && v.scale != scale).peekable();
             if on.peek().is_some() {
                 on.for_each(|v| v.scale = scale);
-                self.set_sheet(id, sheet)?;
+                self.write(id, Some(crate::model::Record::Sheet(sheet)));
             }
         }
-        self.update_upright(Some(side), |u| u.scale = Some(scale))?;
+        Ok(())
+    }
+
+    /// Has sheets draw elevations and sections as large as templates now say,
+    /// or as they were before they followed one.
+    pub(crate) fn follow_scales(&mut self, sides: impl IntoIterator<Item = Side>) -> Result<()> {
+        for side in sides {
+            let view = match side {
+                Side::Facing(facing) => Placed::Elevation(facing),
+                Side::Section(id) => Placed::Section(id),
+                _ => continue,
+            };
+            let said = self.scaled_by(side).map(|t| t.settings.scale);
+            let own = || self.own_upright(Some(side)).scale;
+            if let Some(scale) = said.or_else(own) {
+                self.scale_on_sheets(view, scale)?;
+            }
+        }
         Ok(())
     }
 

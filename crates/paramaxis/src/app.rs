@@ -8012,11 +8012,15 @@ impl App {
                 bar = bar
                     .push(side.map(|side| {
                         let now = properties::Scale(self.doc.side_scale(side));
+                        if locked(Setting::Scale) {
+                            let now = text(now.to_string()).size(11).style(text::secondary);
+                            return Element::from(now);
+                        }
                         let scales = properties::SCALES.map(properties::Scale);
                         let scales = pick_list(scales, Some(now), move |s| {
                             Message::Properties(properties::Message::SideScale(side, s.0))
                         });
-                        scales.text_size(11).padding([1, 6])
+                        scales.text_size(11).padding([1, 6]).into()
                     }))
                     .push(viewing::upright_details(
                         panel,
@@ -18269,6 +18273,25 @@ mod tests {
         ui.choose("Delete");
         assert!(ui.0.doc.templates().is_empty());
         assert_eq!(ui.0.view.style, VisualStyle::Realistic, "as it was");
+
+        // Elevations have a scale from theirs, and 3D views none.
+        let south = Source::Facing(Facing::South);
+        ui.0.dock.open(Panel::Elevation(south));
+        ui.0.sync_views();
+        ui.0.save_template(Panel::Elevation(south));
+        send(&mut ui, M::Scale(20));
+        assert_eq!(ui.0.elevations[&south].scale, 20);
+        ui.centre_of("1 : 20");
+        let other = Source::Facing(Facing::North);
+        ui.0.dock.open(Panel::Elevation(other));
+        ui.0.sync_views();
+        ui.0.last_view = Some(Panel::Elevation(other));
+        ui.0.run(Command::Review(review::Page::Templates));
+        let theirs = ui.0.doc.templates()[0];
+        send(&mut ui, M::Choose(theirs));
+        send(&mut ui, M::Copy);
+        assert_eq!(ui.0.template_on(Panel::Elevation(other)), None);
+        assert_eq!(ui.0.elevations[&other].scale, 20);
 
         // Plans have theirs, with a scale.
         let plan = ui.0.doc.views()[0].0;

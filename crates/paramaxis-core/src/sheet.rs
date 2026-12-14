@@ -500,9 +500,33 @@ impl Transaction<'_> {
     pub fn create_sheet(&mut self, mut sheet: Sheet) -> Result<ElementId> {
         sheet.numbers = sheet.settled();
         self.check_sheet(&sheet, None)?;
+        self.scale_by_templates(None, &mut sheet)?;
         self.match_legends(None, &mut sheet)?;
         self.keep_scales(&sheet.viewports)?;
         Ok(self.add(Record::Sheet(sheet)))
+    }
+
+    /// Has views be as large as their templates say. Refuses to change that of
+    /// one which was there already.
+    fn scale_by_templates(&self, own: Option<ElementId>, sheet: &mut Sheet) -> Result<()> {
+        let was = own.and_then(|id| self.sheet(id).ok());
+        for viewport in &mut sheet.viewports {
+            let side = match viewport.view {
+                Placed::Elevation(facing) => crate::Side::Facing(facing),
+                Placed::Section(id) => crate::Side::Section(id),
+                _ => continue,
+            };
+            let Some(template) = self.scaled_by(side) else {
+                continue;
+            };
+            let scale = template.settings.scale;
+            let there = was.is_some_and(|s| s.viewports.iter().any(|v| v.view == viewport.view));
+            if there && viewport.scale != scale {
+                return Err(crate::view::locked(template));
+            }
+            viewport.scale = scale;
+        }
+        Ok(())
     }
 
     /// Has each legend be as large on every sheet as it is on one that changes.
@@ -539,7 +563,9 @@ impl Transaction<'_> {
                 Placed::Section(id) if self.section(id).is_ok() => crate::Side::Section(id),
                 _ => continue,
             };
-            if self.own_upright(Some(side)).scale != Some(viewport.scale) {
+            // What it had of its own is kept for when it has no template.
+            let own = self.own_upright(Some(side)).scale;
+            if self.scaled_by(side).is_none() && own != Some(viewport.scale) {
                 self.update_upright(Some(side), |u| u.scale = Some(viewport.scale))?;
             }
         }
@@ -550,6 +576,7 @@ impl Transaction<'_> {
         sheet.numbers = sheet.settled();
         self.sheet(id)?;
         self.check_sheet(&sheet, Some(id))?;
+        self.scale_by_templates(Some(id), &mut sheet)?;
         self.match_legends(Some(id), &mut sheet)?;
         let left = self.sheet(id)?.viewports.iter();
         let left = left.filter(|v| !sheet.viewports.iter().any(|on| on.view == v.view));

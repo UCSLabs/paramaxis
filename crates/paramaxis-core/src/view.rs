@@ -435,7 +435,8 @@ pub struct ViewTemplate {
     pub name: String,
     pub settings: ViewSettings,
     /// Whether it is for elevations, sections and 3D views, rather than plans.
-    /// Those take from it what is hidden, the detail, the style and shadows.
+    /// Those take from it what is hidden, the detail, the style and shadows, and
+    /// elevations and sections their scale.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub upright: bool,
     /// What it leaves to each view that follows it.
@@ -647,6 +648,15 @@ impl Document {
         self.others().filter(follows).count()
     }
 
+    /// The elevations and sections that follow a template.
+    fn sides_following(&self, template: ElementId) -> Vec<crate::Side> {
+        let sides = self.others().filter_map(|(_, r)| match r {
+            Record::Upright(u) if u.template == Some(template) => u.on,
+            _ => None,
+        });
+        sides.collect()
+    }
+
     /// The template that a view takes its settings from.
     pub fn template_of(&self, view: ElementId) -> Option<ElementId> {
         self.view(view).ok()?.template
@@ -846,7 +856,7 @@ impl Transaction<'_> {
                 ..template.clone()
             };
             self.write(id, Some(Record::Template(template)));
-            return Ok(());
+            return self.follow_scales(self.sides_following(id));
         }
         let view = self.view(id)?;
         let settings = match view.template {
@@ -869,7 +879,7 @@ impl Transaction<'_> {
             ..self.template(id)?.clone()
         };
         self.write(id, Some(Record::Template(template)));
-        Ok(())
+        self.follow_scales(self.sides_following(id))
     }
 
     pub fn set_view_scale(&mut self, view: ElementId, scale: u32) -> Result<()> {

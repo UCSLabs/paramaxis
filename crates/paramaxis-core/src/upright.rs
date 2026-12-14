@@ -592,18 +592,26 @@ impl Transaction<'_> {
         };
         self.check_upright(&upright)?;
         self.write_upright(upright);
-        Ok(())
+        self.follow_scales(view)
     }
 
     /// Makes a template from how an elevation, section or 3D view is shown.
     pub fn create_upright_template(&mut self, name: &str, like: Option<Side>) -> Result<ElementId> {
         self.check_unique(name, None, |r| matches!(r, Record::Template(_)))?;
-        let settings = self.upright(like).settings();
+        let mut settings = self.upright(like).settings();
+        let mut free = BTreeSet::new();
+        match like {
+            Some(side @ (Side::Facing(_) | Side::Section(_))) => {
+                settings.scale = self.side_scale(side);
+            }
+            // 3D views have none to give it.
+            _ => drop(free.insert(crate::Setting::Scale)),
+        }
         Ok(self.add(Record::Template(ViewTemplate {
             name: name.into(),
             settings,
             upright: true,
-            free: BTreeSet::new(),
+            free,
         })))
     }
 

@@ -562,3 +562,88 @@ fn plans_show_other_levels_under_theirs() {
     doc.transact("Delete", |t| t.delete(l1)).unwrap();
     assert_eq!(doc.underlay(view), None);
 }
+
+#[test]
+fn templates_say_the_scale_of_elevations_and_sections() {
+    let mut h = plan();
+    let [south, north] = [Facing::South, Facing::North].map(Side::Facing);
+    let placed = |facing| Placed::Elevation(facing);
+    h.edit(|t| t.set_side_scale(south, 50));
+    h.edit(|t| t.set_side_scale(north, 200));
+    let template = h.edit(|t| t.create_upright_template("Sides", Some(south)));
+    let sheet = |scale| Sheet {
+        number: "A1".into(),
+        name: "North".into(),
+        viewports: vec![Viewport {
+            view: placed(Facing::North),
+            at: Point2::new(200.0, 200.0),
+            scale,
+            part: None,
+        }],
+        ..Default::default()
+    };
+    let on = h.edit(|t| t.create_sheet(sheet(200)));
+    let scales = |h: &Plan| {
+        let sheet = h.p.doc.sheet(on).unwrap();
+        (h.p.doc.side_scale(north), sheet.viewports[0].scale)
+    };
+    h.edit(|t| t.set_upright_template(Some(north), Some(template)));
+    assert_eq!(scales(&h), (50, 50), "as it was made");
+    let mut settings = h.p.doc.template(template).unwrap().settings.clone();
+    settings.scale = 20;
+    h.edit(|t| t.set_view_settings(template, settings));
+    assert_eq!(scales(&h), (20, 20));
+    assert_eq!(h.p.doc.side_scale(south), 50, "it does not follow it");
+
+    // Neither the view nor its sheet can say otherwise.
+    let doc = &mut h.p.doc;
+    let by_itself = doc.transact("Scale", |t| t.set_side_scale(north, 100));
+    assert!(matches!(by_itself, Err(Error::Locked(_))));
+    let on_sheet = doc.transact("Scale", |t| t.set_sheet(on, sheet(100)));
+    assert!(matches!(on_sheet, Err(Error::Locked(_))));
+    doc.transact("Off", |t| {
+        t.set_sheet(
+            on,
+            Sheet {
+                viewports: vec![],
+                ..sheet(1)
+            },
+        )
+    })
+    .unwrap();
+    // One that is put on a sheet is as large as the template says.
+    doc.transact("On", |t| t.set_sheet(on, sheet(100))).unwrap();
+    assert_eq!(scales(&h), (20, 20));
+
+    // What it had of its own comes back.
+    h.edit(|t| t.set_template_free(template, [Setting::Scale].into()));
+    assert_eq!(scales(&h), (200, 200));
+    h.edit(|t| t.set_template_free(template, [].into()));
+    assert_eq!(scales(&h), (20, 20));
+    h.edit(|t| t.set_upright_template(Some(north), None));
+    assert_eq!(scales(&h), (200, 200));
+
+    // Those of 3D views have none to give.
+    let solid = h.edit(|t| t.create_upright_template("Solid", None));
+    h.edit(|t| t.set_upright_template(Some(north), Some(solid)));
+    assert_eq!(scales(&h), (200, 200));
+}
+
+#[test]
+fn templates_of_older_files_leave_scales_alone() {
+    let mut h = plan();
+    let south = Side::Facing(Facing::South);
+    h.edit(|t| t.set_side_scale(south, 50));
+    let template = h.edit(|t| t.create_upright_template("Sides", Some(south)));
+    h.edit(|t| t.set_upright_template(Some(south), Some(template)));
+    let mut settings = h.p.doc.template(template).unwrap().settings.clone();
+    settings.scale = 100;
+    h.edit(|t| t.set_view_settings(template, settings));
+    let now = format!("\"version\":{FORMAT_VERSION}");
+    let file = h.p.doc.to_file();
+    assert!(file.contains(&now));
+    let old = Document::from_file(&file.replace(&now, "\"version\":130")).unwrap();
+    assert_eq!(old.side_scale(south), 50);
+    let same = Document::from_file(&file).unwrap();
+    assert_eq!(same.side_scale(south), 100);
+}

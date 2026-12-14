@@ -1570,10 +1570,14 @@ fn files_saved_by_format_62_still_open() {
 #[test]
 fn files_saved_by_format_63_still_open() {
     let doc = Document::from_file(include_str!("data/format-63.paramaxis")).unwrap();
+    let free = |t: &ElementId| doc.template(*t).unwrap().free.clone();
+    assert!(doc.templates_for(false).iter().all(|t| free(t).is_empty()));
+    // Nothing went by the scale of these until format 131.
+    let only_scale = [Setting::Scale].into();
     assert!(
-        doc.templates()
+        doc.templates_for(true)
             .iter()
-            .all(|t| doc.template(*t).unwrap().free.is_empty())
+            .all(|t| free(t) == only_scale)
     );
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
@@ -2123,12 +2127,19 @@ fn files_saved_by_format_129_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_130_still_open() {
+    let doc = Document::from_file(include_str!("data/format-130.paramaxis")).unwrap();
+    assert!(doc.sheets().len() > 1);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_130_still_open() {
-    assert_eq!(FORMAT_VERSION, 130);
-    let text = include_str!("data/format-130.paramaxis");
+fn files_saved_by_format_131_still_open() {
+    assert_eq!(FORMAT_VERSION, 131);
+    let text = include_str!("data/format-131.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

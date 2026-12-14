@@ -104,8 +104,9 @@ use crate::{
 /// 127 elevations from a place in a plan,
 /// 128 scales of elevations and sections,
 /// 129 drafting views,
-/// and 130 legends. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 130;
+/// 130 legends, and
+/// 131 templates that say the scale of elevations and sections. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 131;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -236,6 +237,14 @@ impl Document {
                         ..t.template(id)?.settings.clone()
                     };
                     t.set_view_settings(id, settings)?;
+                }
+            }
+            // Those for elevations and sections had one, but nothing went by it.
+            if header.version < 131 {
+                for id in t.templates_for(true) {
+                    let mut free = t.template(id)?.free.clone();
+                    free.insert(crate::Setting::Scale);
+                    t.set_template_free(id, free)?;
                 }
             }
             if header.version < 16 {

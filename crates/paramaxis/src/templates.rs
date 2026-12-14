@@ -6,7 +6,7 @@ use iced::widget::{
 };
 use iced::{Center, Element, Fill, FillPortion};
 use paramaxis_core::{
-    Category, DetailLevel, Document, ElementId, PhaseFilter, Setting, Upright, ViewSettings,
+    Category, DetailLevel, Document, ElementId, PhaseFilter, Setting, Side, Upright, ViewSettings,
     VisualStyle,
 };
 
@@ -217,7 +217,15 @@ impl App {
                 t.set_upright(Upright {
                     template: None,
                     ..t.upright(side).following(&template)
-                })
+                })?;
+                match side {
+                    Some(on @ (Side::Facing(_) | Side::Section(_)))
+                        if template.governs(Setting::Scale) =>
+                    {
+                        t.set_side_scale(on, template.settings.scale)
+                    }
+                    _ => Ok(()),
+                }
             });
         }
         if self.notice.is_none() {
@@ -359,11 +367,11 @@ fn said<'a>(
         1 => "1 view follows it.".to_string(),
         n => format!("{n} views follow it."),
     };
-    let scales = (!template.upright).then(|| {
+    let scales = {
         let current = Scale(settings.scale);
         let scales = pick_list(SCALES.map(Scale), Some(current), |s| Message::Scale(s.0));
         field("Scale", Setting::Scale, picker(scales))
-    });
+    };
     // Views with no scale show everything unless told otherwise.
     let mut levels: Vec<_> = DetailLevel::ALL
         .map(|d| Named(Some(d), d.name().to_string()))
