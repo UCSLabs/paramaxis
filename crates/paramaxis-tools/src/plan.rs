@@ -9,7 +9,9 @@ use paramaxis_core::{
 };
 
 use crate::geometry::{nearest_on, point, vec};
+use crate::layers::LayerJoins;
 use crate::wall_tool::Pointer;
+use crate::wrap::Wraps;
 
 /// Height above the level at which a plan cuts through the model.
 pub const CUT_HEIGHT: f64 = 1200.0;
@@ -175,7 +177,8 @@ pub fn layers_on(
         let lines = shape.lines_at(at, &joints).into_iter();
         Some(lines.map(|l| (w.id, l)).collect::<Vec<_>>())
     });
-    crate::layers::LayerJoins::new(doc, shapes, walls).mend_lines(lines.flatten().collect())
+    let lines = LayerJoins::new(doc, shapes, walls).mend_lines(lines.flatten().collect());
+    Wraps::new(doc, shapes, walls).mend_lines(lines)
 }
 
 /// The layers of the walls that a plan cuts through, as shapes, with how each
@@ -189,7 +192,8 @@ pub fn layer_shapes_on(
 ) -> Vec<LayerShape> {
     let bottom = doc.elevation(level).unwrap_or_default();
     let cut = walls.iter().filter(|w| w.is_cut && !w.is_curtain);
-    let joins = &crate::layers::LayerJoins::new(doc, shapes, walls);
+    let joins = &LayerJoins::new(doc, shapes, walls);
+    let wraps = &Wraps::new(doc, shapes, walls);
     let layers = cut.filter_map(|w| {
         let shape = shapes.get(&w.id)?;
         let at = (bottom + cut_height).max(shape.geometry.base_elevation);
@@ -198,15 +202,17 @@ pub fn layer_shapes_on(
         let shares: Vec<_> = std::iter::once(0.0).chain(ends()).zip(ends()).collect();
         let layers = layers.into_iter().zip(shares);
         let layers = layers.filter_map(move |((layer, coat), (from, to))| {
+            let outlines = joins.mend_layer(w.id, [from, to], layer.outlines_at(at));
             Some(LayerShape {
                 id: w.id,
-                outlines: joins.mend_layer(w.id, [from, to], layer.outlines_at(at)),
+                outlines: wraps.mend_layer(w.id, [from, to], outlines),
                 coat: coat?,
             })
         });
         Some(layers)
     });
-    layers.flatten().chain(joins.own_layers()).collect()
+    let own = joins.own_layers().chain(wraps.own_layers());
+    layers.flatten().chain(own).collect()
 }
 
 /// One layer of a wall that a plan cuts through.

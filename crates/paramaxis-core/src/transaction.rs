@@ -1967,7 +1967,8 @@ impl<'a> Transaction<'a> {
                     layers(structure.exterior()),
                     layers(structure.core()),
                     layers(structure.interior()),
-                )?;
+                )?
+                .with_wrapping(structure.wrapping());
                 self.set_structure(target, structure)
             }
             (B::Width | B::Height, Value::Length(v)) => {
@@ -1978,6 +1979,18 @@ impl<'a> Transaction<'a> {
                     _ => size.height = v,
                 }
                 self.update_type(target, |t| t.size = Some(size))
+            }
+            (B::WrapsAtOpenings | B::WrapsAtEnds, Value::Choice(name)) => {
+                let wrap = crate::Wrap::from_name(&name).ok_or_else(|| {
+                    Error::InvalidValue(format!("layers cannot wrap at \"{name}\""))
+                })?;
+                let structure = self.wall_structure(target)?.clone();
+                let mut wrapping = structure.wrapping();
+                match b {
+                    B::WrapsAtOpenings => wrapping.openings = wrap,
+                    _ => wrapping.ends = wrap,
+                }
+                self.set_structure(target, structure.with_wrapping(wrapping))
             }
             (B::RoomBounding, Value::YesNo(v)) => self.update_wall(target, |w| w.room_bounding = v),
             (B::Slant, Value::Angle(v)) => {

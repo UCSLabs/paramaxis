@@ -2050,7 +2050,14 @@ impl Document {
     pub(crate) fn built_ins_of(category: Category) -> impl Iterator<Item = BuiltIn> {
         use BuiltIn::*;
         let types: &[BuiltIn] = match category {
-            Category::Walls => &[Width, TypeMark, TypeComments, Keynote],
+            Category::Walls => &[
+                Width,
+                WrapsAtOpenings,
+                WrapsAtEnds,
+                TypeMark,
+                TypeComments,
+                Keynote,
+            ],
             Category::Doors | Category::Windows => {
                 &[Width, Height, TypeMark, TypeComments, Keynote]
             }
@@ -2204,9 +2211,14 @@ impl Document {
                 TypeComments,
                 Keynote,
             ],
-            Record::Type(t) if t.family == self.wall_family => {
-                &[Width, TypeMark, TypeComments, Keynote]
-            }
+            Record::Type(t) if t.family == self.wall_family => &[
+                Width,
+                WrapsAtOpenings,
+                WrapsAtEnds,
+                TypeMark,
+                TypeComments,
+                Keynote,
+            ],
             Record::Type(t) if t.structure.is_some() => {
                 &[Thickness, TypeMark, TypeComments, Keynote]
             }
@@ -2420,6 +2432,16 @@ impl Document {
                 Some(size) => size.width,
                 None => self.wall_structure(target)?.width(),
             }),
+            B::WrapsAtOpenings => Value::Choice(
+                self.wall_structure(target)?
+                    .wrapping()
+                    .openings
+                    .name()
+                    .into(),
+            ),
+            B::WrapsAtEnds => {
+                Value::Choice(self.wall_structure(target)?.wrapping().ends.name().into())
+            }
             B::Height => Value::Length(self.opening_size(target)?.height),
             B::Thickness if let Ok(rules) = self.stair_rules(target) => {
                 Value::Length(rules.thickness)

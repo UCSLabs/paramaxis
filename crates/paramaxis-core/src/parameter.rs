@@ -224,6 +224,8 @@ built_ins! {
     RiserCount, "Number of Risers", Integer, Dimensions, Instance;
     RiserHeight, "Riser Height", Length, Dimensions, Instance;
     RailHeight, "Rail Height", Length, Dimensions, Instance;
+    WrapsAtOpenings, "Wrapping at Openings", Choice, Construction, Type;
+    WrapsAtEnds, "Wrapping at Ends", Choice, Construction, Type;
     MaxRiser, "Maximum Riser Height", Length, Construction, Type;
     TreadDepth, "Tread Depth", Length, Construction, Type;
     StairSupport, "Support", Choice, Construction, Type;

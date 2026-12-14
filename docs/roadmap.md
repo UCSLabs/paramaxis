@@ -252,6 +252,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 241. Tags about several things, whose lines can be merged (9.7)
 242. A Mac app with an icon, in a disk image, and a plan to the first release
 243. Layers that join where one wall ends on another (2.4)
+244. Finishes that turn the corner at openings and the ends of walls (2.4, 15.2)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -262,7 +263,7 @@ may turn out to be two. Anything below that is not here ships as a known limit.
 
 Drawing and editing:
 
-1. Layers that wrap at openings and at the ends of walls
+1. Layers that join and wrap (done, in plans)
 2. A say in how walls meet: which runs through, whatever its height, or that they do not join
 3. Area boundaries and room lines that follow walls that move
 4. Curved neighbours, and walls that end on the side of one that moves, follow it
@@ -387,8 +388,10 @@ engineer to look at the results of the structural and energy checks.
   coarse. In plans, those of a wall that ends on the side of another go on through its finishes to
   something as strong as they are, but not across a cavity or insulation. They stop at its face in
   sections, 3D, parts and quantities, where either wall curves or leans, and where one wall runs
-  through another or meets a taller one at a corner. Layers do not wrap at openings. There are no
-  layers of varying thickness.
+  through another or meets a taller one at a corner. Where a type says so, finishes
+  turn the corner at openings and free ends, in the same plans and for the same straight, upright
+  walls; they always stop at the core or meet in the middle of it, not at the frame of a window.
+  There are no layers of varying thickness.
 - Wall sweeps and reveals are level and run the whole length of a wall, not upright or part of the
   way. They have built-in shapes, are placed in elevations and sections only, and belong to one wall
   rather than its type. Sweeps go on through a wall that ends on the same face. Curtain walls and

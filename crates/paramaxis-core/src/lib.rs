@@ -216,7 +216,7 @@ pub use view::{
 pub use walk::{EYE_HEIGHT, Stop, Walk};
 pub use wall::{
     Layer, LayerFunction, LocationLine, TopConstraint, WallExtent, WallGeometry, WallJoin,
-    WallPlacement, WallStructure,
+    WallPlacement, WallStructure, Wrap, Wrapping,
 };
 
 /// User-facing product name. Use this rather than repeating the literal.

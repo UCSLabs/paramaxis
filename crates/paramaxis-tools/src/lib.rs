@@ -30,6 +30,7 @@ mod stair_tool;
 mod structure_tool;
 mod text_tool;
 mod wall_tool;
+mod wrap;
 
 pub use annotate::{DimensionTool, NoteTool, Prefer, can_tag, tag_place};
 pub use component_tool::{ComponentSettings, ComponentTool};

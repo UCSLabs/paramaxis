@@ -40,15 +40,80 @@ pub struct Layer {
     pub function: LayerFunction,
     pub thickness: f64,
     pub material: Option<ElementId>,
+    /// Whether it turns the corner where the layers of its wall do. `None` is
+    /// as usual for what it is for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wraps: Option<bool>,
 }
 
 impl Layer {
+    /// Whether it turns the corner at openings and ends. Finishes do, and what
+    /// they are fixed to, unless it was said that they do not.
+    pub fn wraps(&self) -> bool {
+        let usual = matches!(
+            self.function,
+            LayerFunction::Finish | LayerFunction::Substrate
+        );
+        self.wraps.unwrap_or(usual) && self.thickness > 0.0
+    }
+
     pub fn new(function: LayerFunction, thickness: f64) -> Self {
         Self {
             function,
             thickness,
             material: None,
+            wraps: None,
         }
+    }
+}
+
+/// Which layers outside the core go round it, at an opening or an end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Wrap {
+    #[default]
+    None,
+    Exterior,
+    Interior,
+    /// They meet in the middle of the core.
+    Both,
+}
+
+impl Wrap {
+    pub const ALL: [Self; 4] = [Self::None, Self::Exterior, Self::Interior, Self::Both];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::None => "None",
+            Self::Exterior => "Exterior",
+            Self::Interior => "Interior",
+            Self::Both => "Both",
+        }
+    }
+
+    pub(crate) fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|w| w.name() == name)
+    }
+
+    /// Whether the exterior goes round, and the interior.
+    pub fn sides(self) -> [bool; 2] {
+        [
+            matches!(self, Self::Exterior | Self::Both),
+            matches!(self, Self::Interior | Self::Both),
+        ]
+    }
+}
+
+/// Where the layers of a type of wall turn the corner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Wrapping {
+    pub openings: Wrap,
+    /// Those that meet no other wall.
+    pub ends: Wrap,
+}
+
+impl Wrapping {
+    fn is_none(&self) -> bool {
+        *self == Self::default()
     }
 }
 
@@ -59,6 +124,8 @@ pub struct WallStructure {
     exterior: Vec<Layer>,
     core: Vec<Layer>,
     interior: Vec<Layer>,
+    #[serde(skip_serializing_if = "Wrapping::is_none")]
+    wrapping: Wrapping,
 }
 
 /// Layers as read from a file, before they are checked.
@@ -67,13 +134,15 @@ struct StoredStructure {
     exterior: Vec<Layer>,
     core: Vec<Layer>,
     interior: Vec<Layer>,
+    #[serde(default)]
+    wrapping: Wrapping,
 }
 
 impl TryFrom<StoredStructure> for WallStructure {
     type Error = Error;
 
     fn try_from(s: StoredStructure) -> Result<Self> {
-        Self::new(s.exterior, s.core, s.interior)
+        Ok(Self::new(s.exterior, s.core, s.interior)?.with_wrapping(s.wrapping))
     }
 }
 
@@ -101,7 +170,17 @@ impl WallStructure {
             exterior,
             core,
             interior,
+            wrapping: Wrapping::default(),
         })
+    }
+
+    /// The same layers, turning the corner in other places.
+    pub fn with_wrapping(self, wrapping: Wrapping) -> Self {
+        Self { wrapping, ..self }
+    }
+
+    pub fn wrapping(&self) -> Wrapping {
+        self.wrapping
     }
 
     /// A single structural layer.

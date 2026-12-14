@@ -246,7 +246,12 @@ impl LayerJoin {
 }
 
 /// As much of an outline as is on the other side of a line from a place.
-fn beside(outline: &[Point2], on: Point2, along: (f64, f64), not: Point2) -> Vec<Point2> {
+pub(crate) fn beside(
+    outline: &[Point2],
+    on: Point2,
+    along: (f64, f64),
+    not: Point2,
+) -> Vec<Point2> {
     let side = |p: Point2| (p.x - on.x) * along.1 - (p.y - on.y) * along.0;
     let sign = -side(not).signum();
     let next = outline.iter().cycle().skip(1);

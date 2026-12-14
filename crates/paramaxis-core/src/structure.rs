@@ -1637,6 +1637,9 @@ impl Document {
                 return self.hatches().into_iter().map(|(_, name)| name).collect();
             }
             BuiltIn::LocationLine => crate::LocationLine::ALL.map(|l| l.name()).to_vec(),
+            BuiltIn::WrapsAtOpenings | BuiltIn::WrapsAtEnds => {
+                crate::Wrap::ALL.map(|w| w.name()).to_vec()
+            }
             BuiltIn::StairSupport => crate::StairSupport::ALL.map(|s| s.name()).to_vec(),
             BuiltIn::ZJustification => Justification::ALL.map(|j| j.name()).to_vec(),
             BuiltIn::TagOrientation => crate::TagTurn::ALL.map(|t| t.name()).to_vec(),

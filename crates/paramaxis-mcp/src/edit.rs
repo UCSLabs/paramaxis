@@ -1122,6 +1122,7 @@ pub fn schema() -> Json {
                     "thickness": {"type": "number"},
                     "material": {"type": "string", "description": "Made if there is none of that name."},
                     "structural": {"type": "boolean", "description": "Part of what holds it up. These must be next to each other."},
+                    "wraps": {"type": "boolean", "description": "Whether a finish of a wall turns the corner, where Wrapping at Openings and Wrapping at Ends say that layers do. It does unless this is false."},
                 },
                 "required": ["thickness"],
                 "additionalProperties": false,
@@ -2309,6 +2310,10 @@ fn create_slab(
     Ok(vec![t.create_slab(kind, level, offset, boundary)?])
 }
 
+/// A layer: its thickness and material, whether it is structural, and whether
+/// it wraps.
+type Given = (f64, Option<ElementId>, bool, Option<bool>);
+
 fn create_type(
     t: &mut Transaction<'_>,
     names: &Names,
@@ -2321,13 +2326,17 @@ fn create_type(
         for layer in given {
             let map = layer.as_object().ok_or("each layer must be an object")?;
             let layer = Args::new(map);
-            layer.check(|k| ["thickness", "material", "structural"].contains(&k))?;
+            layer.check(|k| ["thickness", "material", "structural", "wraps"].contains(&k))?;
             let material = match layer.optional("material")? {
                 Some(name) => Some(material(t, name)?),
                 None => None,
             };
             let structural = layer.flag("structural")?;
-            layers.push((layer.number("thickness")?, material, structural));
+            let wraps = match layer.get("wraps") {
+                Some(_) => Some(layer.flag("wraps")?),
+                None => None,
+            };
+            layers.push((layer.number("thickness")?, material, structural, wraps));
         }
         // If none is said to hold it up, the thickest most likely does.
         if !layers.iter().any(|l| l.2)
@@ -2343,19 +2352,21 @@ fn create_type(
         if !layers[first..=last].iter().all(|l| l.2) {
             return Err("structural layers must be next to each other".into());
         }
-        let part = |range: &[(f64, Option<ElementId>, bool)], function| {
-            let layer = |(thickness, material, _): &(f64, Option<ElementId>, bool)| Layer {
+        let part = |range: &[Given], function| {
+            let layer = |(thickness, material, _, wraps): &Given| Layer {
                 material: *material,
+                wraps: *wraps,
                 ..Layer::new(function, *thickness)
             };
             range.iter().map(layer).collect::<Vec<_>>()
         };
+        let wrapping = t.structure(made)?.wrapping();
         let structure = WallStructure::new(
             part(&layers[..first], LayerFunction::Finish),
             part(&layers[first..=last], LayerFunction::Structure),
             part(&layers[last + 1..], LayerFunction::Finish),
         )?;
-        t.set_structure(made, structure)?;
+        t.set_structure(made, structure.with_wrapping(wrapping))?;
     }
     for (key, parameter) in [("width", BuiltIn::Width), ("height", BuiltIn::Height)] {
         if a.get(key).is_some() {

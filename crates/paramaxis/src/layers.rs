@@ -1,10 +1,12 @@
 //! The dialog for what a wall, floor, roof or ceiling type is made of.
 
-use iced::widget::{column, container, pick_list, row, rule, scrollable, space, text, text_input};
+use iced::widget::{
+    checkbox, column, container, pick_list, row, rule, scrollable, space, text, text_input,
+};
 use iced::{Center, Color, Element, Fill, FillPortion};
 use paramaxis_core::{
     Category, DataType, Document, ElementId, Error, Layer, LayerFunction, Result, Value,
-    WallStructure,
+    WallStructure, Wrapping,
 };
 
 use crate::dialog::{self, action};
@@ -19,6 +21,7 @@ enum Item {
         function: LayerFunction,
         material: Option<ElementId>,
         thickness: String,
+        wraps: Option<bool>,
     },
     Core,
 }
@@ -27,6 +30,8 @@ enum Item {
 #[derive(Debug, Clone)]
 pub struct Layers {
     pub type_id: ElementId,
+    /// Where they turn the corner, which is set in Properties.
+    wrapping: Wrapping,
     /// From the exterior or the top.
     items: Vec<Item>,
     pub material: String,
@@ -40,6 +45,7 @@ pub enum Message {
     Function(usize, LayerFunction),
     Material(usize, Option<ElementId>),
     Thickness(usize, String),
+    Wraps(usize, bool),
     /// Adds a layer after one, or before them all.
     Insert(Option<usize>),
     Remove(usize),
@@ -72,6 +78,7 @@ impl Layers {
                 function: l.function,
                 material: l.material,
                 thickness: number(l.thickness, " mm"),
+                wraps: l.wraps,
             };
             layers.iter().map(layer).collect::<Vec<_>>()
         };
@@ -82,6 +89,7 @@ impl Layers {
         all.extend(items(structure.interior()));
         Some(Self {
             type_id,
+            wrapping: structure.wrapping(),
             items: all,
             material: String::new(),
             problem: None,
@@ -115,11 +123,17 @@ impl Layers {
                     *thickness = typed;
                 }
             }
+            Message::Wraps(i, on) => {
+                if let Some(Item::Layer { wraps, .. }) = self.items.get_mut(i) {
+                    *wraps = Some(on);
+                }
+            }
             Message::Insert(after) => {
                 let layer = Item::Layer {
                     function: LayerFunction::Finish,
                     material: None,
                     thickness: number(10.0, " mm"),
+                    wraps: None,
                 };
                 let at = after.map_or(0, |i| i + 1).min(self.items.len());
                 self.items.insert(at, layer);
@@ -150,6 +164,7 @@ impl Layers {
                     function,
                     material,
                     thickness,
+                    wraps,
                 } => {
                     let Some(Value::Length(v)) = parse(DataType::Length, thickness) else {
                         let why = format!("\"{thickness}\" is not a thickness");
@@ -157,6 +172,7 @@ impl Layers {
                     };
                     let layer = Layer {
                         material: *material,
+                        wraps: *wraps,
                         ..Layer::new(*function, v)
                     };
                     parts[part.min(2)].push(layer);
@@ -164,7 +180,7 @@ impl Layers {
             }
         }
         let [exterior, core, interior] = parts;
-        WallStructure::new(exterior, core, interior)
+        Ok(WallStructure::new(exterior, core, interior)?.with_wrapping(self.wrapping))
     }
 
     pub fn view<'a>(&'a self, doc: &'a Document) -> Element<'a, Message> {
@@ -190,6 +206,7 @@ impl Layers {
                 function,
                 material,
                 thickness,
+                wraps,
             } = item
             else {
                 return row![
@@ -212,6 +229,25 @@ impl Layers {
             let material = pick_list(materials.clone(), current, move |m| {
                 Message::Material(i, m.id)
             });
+            // Only what is outside the core goes round it.
+            let before = self.items[..i].iter().filter(|i| **i == Item::Core);
+            let turns: Element<'_, Message> = match is_wall && before.count() != 1 {
+                true => {
+                    let layer = Layer {
+                        wraps: *wraps,
+                        ..Layer::new(*function, 1.0)
+                    };
+                    checkbox(layer.wraps())
+                        .label("Wraps")
+                        .size(14)
+                        .text_size(TEXT_SIZE)
+                        .on_toggle(move |on| Message::Wraps(i, on))
+                        .width(66)
+                        .into()
+                }
+                false if is_wall => space().width(66).into(),
+                false => space().into(),
+            };
             row![
                 functions
                     .text_size(TEXT_SIZE)
@@ -228,6 +264,7 @@ impl Layers {
                     .width(FillPortion(2))
                     .on_input(move |typed| Message::Thickness(i, typed))
                     .on_submit(Message::Ok),
+                turns,
                 up,
                 down,
                 action("Insert after", Some(Message::Insert(Some(i)))),
@@ -236,6 +273,10 @@ impl Layers {
             .spacing(6)
             .align_y(Center)
             .into()
+        });
+        let wraps = self.wrapping != Wrapping::default();
+        let hint = (is_wall && !wraps).then(|| {
+            faint("Nothing wraps yet. Choose where under Wrapping at Openings and at Ends, in Edit type.")
         });
         let said = match (&self.problem, self.structure()) {
             (Some(problem), _) => text(problem.clone()).style(text::danger),
@@ -260,6 +301,7 @@ impl Layers {
             .align_y(Center),
             scrollable(column(rows).spacing(6).padding([0, 14])).height(Fill),
             faint(last),
+            hint,
             row![
                 text_input("New material", &self.material)
                     .id("new material")

@@ -15003,6 +15003,21 @@ mod tests {
         ui.0.change("Scale", |t| t.set_view_scale(view, 50));
         assert_eq!(lines(&ui), before + 4);
 
+        // Layers outside the core can turn the corner, unless they are not to.
+        let wrapping = |ui: &mut Ui, to: &str| {
+            let to = Value::Choice(to.into());
+            let at = BuiltIn::WrapsAtEnds;
+            ui.0.change("Wrap", |t| t.set_parameter(kind, at, to));
+        };
+        wrapping(&mut ui, "Exterior");
+        ui.choose("Layers…");
+        ui.choose("Wraps");
+        ui.choose("OK");
+        let structure = ui.0.doc.structure(kind).unwrap();
+        assert_eq!(structure.exterior()[0].wraps, Some(false));
+        assert_eq!(structure.wrapping().ends.name(), "Exterior");
+        wrapping(&mut ui, "None");
+
         ui.choose("Layers…");
         ui.enter("new material", "Facing brick");
         assert!(ui.0.layers.is_some() && ui.0.doc.materials().len() == 2);
