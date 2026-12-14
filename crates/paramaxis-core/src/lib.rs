@@ -41,6 +41,7 @@ mod import;
 mod joins;
 mod joint;
 mod keynotes;
+mod legend;
 mod line_style;
 mod linework;
 mod link;
@@ -135,6 +136,7 @@ pub use import::{
 };
 pub use joins::{BuildingModel, RoomShape, RoomSpace, TopSlope, WallOpening, WallPiece, WallShape};
 pub use keynotes::{Keynote, KeynoteOf, KeynoteTable, read_keynotes};
+pub use legend::{Symbol, SymbolView};
 pub use linework::{EdgeView, Place, Relined, ViewEdge, divide, whole_edge};
 pub use link::{Drift, Linked, Monitor};
 pub use loads::{Climate, RoomLoad};

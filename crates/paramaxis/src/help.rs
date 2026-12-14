@@ -252,6 +252,7 @@ fn about_tool(doc: &paramaxis_core::Document, tool: &Tool) -> &'static str {
             DraftKind::Crop | DraftKind::Callout => "Crops and callouts",
             DraftKind::Matchline | DraftKind::Reference => "Matchlines",
             DraftKind::Item | DraftKind::Row | DraftKind::Insulation => "Details",
+            DraftKind::Symbol => "Legends",
             _ => "Detailing",
         },
         Tool::Component(_) => "Furniture, columns, fittings",

@@ -221,7 +221,7 @@ impl Document {
                 None => is_open = true,
             }
         }
-        drawn.region = Some(RegionFill {
+        drawn.region.push(RegionFill {
             color: color.or(style.masks.then_some(PAPER)),
             lines: patterns.lines(style.hatch, &inside, sizes),
             spacing: spacing / paper,

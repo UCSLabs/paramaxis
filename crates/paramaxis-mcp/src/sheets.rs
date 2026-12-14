@@ -4,7 +4,8 @@ use std::collections::BTreeSet;
 
 use paramaxis_core::{
     Category, Document, Draft, ElementId, Facing, Line2, Note, PaperSize, Part, Placed, Point2,
-    Reference, Revision, Schedule, SchedulePart, Sheet, Side, Transaction, ViewKind, Viewport,
+    Reference, Revision, Schedule, SchedulePart, Sheet, Side, Symbol, SymbolView, Transaction,
+    ViewKind, Viewport,
 };
 use serde_json::{Map, Value as Json, json};
 
@@ -78,6 +79,41 @@ pub const OPERATIONS: &[Operation] = &[
                 up.",
         required: &[("name", Text, "")],
         optional: &[("scale", Number, "Such as 5, for 1:5. 10 if left out.")],
+    },
+    Operation {
+        name: "create_legend",
+        about: "Adds a blank view for a key to what is on the drawings. Unlike others it can be \
+                on several sheets. Draw on it as on a drafting view, and with \
+                create_legend_components.",
+        required: &[("name", Text, "")],
+        optional: &[("scale", Number, "Such as 20, for 1:20. 50 if left out.")],
+    },
+    Operation {
+        name: "create_legend_components",
+        about: "Shows a type on a legend, without building one: the layers of a wall, floor, \
+                roof or ceiling, or a door, window or other family.",
+        required: &[
+            ("view", Id, "A legend."),
+            ("type", Id, ""),
+            (
+                "at",
+                Points,
+                "Where each goes: the middle of its foot, or of all of it in plan.",
+            ),
+        ],
+        optional: &[
+            (
+                "seen_from",
+                Text,
+                "above, front or side. Above if left out.",
+            ),
+            (
+                "length",
+                Number,
+                "How much to show of a wall or the like, or of the wall round a door or window. \
+                 1000 if left out.",
+            ),
+        ],
     },
     Operation {
         name: "create_detail_lines",
@@ -477,6 +513,31 @@ pub fn run(
             let scale = scale(a)?.unwrap_or(10);
             one(t.create_drafting_view(Some(a.text("name")?), scale)?)
         }
+        "create_legend" => {
+            let scale = scale(a)?.unwrap_or(50);
+            one(t.create_legend(Some(a.text("name")?), scale)?)
+        }
+        "create_legend_components" => {
+            let legend = a.id(t, names, "view")?;
+            let kind = a.id(t, names, "type")?;
+            let view = match a.optional("seen_from")? {
+                None | Some("above") => SymbolView::Plan,
+                Some("front") => SymbolView::Front,
+                Some("side") => SymbolView::Side,
+                Some(_) => return Err("\"seen_from\" is above, front or side".into()),
+            };
+            let length = a.number_or("length", Symbol::USUAL)?;
+            let made = a.points("at")?.into_iter().map(|at| {
+                let symbol = Symbol {
+                    kind,
+                    at,
+                    view,
+                    length,
+                };
+                t.create_symbol(legend, symbol)
+            });
+            Ok(made.collect::<Result<_, _>>()?)
+        }
         "create_detail_lines" => {
             let mut points = a.points("points")?;
             if a.flag("closed")? {
@@ -791,6 +852,8 @@ pub fn views(project: &mut Project) -> Outcome {
     };
     let drafting = doc.drafting_views().into_iter();
     let drafting = drafting.map(|id| named(Placed::Section(id), id));
+    let legends = doc.legends().into_iter();
+    let legends = legends.map(|id| named(Placed::Section(id), id));
     let elevations = Facing::ALL.into_iter();
     let elevations = elevations.map(|f| Json::Object(about(Placed::Elevation(f))));
     let saved = doc.named_views().into_iter();
@@ -854,6 +917,7 @@ pub fn views(project: &mut Project) -> Outcome {
         "sections": sections.collect::<Vec<_>>(),
         "elevations": elevations.collect::<Vec<_>>(),
         "drafting_views": drafting.collect::<Vec<_>>(),
+        "legends": legends.collect::<Vec<_>>(),
         "views_3d": saved.map(|id| named(Placed::Saved(id), id)).collect::<Vec<_>>(),
         "schedules": schedules.map(|id| named(Placed::Schedule(id), id)).collect::<Vec<_>>(),
         "sheets": sheets.collect::<Vec<_>>(),

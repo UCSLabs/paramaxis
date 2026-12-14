@@ -139,7 +139,7 @@ fn regions_are_hatched_inside_only() {
     let id = draw(&mut p, Draft::Region(outline.into())).unwrap();
     let drawn = shown(&p, id).unwrap();
     assert_eq!(drawn.lines.len(), 1, "its edge");
-    let region = drawn.region.unwrap();
+    let region = drawn.region[0].clone();
     assert!(region.lines.len() > 5 && region.color.is_none());
     for q in region.lines.iter().flatten() {
         assert!(
@@ -430,7 +430,7 @@ fn regions_look_as_their_type_says() {
     set(&mut p, kind, BuiltIn::Outlined, Value::YesNo(false)).unwrap();
     let drawn = shown(&p, id).unwrap();
     assert!(drawn.lines.is_empty());
-    let region = drawn.region.unwrap();
+    let region = drawn.region[0].clone();
     assert_eq!(region.lines.len(), 4);
     let red = p.doc.material(brick).unwrap().coat.color;
     assert_eq!(region.color, Some(red));
@@ -444,7 +444,7 @@ fn regions_look_as_their_type_says() {
     p.doc
         .transact("Change", |t| t.change_type(id, mask))
         .unwrap();
-    let hides = shown(&p, id).unwrap().region.unwrap();
+    let hides = shown(&p, id).unwrap().region[0].clone();
     let white = hides.color.unwrap();
     assert_eq!([white.r, white.g, white.b], [255; 3]);
     assert!(hides.lines.is_empty());
@@ -499,7 +499,7 @@ fn regions_have_holes_curves_and_a_line_for_each_edge() {
         [at(4000.0, 0.0), at(4000.0, 4000.0), at(0.0, 4000.0)]
     );
     assert_eq!((edge.width, edge.pattern), (Some(0.5), Some(Dashes::SOLID)));
-    let region = drawn.region.unwrap();
+    let region = drawn.region[0].clone();
     assert!(region.is_open);
     for (x, y, inside) in [
         (500.0, 500.0, true),
@@ -537,7 +537,7 @@ fn regions_have_holes_curves_and_a_line_for_each_edge() {
     p.doc
         .transact("Mirror", |t| t.transform(&[id].into(), &flip))
         .unwrap();
-    let region = shown(&p, id).unwrap().region.unwrap();
+    let region = shown(&p, id).unwrap().region[0].clone();
     let out = at(2000.0, -500.0);
     let was = shape.edges()[0][0].0.points().iter().any(|q| q.y < -500.0);
     assert_eq!(region.contains(at(-out.x, out.y)), was);

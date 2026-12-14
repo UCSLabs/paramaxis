@@ -229,6 +229,7 @@ impl Transaction<'_> {
             mark: Some(at),
             level: Some(level),
             blank: false,
+            legend: false,
         };
         section.check()?;
         let id = self.add_named(Category::Sections, Shape::Section(section))?;

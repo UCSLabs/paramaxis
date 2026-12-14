@@ -146,6 +146,8 @@ pub enum Draft {
         references: Vec<SideReference>,
         at: Point2,
     },
+    /// A type, on a legend.
+    Symbol(crate::Symbol),
     /// Says something about an element, on an upright view.
     Tag {
         target: ElementId,
@@ -190,8 +192,8 @@ pub struct DrawnEdge {
 pub struct Drawn {
     /// RegionFill shapes, under everything else.
     pub fills: Vec<(Loop, Color)>,
-    /// A region, under those.
-    pub region: Option<RegionFill>,
+    /// Regions, under those.
+    pub region: Vec<RegionFill>,
     /// Each with whether it is dashed.
     pub lines: Vec<(Vec<Point2>, bool)>,
     /// Those that have a style of their own.
@@ -207,7 +209,7 @@ fn away(a: Point2, b: Point2) -> f64 {
     Line2::new(a, b).length()
 }
 
-fn arc(centre: Point2, radius: f64, from: f64, to: f64) -> Vec<Point2> {
+pub(crate) fn arc(centre: Point2, radius: f64, from: f64, to: f64) -> Vec<Point2> {
     let steps = ((to - from).abs() / TAU * 72.0).ceil().max(2.0);
     (0..=steps as u32)
         .map(|i| {
@@ -250,7 +252,7 @@ impl Draft {
             | Self::North { .. } => Category::DetailLines,
             Self::Region(_) => Category::FilledRegions,
             Self::Item { .. } | Self::Row { .. } => Category::DetailItems,
-            Self::Insulation { .. } => Category::DetailLines,
+            Self::Insulation { .. } | Self::Symbol(_) => Category::DetailLines,
         }
     }
 
@@ -264,6 +266,7 @@ impl Draft {
             | Self::Dimension { at, .. }
             | Self::Tag { at, .. }
             | Self::Item { at, .. } => vec![*at],
+            Self::Symbol(symbol) => vec![symbol.at],
             Self::Text(note) => note.points(),
             Self::Row { from, to, .. } | Self::Insulation { from, to, .. } => vec![*from, *to],
             Self::Keynote { at, to, .. } | Self::Height { at, to, .. } => vec![*at, *to],
@@ -294,6 +297,7 @@ impl Draft {
             | Self::Reference { at, .. }
             | Self::North { at, .. } => *at = by.apply(*at),
             Self::Text(note) => note.transform(by),
+            Self::Symbol(symbol) => symbol.at = by.apply(symbol.at),
             Self::Item {
                 at, turn, mirrored, ..
             } => by.carry(at, turn, mirrored),
@@ -366,6 +370,7 @@ impl Draft {
     pub(crate) fn goes_with(&self, ids: &std::collections::BTreeSet<ElementId>) -> bool {
         let mut left = self.needs();
         match self {
+            Self::Symbol(symbol) => ids.contains(&symbol.kind),
             // One end alone measures nothing.
             Self::Dimension { .. } => {
                 left.retain(|id| !ids.contains(id));
@@ -385,7 +390,7 @@ impl Draft {
                 bulges,
             } => Drawn {
                 fills: vec![],
-                region: None,
+                region: vec![],
                 edges: vec![],
                 lines: vec![(run_points(points, bulges), *dashed)],
                 label: None,
@@ -457,7 +462,7 @@ impl Draft {
                 Drawn {
                     note: None,
                     fills: vec![],
-                    region: None,
+                    region: vec![],
                     edges: vec![],
                     lines: vec![(frame, false), (vec![corner(side, 0.0), *to], false)],
                     label: Some((*at, key.clone())),
@@ -496,7 +501,7 @@ impl Draft {
                 let arrow = arrow.map(|(x, y)| place(x, y)).to_vec();
                 Drawn {
                     fills: vec![],
-                    region: None,
+                    region: vec![],
                     edges: vec![],
                     lines: vec![
                         (arrow, false),
@@ -525,7 +530,7 @@ impl Draft {
                 Drawn {
                     note: None,
                     fills: vec![],
-                    region: None,
+                    region: vec![],
                     edges: vec![],
                     lines: vec![
                         (vec![*from, shift(from, beyond)], false),
@@ -622,6 +627,7 @@ impl Document {
                 | Draft::Item { .. }
                 | Draft::Row { .. }
                 | Draft::Insulation { .. }
+                | Draft::Symbol(_)
                 | Draft::Dimension { .. }
                 | Draft::Tag { .. }
                 | Draft::Height { .. }
@@ -637,6 +643,13 @@ impl Document {
         }
         if drafting.side.is_some() && !flat {
             return Err(Error::InvalidValue("that can only go on a plan".into()));
+        }
+        if let Draft::Symbol(symbol) = &drafting.kind {
+            if !matches!(drafting.side, Some(Side::Section(id)) if self.is_legend(id)) {
+                let why = "legend components only go on legends";
+                return Err(Error::InvalidValue(why.into()));
+            }
+            self.check_symbol(symbol)?;
         }
         for id in drafting.kind.needs() {
             self.instance(id)?;
@@ -687,6 +700,7 @@ impl Document {
                 turn,
                 mirrored,
             } => self.item_drawn(kind, &[(at, turn, mirrored)]),
+            Draft::Symbol(ref symbol) => self.symbol_drawn(symbol, paper),
             Draft::Row {
                 kind,
                 from,
@@ -821,7 +835,7 @@ impl Document {
                 Drawn {
                     note: None,
                     fills: vec![],
-                    region: None,
+                    region: vec![],
                     edges: vec![],
                     lines,
                     label: Some((label, text.replace(".0°", "°"))),
@@ -842,7 +856,7 @@ impl Document {
                 Drawn {
                     note: None,
                     fills: vec![],
-                    region: None,
+                    region: vec![],
                     edges: vec![],
                     lines,
                     label: Some((*at, format!("R {radius:.0}"))),
@@ -861,7 +875,7 @@ impl Document {
                 Drawn {
                     note: None,
                     fills: vec![],
-                    region: None,
+                    region: vec![],
                     edges: vec![],
                     lines: vec![line(1.0, 0.0), line(0.0, 1.0)],
                     label: Some((Point2::new(at.x, at.y + paper * 4.0), text)),
@@ -1035,7 +1049,11 @@ impl Document {
 }
 
 impl Transaction<'_> {
-    fn edit_draft(&mut self, id: ElementId, edit: impl FnOnce(&mut Draft)) -> Result<()> {
+    pub(crate) fn edit_draft(
+        &mut self,
+        id: ElementId,
+        edit: impl FnOnce(&mut Draft),
+    ) -> Result<()> {
         self.check_unpinned([&id])?;
         let mut instance = self.instance(id)?.clone();
         if let Shape::Drafting(drafting) = &mut instance.shape {

@@ -706,6 +706,7 @@ impl<'a> Transaction<'a> {
             mark: None,
             level: None,
             blank: false,
+            legend: false,
         });
         let name = self.next_name(&shape);
         shape.set_name(&name);

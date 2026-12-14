@@ -103,8 +103,9 @@ use crate::{
 /// 126 callouts of elevations and sections,
 /// 127 elevations from a place in a plan,
 /// 128 scales of elevations and sections,
-/// and 129 drafting views. Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 129;
+/// 129 drafting views,
+/// and 130 legends. Earlier files open as they are.
+pub const FORMAT_VERSION: u32 = 130;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.

@@ -2,7 +2,8 @@
 
 use paramaxis_core::{
     BuildingModel, Category, Document, Draft, Drawn, ElementId, Error, HEIGHT_OVER, KeynoteOf,
-    Line2, Placed, Point2, Reference, Result, Side, SideReference, Transaction, profile_lines,
+    Line2, Placed, Point2, Reference, Result, Side, SideReference, Symbol, SymbolView, Transaction,
+    profile_lines,
 };
 
 use crate::annotate::straight_under;
@@ -43,6 +44,8 @@ pub enum DraftKind {
     /// A row of them.
     Row,
     Insulation,
+    /// A type, on a legend.
+    Symbol,
 }
 
 impl DraftKind {
@@ -71,6 +74,7 @@ impl DraftKind {
             Self::Item => "Detail item",
             Self::Row => "Row of items",
             Self::Insulation => "Insulation",
+            Self::Symbol => "Legend component",
         }
     }
 
@@ -99,6 +103,7 @@ impl DraftKind {
                 | Self::Item
                 | Self::Row
                 | Self::Insulation
+                | Self::Symbol
                 | Self::Callout
         )
     }
@@ -262,6 +267,8 @@ pub struct DraftTool {
     pub start: Option<ElementId>,
     /// The type of detail item to draw, and which way up.
     pub item: Option<ElementId>,
+    /// The type to show on a legend, which way and how much of it.
+    pub symbol: Option<(ElementId, SymbolView, f64)>,
     /// The type of region to draw, if not the usual one.
     pub region: Option<ElementId>,
     turn: f64,
@@ -300,6 +307,7 @@ impl DraftTool {
             curved: false,
             start: None,
             item: None,
+            symbol: None,
             region: None,
             turn: 0.0,
             references: vec![],
@@ -347,6 +355,7 @@ impl DraftTool {
             (DraftKind::North, _, 0) => "Click where the arrow goes.",
             (DraftKind::North, ..) => "Click towards the north.",
             (DraftKind::Item, ..) => "Click where it goes. Space turns it.",
+            (DraftKind::Symbol, ..) => "On a legend, click where it goes.",
             (DraftKind::Row, _, 0) => "Click where the row starts.",
             (DraftKind::Row, ..) => "Click where it ends.",
             (DraftKind::Insulation, _, 0) => "Click where the insulation starts.",
@@ -543,6 +552,15 @@ impl DraftTool {
                 turn: self.turn,
                 mirrored: false,
             },
+            DraftKind::Symbol => {
+                let (kind, view, length) = self.symbol?;
+                Draft::Symbol(Symbol {
+                    kind,
+                    at,
+                    view,
+                    length,
+                })
+            }
             DraftKind::Row => match (self.item, self.points.first()) {
                 (Some(kind), Some(from)) if Line2::new(*from, at).length() >= 1.0 => Draft::Row {
                     kind,
@@ -686,6 +704,7 @@ impl DraftTool {
             | DraftKind::Callout
             | DraftKind::Row
             | DraftKind::Insulation
+            | DraftKind::Symbol
             | DraftKind::North => {
                 if self.side.is_some() && self.is_begun() {
                     return Err(started_elsewhere());
@@ -747,7 +766,7 @@ impl DraftTool {
         reach: f64,
     ) -> Result<Option<ElementId>> {
         let full = match self.kind {
-            DraftKind::Item => true,
+            DraftKind::Item | DraftKind::Symbol => true,
             DraftKind::Row | DraftKind::Spot => self.points.len() == 1,
             DraftKind::Measure | DraftKind::Insulation => self.points.len() == 2,
             DraftKind::North | DraftKind::Crop | DraftKind::Callout => self.points.len() == 1,
@@ -786,7 +805,10 @@ impl DraftTool {
         let is_sheet = matches!(side, Side::Sheet(_));
         self.paper = f64::from(doc.side_scale(side));
         let paper = self.paper;
-        let suits = self.kind.is_flat() && (!is_sheet || self.kind.is_for_sheets());
+        let on_legend = matches!(side, Side::Section(id) if doc.is_legend(id));
+        let suits = (self.kind != DraftKind::Symbol || on_legend)
+            && self.kind.is_flat()
+            && (!is_sheet || self.kind.is_for_sheets());
         self.preview = match here && suits {
             true => self
                 .draft(at)

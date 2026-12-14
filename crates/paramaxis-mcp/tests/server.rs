@@ -1063,3 +1063,27 @@ fn details_are_drawn_on_drafting_views() {
     let one = json!([{"op": "create_detail_lines", "view": view, "points": [[0, 0]]}]);
     assert!(edit(&mut server, one).is_err());
 }
+
+#[test]
+fn legends_show_types() {
+    let mut server = opened();
+    let types = call(&mut server, "list_types", json!({"category": "Walls"})).unwrap();
+    let wall = types["types"][0]["id"].clone();
+    let made = json!([
+        {"op": "create_legend", "name": "Walls", "scale": 20, "as": "key"},
+        {"op": "create_legend_components", "view": "$key", "type": wall,
+         "at": [[0, 0], [0, 600]], "seen_from": "front"},
+        {"op": "create_sheet", "name": "One", "as": "one"},
+        {"op": "create_sheet", "name": "Two", "as": "two"},
+        {"op": "place_view", "sheet": "$one", "view": "$key"},
+        {"op": "place_view", "sheet": "$two", "view": "$key"},
+    ]);
+    let made = edit(&mut server, made).unwrap();
+    assert_eq!(made["results"][1]["ids"].as_array().unwrap().len(), 2);
+    let views = call(&mut server, "list_views", json!({})).unwrap();
+    assert_eq!(views["legends"][0]["name"], "Walls");
+    assert_eq!(views["legends"][0]["scale"], 20);
+    let wrong = json!([{"op": "create_legend_components", "view": views["legends"][0]["view"],
+                        "type": wall, "at": [[0, 0]], "seen_from": "behind"}]);
+    assert!(edit(&mut server, wrong).is_err());
+}

@@ -90,6 +90,7 @@ pub enum Message {
     /// A 3D view like the one that is open.
     New3d,
     NewDrafting,
+    NewLegend,
     /// Folds or unfolds the group under a heading.
     Fold(&'static str),
     /// The same for a folder, by all the names down to it.
@@ -127,14 +128,16 @@ pub struct State {
     pub found: Option<Node>,
 }
 
-const GROUPS: [&str; 10] = [
+const GROUPS: [&str; 12] = [
     "Views",
     "Floor Plans",
     "Ceiling Plans",
     "Area Plans",
     "Elevations",
     "Sections",
+    "Drafting Views",
     "3D Views",
+    "Legends",
     "Schedules",
     "Sheets",
     "Families",
@@ -171,6 +174,10 @@ impl State {
                 Ok(ViewKind::AreaPlan { .. }) => "Area Plans",
                 _ => "Floor Plans",
             },
+            Node::View(Panel::Elevation(Source::Section(id))) if doc.is_legend(id) => "Legends",
+            Node::View(Panel::Elevation(Source::Section(id))) if doc.is_drafting_view(id) => {
+                "Drafting Views"
+            }
             Node::View(Panel::Elevation(Source::Section(id))) if !is_of_elevation(doc, id) => {
                 "Sections"
             }
@@ -639,6 +646,13 @@ pub fn view<'a>(
             .on_press(Message::NewDrafting);
         adding(new.into())
     };
+    let new_legend = || {
+        let new = button(text("New legend").size(TEXT_SIZE))
+            .padding([2, 8])
+            .style(button::subtle)
+            .on_press(Message::NewLegend);
+        adding(new.into())
+    };
     let new_sheet = || {
         let new = button(text("New sheet").size(TEXT_SIZE))
             .padding([2, 8])
@@ -738,6 +752,16 @@ pub fn view<'a>(
         Some(sorted) => vec![sorted],
         None => views(),
     };
+    if doc.arrangement(Shelf::Views).is_none() {
+        groups.push(tree.group("Legends", || {
+            let legends = doc.legends().into_iter();
+            let legends = legends.filter_map(|id| {
+                let panel = Panel::Elevation(Source::Section(id));
+                tree.view(icons::LEGEND, name(id), panel)
+            });
+            legends.chain(new_legend()).collect()
+        }));
+    }
     groups.push(
         tree.shelf(Shelf::Schedules, new_schedule)
             .unwrap_or_else(schedules),

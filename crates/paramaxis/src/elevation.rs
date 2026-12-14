@@ -284,7 +284,7 @@ impl Elevation {
         surface: Option<Surface>,
     ) -> Option<Self> {
         let mut elevation = Self {
-            seen: Cell::new(Size::new(800.0, 600.0)),
+            seen: Cell::new(UNSEEN),
             drawn: vec![],
             skip: Arc::default(),
             drags: false,
@@ -584,6 +584,7 @@ impl Elevation {
         // It stays still while it is drawn on, rather than fitting each line.
         if let (Some((seen, size, count, scale)), Some([low, high])) = (before, drawn)
             && count < self.marks.len()
+            && size != UNSEEN
             && scale == self.scale
         {
             let corners = [Point::ORIGIN, Point::new(size.width, size.height)];
@@ -2146,6 +2147,9 @@ pub fn is_within([p, q]: &SideBox, [low, high]: SideBox, touching: bool) -> bool
         false => p.x >= low.x && q.x <= high.x && p.y >= low.y && q.y <= high.y,
     }
 }
+
+/// How large a view is taken to be until it has been shown.
+const UNSEEN: Size = Size::new(800.0, 600.0);
 
 /// What is seen of a drafting view with nothing on it, in millimetres on paper.
 const BLANK: [[f64; 2]; 2] = [[0.0, 0.0], [180.0, 120.0]];

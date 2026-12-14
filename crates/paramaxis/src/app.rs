@@ -16,8 +16,8 @@ use iced::{
 use paramaxis_core::{
     BuildingModel, BuiltIn, Category, ConnectionKind, Document, EdgeLine, EdgeView, ElementId,
     Enclosure, FilterUse, Graphics, LocationLine, Moment, Parameter, ParameterGroup, ParameterId,
-    Result, RunKind, Setting, StructuralType, TopConstraint, Transaction, Value, ViewFilter,
-    ViewKind, VisualStyle, WallJoin, WorkPlane,
+    Result, RunKind, Setting, StructuralType, Symbol, SymbolView, TopConstraint, Transaction,
+    Value, ViewFilter, ViewKind, VisualStyle, WallJoin, WorkPlane,
 };
 use paramaxis_tools::{
     Clicked, ComponentSettings, ComponentTool, CurtainJob, CurtainTool, DimensionTool, DraftKind,
@@ -183,6 +183,8 @@ pub enum Message {
     StartAt(Option<ElementId>),
     /// Which detail item to draw.
     DetailItem(ElementId),
+    /// What to show on a legend, which way and how much of it.
+    Symbol((ElementId, SymbolView, f64)),
     Visibility(visibility::Message),
     Manage(manage::Message),
     Layers(layers::Message),
@@ -502,6 +504,7 @@ const RECENT: usize = 5;
 
 /// How many times smaller than life a drafting view is to begin with.
 const DETAILS: u32 = 10;
+const LEGENDS: u32 = 50;
 
 /// Why there is nothing to tag a room for there.
 const ROOMS_ON_PLANS: &str = "Plans say what every room is by themselves. Tag rooms on sections.";
@@ -623,6 +626,8 @@ pub struct App {
     pub assistant: Assistant,
     /// The type of detail item drawn last.
     detail_item: Option<ElementId>,
+    /// What was last shown on a legend, and how.
+    symbol: Option<(ElementId, SymbolView, f64)>,
     stair_settings: HashMap<Category, StairSettings>,
     /// Whether new railings go up and down with what is under them.
     rail_follows: bool,
@@ -831,6 +836,7 @@ impl App {
             component_settings: None,
             assistant: Assistant::default(),
             detail_item: None,
+            symbol: None,
             stair_settings: HashMap::new(),
             rail_follows: false,
             curtain_job: (CurtainJob::Add(paramaxis_core::Way::Upright), false),
@@ -1125,7 +1131,11 @@ impl App {
             Message::Browser(browser::Message::NewAreaPlan(plan)) => self.add_area_plan(&plan),
             Message::Browser(browser::Message::NewSheet) => self.add_sheet(),
             Message::Browser(browser::Message::NewDrafting) => {
-                self.add_drafting_view();
+                self.add_drafting_view(false);
+                return browser::start_typing();
+            }
+            Message::Browser(browser::Message::NewLegend) => {
+                self.add_drafting_view(true);
                 return browser::start_typing();
             }
             Message::Browser(browser::Message::New3d) => {
@@ -1214,6 +1224,12 @@ impl App {
                 self.prefer = prefer;
                 if let Some(Tool::Dimension(tool)) = &mut self.tool {
                     tool.prefer = prefer;
+                }
+            }
+            Message::Symbol(symbol) => {
+                self.symbol = Some(symbol);
+                if let Some(Tool::Draft(tool, _)) = &mut self.tool {
+                    tool.symbol = Some(symbol);
                 }
             }
             Message::DetailItem(kind) => {
@@ -2723,12 +2739,16 @@ impl App {
         Task::none()
     }
 
-    /// Adds a blank view and opens it, with its name ready to type.
-    fn add_drafting_view(&mut self) {
+    /// Adds a blank view or a legend and opens it, with its name ready to type.
+    fn add_drafting_view(&mut self, legend: bool) {
         let mut made = None;
         self.notice = None;
-        self.change("Drafting View", |t| {
-            made = Some(t.create_drafting_view(None, DETAILS)?);
+        let name = if legend { "Legend" } else { "Drafting View" };
+        self.change(name, |t| {
+            made = Some(match legend {
+                true => t.create_legend(None, LEGENDS)?,
+                false => t.create_drafting_view(None, DETAILS)?,
+            });
             Ok(())
         });
         if let Some(id) = made {
@@ -2736,6 +2756,7 @@ impl App {
             self.open_view(Panel::Elevation(Source::Section(id)));
             self.browser.folded.remove("Views");
             self.browser.folded.remove("Drafting Views");
+            self.browser.folded.remove("Legends");
             let name = self.doc.name(id).unwrap_or_default().into();
             self.browser.renaming = Some((id, name));
         }
@@ -3771,6 +3792,20 @@ impl App {
                     let types = self.doc.types_in(Category::DetailItems);
                     let last = self.detail_item.filter(|t| types.contains(t));
                     tool.item = last.or(types.first().copied());
+                }
+                if kind == DraftKind::Symbol {
+                    let types = self.doc.legend_types();
+                    let last = self.symbol.filter(|s| types.contains(&s.0));
+                    let first = types.first();
+                    let usual = first.map(|t| (*t, SymbolView::Plan, Symbol::USUAL));
+                    tool.symbol = last.or(usual);
+                    self.tool = Some(Tool::Draft(tool, None));
+                    let mut open = self.dock.visible().into_iter();
+                    if !open.any(|p| matches!(p, Panel::Elevation(Source::Section(id)) if self.doc.is_legend(id))) {
+                        let why = "Open a legend to use this tool in, or add one under View.";
+                        self.notice = Some(why.into());
+                    }
+                    return;
                 }
                 self.tool = Some(Tool::Draft(tool, None));
                 self.expect_view(kind.is_flat());
@@ -5334,6 +5369,17 @@ impl App {
                     self.notice = Some(warning);
                 }
             }
+            M::Symbol(id, (kind, view, length)) => {
+                if let Some(paramaxis_core::Draft::Symbol(was)) = self.doc.draft(id) {
+                    let to = Symbol {
+                        kind,
+                        view,
+                        length,
+                        ..*was
+                    };
+                    self.change("Legend Component", |t| t.set_symbol(id, to));
+                }
+            }
             M::ElevationBeside(id, quarter, on) => {
                 self.notice = None;
                 self.change("Elevation", |t| t.set_elevation_beside(id, quarter, on));
@@ -6665,6 +6711,7 @@ impl App {
                     vec![
                         draft(i::DETAIL_ROW, "Row of items", DraftKind::Row),
                         draft(i::INSULATION, "Insulation", DraftKind::Insulation),
+                        draft(i::LEGEND, "Legend component", DraftKind::Symbol),
                         draft(i::REGION, "Hatched region", DraftKind::Region),
                         draft(i::MASK, "Masking region", DraftKind::Mask),
                         draft(i::CLOUD, "Revision cloud", DraftKind::Cloud),
@@ -6811,6 +6858,7 @@ impl App {
                 let sheet = Message::Browser(browser::Message::NewSheet);
                 let another = Message::Browser(browser::Message::New3d);
                 let drafting = Message::Browser(browser::Message::NewDrafting);
+                let legend = Message::Browser(browser::Message::NewLegend);
                 let eye = |kind| matches!(&self.tool, Some(Tool::Eye(tool)) if tool.kind == kind);
                 vec![
                     P::new(
@@ -6832,6 +6880,7 @@ impl App {
                                 .active(eye(EyeKind::Elevation)),
                             draft(i::CALLOUT, "Callout", DraftKind::Callout),
                             press(i::DETAIL_LINE, "Drafting view", Some(drafting)),
+                            press(i::LEGEND, "Legend", Some(legend)),
                             press(i::MODEL, "3D view", Some(another)),
                             run(i::CAMERA, "Camera", Command::Eye(EyeKind::Camera))
                                 .active(eye(EyeKind::Camera)),
@@ -7488,6 +7537,11 @@ impl App {
                     ];
                     Some(both.spacing(14).align_y(Center).into())
                 }
+                DraftKind::Symbol => draft.symbol.map(|now| {
+                    let bar = properties::symbol_fields(&self.doc, now);
+                    let bar = iced::widget::Row::from_iter(bar).spacing(8).align_y(Center);
+                    Element::from(bar).map(Message::Symbol)
+                }),
                 DraftKind::Region => Some(self.line_options(draft.style, None)),
                 DraftKind::Keynote => self.keynote_bar(),
                 _ => None,
@@ -9435,6 +9489,49 @@ mod tests {
         let (low, high) = drawing.bounds().unwrap();
         assert!((high.x - low.x - 70.0).abs() < 1.0, "{low:?} {high:?}");
         assert!(high.y - low.y < 1.0);
+    }
+
+    #[test]
+    fn legends_show_types_that_are_not_built() {
+        let (mut ui, _) = room();
+        // There is nowhere for one to go yet.
+        ui.0.run(Command::Draft(DraftKind::Symbol));
+        assert!(ui.0.status().contains("legend"), "{}", ui.0.status());
+        let _ = ui.0.update(Message::Tab(Tab::View));
+        ui.act(|s| drop(s.click("Legend").unwrap()));
+        let id = ui.0.doc.legends()[0];
+        let source = Source::Section(id);
+        assert!(ui.0.dock.is_visible(Panel::Elevation(source)));
+        let _ = ui.0.update(Message::Browser(browser::Message::Renamed));
+
+        ui.0.run(Command::Draft(DraftKind::Symbol));
+        let door = ui.0.doc.types_in(Category::Doors)[0];
+        let built = ui.0.doc.instances_of(door).len();
+        let _ =
+            ui.0.update(Message::Symbol((door, SymbolView::Front, 1000.0)));
+        let at = paramaxis_core::Point2::new(1000.0, 0.0);
+        let over = elevation::Message::Drawing(at, 1.0);
+        let _ = ui.0.update(Message::Elevation(source, over));
+        let Some(Tool::Draft(tool, _)) = &ui.0.tool else {
+            panic!("it is put away");
+        };
+        assert!(!tool.preview().unwrap().fills.is_empty());
+        let drew = elevation::Message::Drew(at, 1.0);
+        let _ = ui.0.update(Message::Elevation(source, drew));
+        assert_eq!(ui.0.doc.instances_of(door).len(), built);
+        let side = paramaxis_core::Side::Section(id);
+        let drawn = ui.0.doc.drawn_on(side, 50.0);
+        assert_eq!(drawn.len(), 1, "{}", ui.0.status());
+
+        // It can be changed from Properties.
+        ui.0.run(Command::Select);
+        let symbol = drawn[0].0;
+        ui.0.select(Some(symbol));
+        let to = (door, SymbolView::Plan, 2000.0);
+        let _ =
+            ui.0.update(Message::Properties(properties::Message::Symbol(symbol, to)));
+        let now = ui.0.doc.draft(symbol).unwrap();
+        assert!(matches!(now, paramaxis_core::Draft::Symbol(s) if s.view == SymbolView::Plan));
     }
 
     #[test]
@@ -18127,9 +18224,15 @@ mod tests {
     #[test]
     fn sheets_are_made_filled_and_printed() {
         let (mut ui, _) = room();
-        ui.0.browser
-            .folded
-            .extend(["Floor Plans", "Area Plans", "Elevations", "Schedules"]);
+        ui.0.browser.folded.extend([
+            "Floor Plans",
+            "Elevations",
+            "Sections",
+            "Drafting Views",
+            "3D Views",
+            "Legends",
+            "Schedules",
+        ]);
         ui.act(|s| drop(s.click("New sheet").unwrap()));
         let id = ui.0.doc.sheets()[0];
         ui.centre_of("A101: Unnamed");

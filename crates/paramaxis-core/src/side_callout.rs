@@ -135,6 +135,7 @@ impl Transaction<'_> {
             mark: None,
             level: None,
             blank: false,
+            legend: false,
         };
         let id = self.add_named(Category::Sections, Shape::Section(section))?;
         let upright = Upright {
@@ -159,15 +160,16 @@ impl Transaction<'_> {
                 return Err(Error::InvalidValue("that has no scale of its own".into()));
             }
         };
-        self.update_upright(Some(side), |u| u.scale = Some(scale))?;
-        if let Some(id) = self.sheet_of(view) {
+        for id in self.sheets() {
             let mut sheet = self.sheet(id)?.clone();
-            let mut on = sheet.viewports.iter_mut();
-            if let Some(viewport) = on.find(|v| v.view == view && v.scale != scale) {
-                viewport.scale = scale;
+            let on = sheet.viewports.iter_mut();
+            let mut on = on.filter(|v| v.view == view && v.scale != scale).peekable();
+            if on.peek().is_some() {
+                on.for_each(|v| v.scale = scale);
                 self.set_sheet(id, sheet)?;
             }
         }
+        self.update_upright(Some(side), |u| u.scale = Some(scale))?;
         Ok(())
     }
 

@@ -437,6 +437,9 @@ pub(crate) struct Section {
     /// Whether it shows nothing of the building, and is only to draw on.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub blank: bool,
+    /// Whether it is one that can be on several sheets, and show types.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub legend: bool,
 }
 
 impl Shape {

@@ -1525,7 +1525,7 @@ impl Mark {
             }
             Self::Note(note) => write_note(d, note, scale, color),
             Self::Drawn(_, drawn) => {
-                if let Some(region) = &drawn.region {
+                for region in &drawn.region {
                     if let Some(fill) = region.color {
                         let loops = region.loops.iter();
                         let loops = loops.map(|l| l.iter().map(paper).collect()).collect();
@@ -1623,7 +1623,7 @@ impl Mark {
                 let lines = d.lines.iter().flat_map(|(points, _)| points.windows(2));
                 let mut lines = lines.chain(edges).map(|w| Line2::new(w[0], w[1]));
                 let mut fills = d.fills.iter();
-                let on_region = d.region.as_ref().is_some_and(|r| {
+                let on_region = d.region.iter().any(|r| {
                     let mut lines = r.lines.iter().map(|[a, b]| Line2::new(*a, *b));
                     (r.color.is_some() && r.contains(p))
                         || lines.any(|l| Line2::new(l.nearest(p), p).length() <= reach)
@@ -1680,7 +1680,7 @@ impl Mark {
             }
             Self::Note(note) => draw_note(frame, note, view, scale, own),
             Self::Drawn(_, d) => {
-                if let Some(region) = &d.region {
+                for region in &d.region {
                     let edge = Path::new(|path| {
                         for points in &region.loops {
                             path.move_to(screen(points[0]));

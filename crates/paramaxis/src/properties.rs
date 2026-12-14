@@ -10,7 +10,7 @@ use iced::widget::{
 use iced::{Element, Fill, FillPortion};
 use paramaxis_core::{
     BuiltIn, Category, Column, DataType, Document, ElementId, Parameter, ParameterGroup,
-    ParameterId, ParameterScope, PhaseFilter, Setting, Side, Underlay, Value, ViewKind,
+    ParameterId, ParameterScope, PhaseFilter, Setting, Side, SymbolView, Underlay, Value, ViewKind,
 };
 use paramaxis_tools::Sketch;
 
@@ -53,6 +53,8 @@ pub enum Message {
     /// Adds an elevation that looks so many quarter turns clockwise from one, or
     /// deletes it.
     ElevationBeside(ElementId, u8, bool),
+    /// Changes what a legend shows, which way and how much of it.
+    Symbol(ElementId, (ElementId, SymbolView, f64)),
     /// Draws a stair or ramp again.
     RedrawStair(ElementId),
     /// Has railings go up and down with something.
@@ -215,6 +217,11 @@ pub fn view<'a>(
         .push(
             (selected.len() == 1)
                 .then(|| elevation_ways(doc, *first))
+                .flatten(),
+        )
+        .push(
+            (selected.len() == 1)
+                .then(|| symbol_shown(doc, *first))
                 .flatten(),
         )
         .push(group.and_then(|group| {
@@ -784,6 +791,69 @@ fn elevation_ways<'a>(doc: &Document, id: ElementId) -> Option<Element<'a, Messa
     let looks = text("Looks").size(TEXT_SIZE).style(text::secondary);
     let ways = iced::widget::Row::from_iter(ways).spacing(10);
     Some(column![looks, ways].spacing(4).padding([0, 5]).into())
+}
+
+/// What a legend shows, with the ways to change that one under another.
+fn symbol_shown<'a>(doc: &Document, id: ElementId) -> Option<Element<'a, Message>> {
+    let Some(paramaxis_core::Draft::Symbol(now)) = doc.draft(id) else {
+        return None;
+    };
+    let shown = symbol_fields(doc, (now.kind, now.view, now.length));
+    let shown = iced::widget::Column::from_iter(shown)
+        .spacing(4)
+        .padding([0, 5]);
+    Some(Element::from(shown).map(move |to| Message::Symbol(id, to)))
+}
+
+/// A length to choose from a list.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Long(f64);
+
+impl fmt::Display for Long {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&number(self.0, " mm"))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Seen(SymbolView);
+
+impl fmt::Display for Seen {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.0.name())
+    }
+}
+
+/// Lists of what a legend can show, which way to look at it, and how much of it.
+pub fn symbol_fields<'a>(
+    doc: &Document,
+    now: (ElementId, SymbolView, f64),
+) -> Vec<Element<'a, (ElementId, SymbolView, f64)>> {
+    let name = |id| doc.name(id).unwrap_or_default();
+    let choice = |id| Choice {
+        id: Some(id),
+        name: match doc.family_of(id) {
+            Ok(family) => format!("{} : {}", name(family), name(id)),
+            Err(_) => name(id).into(),
+        },
+    };
+    let types: Vec<_> = doc.legend_types().into_iter().map(choice).collect();
+    let types = pick_list(types, Some(choice(now.0)), move |c: Choice| {
+        (c.id.unwrap_or(now.0), now.1, now.2)
+    });
+    let views = SymbolView::ALL.map(Seen);
+    let views = pick_list(views, Some(Seen(now.1)), move |v| (now.0, v.0, now.2));
+    let mut lengths = vec![500.0, 1000.0, 1500.0, 2000.0, 3000.0];
+    if !lengths.contains(&now.2) {
+        lengths.push(now.2);
+    }
+    let lengths: Vec<_> = lengths.into_iter().map(Long).collect();
+    let lengths = pick_list(lengths, Some(Long(now.2)), move |l| (now.0, now.1, l.0));
+    vec![
+        types.text_size(TEXT_SIZE).padding([3, 8]).into(),
+        views.text_size(TEXT_SIZE).padding([3, 8]).into(),
+        lengths.text_size(TEXT_SIZE).padding([3, 8]).into(),
+    ]
 }
 
 fn small_button<'a>(label: &'a str, message: Message) -> Element<'a, Message> {

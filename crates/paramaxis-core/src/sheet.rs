@@ -94,7 +94,7 @@ impl Placed {
     }
 
     /// Whether it can be on several sheets at once.
-    fn repeats(self) -> bool {
+    pub(crate) fn repeats(self) -> bool {
         matches!(self, Self::Schedule(_) | Self::Model | Self::Keynotes)
     }
 
@@ -432,7 +432,7 @@ impl Document {
         let mut sheets = self.sheets().into_iter();
         sheets.find(|id| {
             let sheet = self.sheet(*id);
-            !view.repeats() && sheet.is_ok_and(|s| s.viewports.iter().any(|v| v.view == view))
+            !self.repeats(view) && sheet.is_ok_and(|s| s.viewports.iter().any(|v| v.view == view))
         })
     }
 
@@ -488,7 +488,7 @@ impl Transaction<'_> {
             let view = viewport.view;
             let twice = sheet.viewports[..i].iter().any(|v| v.view == view);
             let elsewhere = self.sheet_of(view).is_some_and(|id| Some(id) != own);
-            if !view.repeats() && (twice || elsewhere) {
+            if !self.repeats(view) && (twice || elsewhere) {
                 return Err(Error::InvalidValue(
                     "that view is already on a sheet".into(),
                 ));
@@ -500,8 +500,34 @@ impl Transaction<'_> {
     pub fn create_sheet(&mut self, mut sheet: Sheet) -> Result<ElementId> {
         sheet.numbers = sheet.settled();
         self.check_sheet(&sheet, None)?;
+        self.match_legends(None, &mut sheet)?;
         self.keep_scales(&sheet.viewports)?;
         Ok(self.add(Record::Sheet(sheet)))
+    }
+
+    /// Has each legend be as large on every sheet as it is on one that changes.
+    fn match_legends(&mut self, own: Option<ElementId>, sheet: &mut Sheet) -> Result<()> {
+        let views = sheet.viewports.iter().map(|v| v.view);
+        let views: Vec<_> = views
+            .filter(|v| matches!(v, Placed::Section(id) if self.is_legend(*id)))
+            .collect();
+        for view in views {
+            let was = self.scale_of(view);
+            let mut changed = sheet.viewports.iter().filter(|v| v.view == view);
+            let scale = changed.find(|v| v.scale != was).map_or(was, |v| v.scale);
+            let on = sheet.viewports.iter_mut().filter(|v| v.view == view);
+            on.for_each(|v| v.scale = scale);
+            for other in self.sheets().into_iter().filter(|id| Some(*id) != own) {
+                let mut other_sheet = self.sheet(other)?.clone();
+                let on = other_sheet.viewports.iter_mut();
+                let mut on = on.filter(|v| v.view == view && v.scale != scale).peekable();
+                if on.peek().is_some() {
+                    on.for_each(|v| v.scale = scale);
+                    self.write(other, Some(Record::Sheet(other_sheet)));
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Views stay as large as they are on a sheet once they are off it, or it
@@ -524,6 +550,7 @@ impl Transaction<'_> {
         sheet.numbers = sheet.settled();
         self.sheet(id)?;
         self.check_sheet(&sheet, Some(id))?;
+        self.match_legends(Some(id), &mut sheet)?;
         let left = self.sheet(id)?.viewports.iter();
         let left = left.filter(|v| !sheet.viewports.iter().any(|on| on.view == v.view));
         let left: Vec<_> = left.copied().collect();
