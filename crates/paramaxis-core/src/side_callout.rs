@@ -11,6 +11,7 @@ use crate::{
 /// How long the line of a callout of an elevation is, which only says which way
 /// it looks.
 const LONG: f64 = 1e6;
+const USUAL: u32 = 100;
 
 impl Document {
     /// A section that cuts the building where its own line is.
@@ -52,12 +53,32 @@ impl Document {
         found.collect()
     }
 
-    /// How small a view is drawn on a sheet to begin with, if it has no scale of
-    /// its own: what is enlarged is twice as large as the rest.
-    pub fn usual_scale(&self, view: Placed) -> u32 {
-        match view {
-            Placed::Section(id) if self.is_side_callout(id) => 50,
-            _ => 100,
+    /// How many times smaller than life a view is drawn: as on its sheet, if it
+    /// is on one, or else as was said. Callouts were once always at 1:50.
+    pub fn scale_of(&self, view: Placed) -> u32 {
+        let side = match view {
+            Placed::Plan(id) => return self.view_scale(id).unwrap_or(USUAL),
+            Placed::Elevation(facing) => Side::Facing(facing),
+            Placed::Section(id) => Side::Section(id),
+            _ => return USUAL,
+        };
+        let sheet = self.sheet_of(view).and_then(|id| self.sheet(id).ok());
+        let on = sheet.and_then(|s| s.viewports.iter().find(|v| v.view == view));
+        on.map(|v| v.scale)
+            .or_else(|| self.own_upright(Some(side)).scale)
+            .unwrap_or(match view {
+                Placed::Section(id) if self.is_side_callout(id) => USUAL / 2,
+                _ => USUAL,
+            })
+    }
+
+    /// The same for what can be drawn on. A sheet is as large as it is.
+    pub fn side_scale(&self, side: Side) -> u32 {
+        match side {
+            Side::Facing(facing) => self.scale_of(Placed::Elevation(facing)),
+            Side::Section(id) => self.scale_of(Placed::Section(id)),
+            Side::Model(_) => USUAL,
+            Side::Sheet(_) => 1,
         }
     }
 
@@ -83,6 +104,7 @@ impl Transaction<'_> {
         corners: [Point2; 2],
     ) -> Result<ElementId> {
         let like = self.upright(Some(of));
+        let scale = crate::view::larger(self.side_scale(of));
         let of = self.whole_side(of);
         self.check_callout(of)?;
         let [a, b] = corners;
@@ -115,11 +137,34 @@ impl Transaction<'_> {
             on: Some(Side::Section(id)),
             crop: Some(crop),
             template: None,
+            scale: Some(scale),
             ..like
         };
         self.check_upright(&upright)?;
         self.write_upright(upright);
         Ok(id)
+    }
+
+    /// Changes how many times smaller than life an elevation or section is
+    /// drawn, on its sheet too if it is on one.
+    pub fn set_side_scale(&mut self, side: Side, scale: u32) -> Result<()> {
+        let view = match side {
+            Side::Facing(facing) => Placed::Elevation(facing),
+            Side::Section(id) => Placed::Section(id),
+            _ => {
+                return Err(Error::InvalidValue("that has no scale of its own".into()));
+            }
+        };
+        self.update_upright(Some(side), |u| u.scale = Some(scale))?;
+        if let Some(id) = self.sheet_of(view) {
+            let mut sheet = self.sheet(id)?.clone();
+            let mut on = sheet.viewports.iter_mut();
+            if let Some(viewport) = on.find(|v| v.view == view && v.scale != scale) {
+                viewport.scale = scale;
+                self.set_sheet(id, sheet)?;
+            }
+        }
+        Ok(())
     }
 
     /// Changes which part a callout shows.

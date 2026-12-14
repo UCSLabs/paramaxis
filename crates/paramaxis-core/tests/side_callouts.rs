@@ -1,7 +1,7 @@
 //! Callouts of elevations and sections.
 
 use paramaxis_core::{
-    BuiltIn, Document, Draft, Facing, Line2, Placed, Point2, Side, Surface, Value,
+    BuiltIn, Document, Draft, Facing, Line2, Placed, Point2, Sheet, Side, Surface, Value, Viewport,
 };
 
 fn p(x: f64, y: f64) -> Point2 {
@@ -23,7 +23,7 @@ fn callouts_show_what_the_section_they_are_of_does() {
     let shown = [p(1000.0, 0.0), p(3000.0, 2500.0)];
     assert_eq!(doc.whole_side(on), whole);
     assert_eq!(doc.side_callouts(whole), [(callout, shown)]);
-    assert_eq!(doc.usual_scale(Placed::Section(callout)), 50);
+    assert_eq!(doc.scale_of(Placed::Section(callout)), 50);
     // Plans have nowhere to show it.
     assert!(doc.section_path(callout).is_err() && doc.section_path(cut).is_ok());
 
@@ -116,5 +116,61 @@ fn callouts_of_elevations_face_the_same_way() {
     ] {
         let made = doc.transact("Make", |t| t.create_side_callout(of, "No", part));
         assert!(made.is_err());
+    }
+}
+
+#[test]
+fn elevations_and_sections_have_a_scale() {
+    let mut doc = Document::new();
+    let south = Side::Facing(Facing::South);
+    let on = Placed::Elevation(Facing::South);
+    assert_eq!(doc.side_scale(south), 100);
+    doc.transact("Scale", |t| t.set_side_scale(south, 50))
+        .unwrap();
+    assert_eq!(doc.side_scale(south), 50);
+    // What is enlarged is at the next larger scale.
+    let part = [p(0.0, 0.0), p(900.0, 900.0)];
+    let callout = doc
+        .transact("Callout", |t| t.create_side_callout(south, "Part", part))
+        .unwrap();
+    assert_eq!(doc.scale_of(Placed::Section(callout)), 20);
+
+    // On a sheet they have the one scale, however it is changed.
+    let viewport = Viewport {
+        view: on,
+        at: p(100.0, 100.0),
+        scale: doc.scale_of(on),
+        part: None,
+    };
+    let sheet = Sheet {
+        number: "A1".into(),
+        name: "Elevations".into(),
+        viewports: vec![viewport],
+        ..Default::default()
+    };
+    let id = doc.transact("Sheet", |t| t.create_sheet(sheet)).unwrap();
+    doc.transact("Scale", |t| t.set_side_scale(south, 200))
+        .unwrap();
+    assert_eq!(doc.sheet(id).unwrap().viewports[0].scale, 200);
+    let mut sheet = doc.sheet(id).unwrap().clone();
+    sheet.viewports[0].scale = 20;
+    doc.transact("Scale", |t| t.set_sheet(id, sheet.clone()))
+        .unwrap();
+    assert_eq!(doc.side_scale(south), 20);
+    // It stays so when it is taken off, or the sheet is deleted.
+    let mut empty = sheet.clone();
+    empty.viewports.clear();
+    doc.transact("Remove", |t| t.set_sheet(id, empty)).unwrap();
+    assert_eq!(doc.side_scale(south), 20);
+    sheet.viewports[0].scale = 10;
+    doc.transact("Back", |t| t.set_sheet(id, sheet)).unwrap();
+    doc.transact("Delete", |t| t.delete(id)).unwrap();
+    assert!(doc.sheet(id).is_err());
+    assert_eq!(doc.side_scale(south), 10);
+    for (side, scale) in [(south, 0), (Side::Sheet(id), 20)] {
+        assert!(
+            doc.transact("Scale", |t| t.set_side_scale(side, scale))
+                .is_err()
+        );
     }
 }

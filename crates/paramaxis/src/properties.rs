@@ -64,6 +64,8 @@ pub enum Message {
     ViewColor(ElementId, Option<ParameterId>),
     /// Sets how many times smaller than life a view prints.
     ViewScale(ElementId, u32),
+    /// The same for an elevation or section.
+    SideScale(Side, u32),
     ViewNamed(String),
     ViewCut(String),
     ViewTemplate(ElementId, Option<ElementId>),

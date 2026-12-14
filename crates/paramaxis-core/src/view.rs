@@ -763,6 +763,12 @@ impl Document {
     }
 }
 
+/// The next of the usual scales that is larger than one.
+pub(crate) fn larger(scale: u32) -> u32 {
+    let all = [100, 50, 20, 10, 5, 2, 1].into_iter();
+    all.filter(|s| *s < scale).max().unwrap_or(1)
+}
+
 fn ordered([a, b]: [Point2; 2]) -> [Point2; 2] {
     [
         Point2::new(a.x.min(b.x), a.y.min(b.y)),
@@ -949,9 +955,7 @@ impl Transaction<'_> {
         check_crop(crop)?;
         self.check_view_name(self.view(of)?.kind, name, None)?;
         let mut settings = self.view_settings(of)?.into_owned();
-        let larger = [100, 50, 20, 10, 5, 2, 1].into_iter();
-        let larger = larger.filter(|s| *s < settings.scale).max();
-        settings.scale = larger.unwrap_or(1);
+        settings.scale = larger(settings.scale);
         let view = View {
             name: Some(name.into()),
             crop: Some(crop),

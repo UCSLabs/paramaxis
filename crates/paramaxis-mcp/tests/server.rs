@@ -835,7 +835,20 @@ fn parts_of_elevations_and_sections_are_enlarged() {
     assert_eq!(sheets.last().unwrap()["views"][0]["scale"], 50);
     let scaled = json!({"op": "create_callout", "view": "South", "name": "Door", "scale": 20,
                         "corners": corners});
-    assert!(edit(&mut server, json!([scaled])).is_err());
+    let door = edit(&mut server, json!([scaled])).unwrap()["results"][0]["ids"][0].clone();
+    edit(
+        &mut server,
+        json!([{"op": "set_view", "view": "South", "scale": 200}]),
+    )
+    .unwrap();
+    let views = call(&mut server, "list_views", json!({})).unwrap();
+    let mut sections = views["sections"].as_array().unwrap().iter();
+    assert_eq!(sections.find(|s| s["view"] == door).unwrap()["scale"], 20);
+    let mut elevations = views["elevations"].as_array().unwrap().iter();
+    assert_eq!(
+        elevations.find(|e| e["view"] == "South").unwrap()["scale"],
+        200
+    );
 }
 
 #[test]

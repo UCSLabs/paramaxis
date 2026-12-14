@@ -70,6 +70,10 @@ pub struct Upright {
     /// Edges that it draws in its own way. No template says anything of those.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub linework: Vec<crate::ViewEdge>,
+    /// How many times smaller than life an elevation or section is drawn, if it
+    /// has been said. See [`Document::scale_of`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale: Option<u32>,
 }
 
 pub(crate) fn is_off(on: &bool) -> bool {
@@ -446,6 +450,9 @@ impl Document {
                 true => CropFrame::LEAST_FLAT,
                 false => CropFrame::LEAST,
             })?;
+        }
+        if upright.scale == Some(0) {
+            return Err(Error::InvalidValue("that scale is out of range".into()));
         }
         if let Some(walk) = &upright.walk {
             walk.check()?;

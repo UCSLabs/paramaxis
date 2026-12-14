@@ -1929,7 +1929,7 @@ impl App {
         sheet.viewports.push(paramaxis_core::Viewport {
             view,
             at,
-            scale: self.doc.usual_scale(view),
+            scale: self.doc.scale_of(view),
             part: None,
         });
         let last = sheet.viewports.len() - 1;
@@ -2254,7 +2254,7 @@ impl App {
                     view: choice.view,
                     // Clear of the title block, at the bottom right.
                     at: paramaxis_core::Point2::new(w / 2.0, h / 2.0 + 20.0),
-                    scale: self.doc.usual_scale(choice.view),
+                    scale: self.doc.scale_of(choice.view),
                     part: None,
                 });
                 let last = sheet.viewports.len() - 1;
@@ -2530,7 +2530,7 @@ impl App {
                     (Some(Tool::Modify(tool)), Some(side)) => {
                         let on = OnSide {
                             side,
-                            paper: 100.0,
+                            paper: elevation.scale.into(),
                             at,
                             reach,
                         };
@@ -2617,7 +2617,7 @@ impl App {
                 if let (Some(Tool::Modify(tool)), Some(side)) = (&mut self.tool, elevation.side()) {
                     let on = OnSide {
                         side,
-                        paper: 100.0,
+                        paper: elevation.scale.into(),
                         at,
                         reach,
                     };
@@ -4810,7 +4810,7 @@ impl App {
 
     /// The leaders of the note that is selected by itself.
     fn note_bar(&self) -> Option<Element<'_, Message>> {
-        use paramaxis_core::{NoteOn, NoteShape, Side};
+        use paramaxis_core::{NoteOn, NoteShape};
         let id = *self.view.selected.first()?;
         if self.view.selected.len() != 1 {
             return None;
@@ -4820,8 +4820,7 @@ impl App {
         let (_, on, _) = notes.find(|(n, ..)| *n == id)?;
         let paper = match on {
             NoteOn::Plan(view) => self.doc.view_scale(view).ok()?.into(),
-            NoteOn::Side(Side::Sheet(_)) => 1.0,
-            NoteOn::Side(_) => 100.0,
+            NoteOn::Side(side) => self.doc.side_scale(side).into(),
         };
         let shape = NoteShape {
             note: note.clone(),
@@ -5487,6 +5486,9 @@ impl App {
             }
             M::ViewScale(view, scale) => {
                 self.change("View Scale", |t| t.set_view_scale(view, scale));
+            }
+            M::SideScale(side, scale) => {
+                self.change("View Scale", |t| t.set_side_scale(side, scale));
             }
             M::ViewColor(view, by) => {
                 self.change("Colour Fill", |t| t.set_view_color(view, by));
@@ -7880,7 +7882,16 @@ impl App {
                 let shown = Message::InView(panel, Command::Visibility);
                 let upright = self.doc.upright(self.side_of(panel)?);
                 let locked = |setting| self.doc.governs(upright.template, setting);
+                let side = upright.on.filter(|_| solid.is_none());
                 bar = bar
+                    .push(side.map(|side| {
+                        let now = properties::Scale(self.doc.side_scale(side));
+                        let scales = properties::SCALES.map(properties::Scale);
+                        let scales = pick_list(scales, Some(now), move |s| {
+                            Message::Properties(properties::Message::SideScale(side, s.0))
+                        });
+                        scales.text_size(11).padding([1, 6])
+                    }))
                     .push(viewing::upright_details(
                         panel,
                         upright.detail_level(),
@@ -9360,6 +9371,11 @@ mod tests {
         let elevation = &ui.0.elevations[&Source::Section(id)];
         assert!(elevation.frame.is_some());
         ui.centre_of("Elevation 1 - a");
+        // It has a scale, which what is written on it goes by.
+        let side = paramaxis_core::Side::Section(id);
+        let scale = properties::Message::SideScale(side, 20);
+        let _ = ui.0.update(Message::Properties(scale));
+        assert_eq!(ui.0.elevations[&Source::Section(id)].scale, 20);
     }
 
     #[test]
@@ -9395,7 +9411,7 @@ mod tests {
             let viewport = Viewport {
                 view,
                 at: paramaxis_core::Point2::new(0.0, 0.0),
-                scale: ui.0.doc.usual_scale(view),
+                scale: ui.0.doc.scale_of(view),
                 part: None,
             };
             let sheet = paramaxis_core::Sheet::default();
@@ -9408,7 +9424,7 @@ mod tests {
         };
         assert!(says(&ui, Placed::Elevation(Facing::South)));
         assert!(!says(&ui, Placed::Section(callout)));
-        assert_eq!(ui.0.doc.usual_scale(Placed::Section(callout)), 50);
+        assert_eq!(ui.0.doc.scale_of(Placed::Section(callout)), 50);
 
         // Its outline is taken hold of, and dragged as a whole.
         ui.0.open_view(Panel::Elevation(south));

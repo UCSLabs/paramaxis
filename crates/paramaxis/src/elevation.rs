@@ -203,6 +203,8 @@ pub struct Elevation {
     /// Whether dragging moves what was not selected before.
     pub drags: bool,
     style: VisualStyle,
+    /// How many times smaller than life it is drawn on paper.
+    pub scale: u32,
     /// What draws its lines.
     pens: Arc<Pens>,
     detail: DetailLevel,
@@ -285,6 +287,7 @@ impl Elevation {
             skip: Arc::default(),
             drags: false,
             style: VisualStyle::default(),
+            scale: 100,
             pens: Arc::default(),
             detail: DetailLevel::Fine,
             sun: None,
@@ -392,6 +395,7 @@ impl Elevation {
         let upright = doc.upright(self.side());
         self.style = upright.visual_style();
         self.detail = upright.detail_level();
+        self.scale = self.side().map_or(100, |side| doc.side_scale(side));
         let corner = |[x, y]: [f64; 2]| Point2::new(x, y);
         let crop = upright.cropped_to();
         self.frame = crop.map(|c| [corner(c.low), corner(c.high)]);
@@ -443,12 +447,12 @@ impl Elevation {
         let callouts = self.side().map(|side| callouts::on_side(doc, side));
         self.callouts = callouts.unwrap_or_default();
         self.linework = match self.side() {
-            Some(side) => Linework::new(doc, model, EdgeView::Upright(Some(side)), 100),
+            Some(side) => Linework::new(doc, model, EdgeView::Upright(Some(side)), self.scale),
             None => Linework::default(),
         };
         self.inks.clear();
         // Those that suit the size that writing is shown at.
-        let pens = Arc::new(doc.pens(100));
+        let pens = Arc::new(doc.pens(self.scale));
         self.pens = pens.clone();
         if doc.paints(&upright)
             && !self.faces.is_empty()
@@ -494,7 +498,9 @@ impl Elevation {
             .collect();
         let planes = doc.reference_planes().into_iter();
         self.planes = planes.filter_map(end_on).collect();
-        let marks = self.side().map(|side| doc.written_on(side, 100.0, model));
+        let marks = self
+            .side()
+            .map(|side| doc.written_on(side, self.scale.into(), model));
         let marks = marks.into_iter().flatten();
         let marks = marks.map(|(id, written)| (id, Mark::new(doc, written)));
         self.marks = marks.collect();
@@ -1434,7 +1440,8 @@ impl canvas::Program<Message> for Overlay<'_> {
                     return None;
                 }
                 if let Some((_, shape)) = self.note()
-                    && let Some(held) = notes::held_at(shape, 100.0, (view, size), at)
+                    && let Some(held) =
+                        notes::held_at(shape, self.elevation.scale.into(), (view, size), at)
                 {
                     state.note = Some(held);
                     return Some(canvas::Action::capture());
@@ -1511,7 +1518,7 @@ impl canvas::Program<Message> for Overlay<'_> {
                 if state.note.is_some() =>
             {
                 let (id, shape) = self.note()?;
-                match state.note.take()?.done(shape, 100.0) {
+                match state.note.take()?.done(shape, self.elevation.scale.into()) {
                     Some(note) => {
                         publish(Message::NoteTo(id, note)).map(canvas::Action::and_capture)
                     }
@@ -1818,10 +1825,10 @@ impl canvas::Program<Message> for Overlay<'_> {
                 let chosen = self.selected.contains(id);
                 let own = self.elevation.inks.get(id).copied().unwrap_or(INK.into());
                 let ink = if chosen { own.colored(ACCENT) } else { own };
-                mark.draw(frame, view, 100, ink);
+                mark.draw(frame, view, self.elevation.scale, ink);
             }
             for callout in &self.elevation.callouts {
-                callout.draw(frame, view, 100);
+                callout.draw(frame, view, self.elevation.scale);
             }
         };
         // By itself, as a frame puts what is clipped under all else in it.
@@ -1925,7 +1932,7 @@ impl canvas::Program<Message> for Overlay<'_> {
                     }
                     if let Some(shape) = tool.preview().filter(|_| tool.is_over(side)) {
                         let mark = Mark::Dimension(shape.clone());
-                        mark.draw(&mut frame, view, 100, ACCENT);
+                        mark.draw(&mut frame, view, self.elevation.scale, ACCENT);
                     }
                 }
             }
@@ -1933,13 +1940,13 @@ impl canvas::Program<Message> for Overlay<'_> {
                 if let Some((on, id, at)) = tool.on_side.filter(|(on, ..)| Some(*on) == side)
                     && let Some(tag) = doc.side_tag(on, (id, at, tool.leader), self.model)
                 {
-                    Mark::new(doc, tag).draw(&mut frame, view, 100, ACCENT);
+                    Mark::new(doc, tag).draw(&mut frame, view, self.elevation.scale, ACCENT);
                 }
             }
             Some(Draws::Draft(tool)) if side.is_some() && tool.shows_on(side) => {
                 if let Some(drawn) = tool.preview() {
                     let mark = Mark::Drawn(Category::DetailLines, drawn.clone());
-                    mark.draw(&mut frame, view, 100, ACCENT);
+                    mark.draw(&mut frame, view, self.elevation.scale, ACCENT);
                 }
                 if let Some((at, shown)) = tool.readout() {
                     let at = screen(at.x, at.y);
@@ -1948,22 +1955,28 @@ impl canvas::Program<Message> for Overlay<'_> {
             }
             Some(Draws::Paste(tool)) => {
                 if let Some(side) = side {
-                    tool.draw(&mut frame, view, PasteOn::Side(side), 100);
+                    tool.draw(&mut frame, view, PasteOn::Side(side), self.elevation.scale);
                 }
             }
             Some(Draws::Modify(doc, tool)) => {
-                plan::draw_modify_on(&mut frame, tool, side, (doc, view, 100));
+                plan::draw_modify_on(&mut frame, tool, side, (doc, view, self.elevation.scale));
             }
             Some(Draws::Note(doc, tool)) if side.is_some() && tool.side() == side => {
                 if let Some(note) = crate::notes::preview(doc, tool) {
                     let mark = Mark::Note(note);
-                    mark.draw(&mut frame, view, 100, ACCENT);
+                    mark.draw(&mut frame, view, self.elevation.scale, ACCENT);
                 }
             }
             _ => {}
         }
         if let Some((_, shape)) = self.note() {
-            notes::draw_holds(&mut frame, shape, 100, view, state.note.as_ref());
+            notes::draw_holds(
+                &mut frame,
+                shape,
+                self.elevation.scale,
+                view,
+                state.note.as_ref(),
+            );
         }
         if let Some(tool) = self.tool
             && let Some(at) = tool.at()

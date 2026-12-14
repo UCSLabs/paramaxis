@@ -269,6 +269,8 @@ pub struct DraftTool {
     under: Option<Line2>,
     /// The upright view it was started on, if not a plan.
     side: Option<Side>,
+    /// How many times smaller than life that is drawn.
+    paper: f64,
     /// The upright view that the pointer is over, if not a plan.
     over: Option<Side>,
     /// The key being typed for a keynote.
@@ -302,6 +304,7 @@ impl DraftTool {
             preview: None,
             under: None,
             side: None,
+            paper: 100.0,
             over: None,
             typed: String::new(),
             key: None,
@@ -369,7 +372,7 @@ impl DraftTool {
 
     /// One that hides things is only an outline until it is there.
     fn seen(&self, draft: &Draft) -> Option<Drawn> {
-        (self.kind == DraftKind::Mask).then(|| draft.plainly(100.0))?
+        (self.kind == DraftKind::Mask).then(|| draft.plainly(self.paper))?
     }
 
     pub fn preview(&self) -> Option<&Drawn> {
@@ -409,12 +412,12 @@ impl DraftTool {
 
     /// A height on an upright view, written beside it until that is clicked too.
     fn height_at(&self, at: Point2) -> Draft {
-        const PAPER: f64 = 100.0;
-        let over = PAPER * HEIGHT_OVER;
+        let paper = self.paper;
+        let over = paper * HEIGHT_OVER;
         match self.points[..] {
             [to] => {
                 // Level with it, if it nearly is.
-                let is_level = (at.y - to.y - over).abs() < PAPER * 3.0;
+                let is_level = (at.y - to.y - over).abs() < paper * 3.0;
                 let y = if is_level { to.y + over } else { at.y };
                 let at = Point2::new(at.x, y);
                 Draft::Height {
@@ -426,7 +429,7 @@ impl DraftTool {
             _ => {
                 let to = Point2::new(at.x, self.height.map_or(at.y, |(_, z)| z));
                 Draft::Height {
-                    at: Point2::new(to.x + PAPER * 10.0, to.y + over),
+                    at: Point2::new(to.x + paper * 10.0, to.y + over),
                     to,
                     of: self.height.map(|(of, _)| of),
                 }
@@ -773,7 +776,8 @@ impl DraftTool {
         (self.over, self.snap) = (Some(side), None);
         self.pen.hover(here.then_some(at));
         let is_sheet = matches!(side, Side::Sheet(_));
-        let paper = if is_sheet { 1.0 } else { 100.0 };
+        self.paper = f64::from(doc.side_scale(side));
+        let paper = self.paper;
         let suits = self.kind.is_flat() && (!is_sheet || self.kind.is_for_sheets());
         self.preview = match here && suits {
             true => self
@@ -813,6 +817,7 @@ impl DraftTool {
         self.side = Some(side);
         self.over = Some(side);
         let mut at = at;
+        self.paper = f64::from(doc.side_scale(side));
         if self.kind == DraftKind::Spot && self.points.is_empty() {
             self.of = self.height.map(|(of, _)| of);
             at.y = self.height.map_or(at.y, |(_, z)| z);
@@ -971,7 +976,7 @@ impl DraftTool {
     /// Draws the line again after a change to the pen.
     fn show_line(&mut self) {
         let line = self.line(&self.pen.lines());
-        self.preview = line.and_then(|d| d.plainly(100.0));
+        self.preview = line.and_then(|d| d.plainly(self.paper));
     }
 
     pub fn is_typing(&self) -> bool {

@@ -25,7 +25,6 @@ const TEXT_SIZE: f32 = 12.0;
 /// How much paper there is round a view by itself.
 const MARGIN: f64 = 10.0;
 /// The scale of views that have none of their own and are on no sheet.
-const USUAL_SCALE: u32 = 100;
 /// How wide a 3D view is, if the paper is as large as the drawing.
 const WIDTH_3D: f64 = 400.0;
 
@@ -455,13 +454,7 @@ impl App {
 
     /// The scale that a view is drawn at by itself: as on its sheet, if it is on one.
     fn scale_alone(&self, view: Placed) -> u32 {
-        if let Placed::Plan(id) = view {
-            return self.doc.view_scale(id).unwrap_or(USUAL_SCALE);
-        }
-        let sheet = self.doc.sheet_of(view);
-        let sheet = sheet.and_then(|id| self.doc.sheet(id).ok());
-        let on = sheet.and_then(|s| s.viewports.iter().find(|v| v.view == view));
-        on.map_or_else(|| self.doc.usual_scale(view), |v| v.scale)
+        self.doc.scale_of(view)
     }
 
     fn leaf(&self, what: Printed) -> Leaf {

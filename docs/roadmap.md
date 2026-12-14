@@ -203,6 +203,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 192. Rails that go on over landings and round corners (9.1)
 193. Callouts of elevations and sections (9.7)
 194. Elevations from a mark in a plan, for the walls of rooms, up to four from each (9.7)
+195. Scales of elevations and sections, which their writing and lines go by on screen too (9.7)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -346,9 +347,10 @@ Cloud features are excluded, as in the spec (21).
   and only their walls are snapped to.
 - The five usual line patterns cannot be changed. A dot is a very short dash. Object
   styles are for whole categories, not the parts of them such as frames and glass, and have no
-  materials. On screen a line is as thick however far in or out a view is zoomed, and those of
-  elevations and sections are as at 1:100. Half of a thick one can be hidden where a
+  materials. On screen a line is as thick however far in or out a view is zoomed. Half of a thick one can be hidden where a
   face in front of it meets it.
+- There are no drafting views, which show nothing of the model, and no legends (9.11).
+- Templates do not set the scale of elevations and sections, only that of plans.
 - Only plans can have parts that share their writing, and those are cropped one at a time.
   Crops and callouts are always upright rectangles, and callouts are not made by
   referring to a view there is already. Sections

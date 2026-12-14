@@ -89,7 +89,7 @@ pub const OPERATIONS: &[Operation] = &[
         optional: &[(
             "scale",
             Number,
-            "Such as 20, for 1:20. For plans only: place_view says how large the rest are.",
+            "Such as 20, for 1:20. The next larger than the view it is of if left out.",
         )],
     },
     Operation {
@@ -108,8 +108,9 @@ pub const OPERATIONS: &[Operation] = &[
     },
     Operation {
         name: "set_view",
-        about: "Changes how large a plan is drawn and how much of it is shown.",
-        required: &[PLAN],
+        about: "Changes how large a plan, elevation or section is drawn, and how much of a plan \
+                is shown.",
+        required: &[PLACED],
         optional: &[
             ("scale", Number, "Such as 50, for 1:50."),
             ("crop", Points, "Two opposite corners of what to show."),
@@ -434,18 +435,11 @@ pub fn run(
                 _ => None,
             };
             if let Some(side) = side {
-                if a.get("scale").is_some() {
-                    return Err(
-                        "\"scale\" is for callouts of plans: give it when this is put \
-                                on a sheet"
-                            .into(),
-                    );
+                let id = t.create_side_callout(side, a.text("name")?, corners(a, "corners")?)?;
+                if let Some(scale) = scale(a)? {
+                    t.set_side_scale(Side::Section(id), scale)?;
                 }
-                return one(t.create_side_callout(
-                    side,
-                    a.text("name")?,
-                    corners(a, "corners")?,
-                )?);
+                return one(id);
             }
             let of = plan(t, names, a)?;
             let id = t.create_callout(of, a.text("name")?, corners(a, "corners")?)?;
@@ -462,6 +456,20 @@ pub fn run(
             })
         }
         "set_view" => {
+            let side = match placed(t, names, a)? {
+                Placed::Elevation(facing) => Some(Side::Facing(facing)),
+                Placed::Section(id) => Some(Side::Section(id)),
+                _ => None,
+            };
+            if let Some(side) = side {
+                if a.get("crop").is_some() || a.get("cropped").is_some() {
+                    return Err("only plans are cropped here".into());
+                }
+                if let Some(scale) = scale(a)? {
+                    t.set_side_scale(side, scale)?;
+                }
+                return Ok(vec![]);
+            }
             let view = plan(t, names, a)?;
             if let Some(scale) = scale(a)? {
                 t.set_view_scale(view, scale)?;
@@ -608,7 +616,7 @@ pub fn run(
                 sheet.viewports.push(Viewport {
                     view,
                     at: Point2::new(w / 2.0, h / 2.0),
-                    scale: t.usual_scale(view),
+                    scale: t.scale_of(view),
                     part,
                 });
                 sheet.viewports.len() - 1
@@ -663,6 +671,9 @@ pub fn views(project: &mut Project) -> Outcome {
         out.insert("view".into(), number_of(view));
         if let Some(place) = doc.place_on_sheet(view) {
             out.insert("on_sheet".into(), json!(place));
+        }
+        if matches!(view, Placed::Elevation(_) | Placed::Section(_)) {
+            out.insert("scale".into(), json!(doc.scale_of(view)));
         }
         out
     };

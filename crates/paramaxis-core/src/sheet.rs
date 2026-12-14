@@ -500,13 +500,35 @@ impl Transaction<'_> {
     pub fn create_sheet(&mut self, mut sheet: Sheet) -> Result<ElementId> {
         sheet.numbers = sheet.settled();
         self.check_sheet(&sheet, None)?;
+        self.keep_scales(&sheet.viewports)?;
         Ok(self.add(Record::Sheet(sheet)))
+    }
+
+    /// Views stay as large as they are on a sheet once they are off it, or it
+    /// is deleted.
+    fn keep_scales(&mut self, viewports: &[Viewport]) -> Result<()> {
+        for viewport in viewports {
+            let side = match viewport.view {
+                Placed::Elevation(facing) => crate::Side::Facing(facing),
+                Placed::Section(id) if self.section(id).is_ok() => crate::Side::Section(id),
+                _ => continue,
+            };
+            if self.own_upright(Some(side)).scale != Some(viewport.scale) {
+                self.update_upright(Some(side), |u| u.scale = Some(viewport.scale))?;
+            }
+        }
+        Ok(())
     }
 
     pub fn set_sheet(&mut self, id: ElementId, mut sheet: Sheet) -> Result<()> {
         sheet.numbers = sheet.settled();
         self.sheet(id)?;
         self.check_sheet(&sheet, Some(id))?;
+        let left = self.sheet(id)?.viewports.iter();
+        let left = left.filter(|v| !sheet.viewports.iter().any(|on| on.view == v.view));
+        let left: Vec<_> = left.copied().collect();
+        self.keep_scales(&left)?;
+        self.keep_scales(&sheet.viewports)?;
         self.write(id, Some(Record::Sheet(sheet)));
         Ok(())
     }
