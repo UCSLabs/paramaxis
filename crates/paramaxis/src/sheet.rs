@@ -46,7 +46,7 @@ pub enum Message {
     /// A view being dragged from the browser was let go at a place on it.
     Dropped(Point2),
     /// The pointer moved or clicked while drawing, and how far is near it.
-    Drawing(Point2),
+    Drawing(Point2, f64),
     Drew(Point2, f64),
     /// Something drawn on the sheet itself was clicked, or dragged so far.
     PickedMark(ElementId, Picking),
@@ -67,6 +67,8 @@ pub struct Drafting {
     pub preview: Option<Mark>,
     /// The place that the next one is drawn from.
     pub from: Option<Point2>,
+    /// Whether it wants just where is pointed at, as it looks for lines itself.
+    pub is_exact: bool,
 }
 
 /// What a sheet is shown with.
@@ -268,6 +270,45 @@ impl SheetView {
 
     /// Where a point goes when it is drawn near a place: to the end of a line,
     /// or else level with the last point or on the guide grid.
+    fn drawn_at(&self, at: Point2, drafting: &Drafting, reach: f64) -> Point2 {
+        match drafting.is_exact {
+            true => at,
+            false => self.snapped(at, drafting.from, reach),
+        }
+    }
+
+    /// Straight lines near a place: in what is drawn on the sheet and on its
+    /// views, in its title block, and of its guide grid.
+    pub fn lines_near(&self, at: Point2, reach: f64) -> Vec<Line2> {
+        let mut found = self.guides().1;
+        let mut look = |drawing: &Drawing, by: Point2| {
+            let on = p(at.x - by.x, at.y - by.y);
+            for item in &drawing.items {
+                let Item::Line { points, closed, .. } = item else {
+                    continue;
+                };
+                let last = points.last().filter(|_| *closed).into_iter();
+                let around = last
+                    .chain(points)
+                    .zip(points.iter().skip(usize::from(!closed)));
+                for (a, b) in around {
+                    let line = Line2::new(*a, *b);
+                    let near = line.nearest(on);
+                    if (near.x - on.x).hypot(near.y - on.y) <= reach {
+                        let [a, b] = [a, b].map(|q| p(q.x + by.x, q.y + by.y));
+                        found.push(Line2::new(a, b));
+                    }
+                }
+            }
+        };
+        look(&self.written, p(0.0, 0.0));
+        look(&self.frame, p(0.0, 0.0));
+        for (viewport, part) in &self.parts {
+            look(part, viewport.at);
+        }
+        found
+    }
+
     fn snapped(&self, at: Point2, from: Option<Point2>, reach: f64) -> Point2 {
         let gap = |q: &&Point2| (q.x - at.x).hypot(q.y - at.y);
         let end = self.ends.iter().min_by(|a, b| gap(a).total_cmp(&gap(b)));
@@ -890,7 +931,7 @@ impl canvas::Program<Message> for Paper<'_> {
                         .map(canvas::Action::and_capture);
                 }
                 if let Some(drafting) = &self.1.drafting {
-                    let on = self.0.snapped(on, drafting.from, reach);
+                    let on = self.0.drawn_at(on, drafting, reach);
                     return publish(Message::Drew(on, reach)).map(canvas::Action::and_capture);
                 }
                 if let Some((_, shape)) = notes::chosen(&self.0.marks, self.1.selected)
@@ -980,10 +1021,10 @@ impl canvas::Program<Message> for Paper<'_> {
                     let on = view.to_model(cursor.position_in(bounds)?, size);
                     return publish(Message::Sketching(sketching(state, on, reach)));
                 }
-                if self.1.drafting.is_some() {
+                if let Some(drafting) = &self.1.drafting {
                     let on = view.to_model(cursor.position_in(bounds)?, size);
-                    let from = self.1.drafting.as_ref().and_then(|d| d.from);
-                    return publish(Message::Drawing(self.0.snapped(on, from, reach)));
+                    let on = self.0.drawn_at(on, drafting, reach);
+                    return publish(Message::Drawing(on, reach));
                 }
                 if state.press.is_some() {
                     return Some(canvas::Action::request_redraw());

@@ -92,7 +92,13 @@ impl Op {
     pub fn suits_sides(self) -> bool {
         matches!(
             self,
-            Self::Move | Self::Copy | Self::Rotate | Self::MirrorDraw | Self::Array | Self::Scale
+            Self::Move
+                | Self::Copy
+                | Self::Rotate
+                | Self::MirrorPick
+                | Self::MirrorDraw
+                | Self::Array
+                | Self::Scale
         )
     }
 
@@ -224,6 +230,11 @@ pub struct ModifyTool {
     lines: Vec<Line2>,
     guides: Vec<Line2>,
     readout: Option<(Point2, String)>,
+    /// Lines that can be mirrored about where it is pointed at, besides those
+    /// that it finds on plans for itself.
+    pub axes: Vec<Line2>,
+    /// The one that a click would mirror about.
+    axis: Option<Line2>,
     /// Where it was last pointed at, if that was on an elevation or the like.
     on: Option<OnSide>,
     /// How what is drawn there would look.
@@ -260,6 +271,8 @@ impl ModifyTool {
             slabs: vec![],
             lines: vec![],
             guides: vec![],
+            axes: vec![],
+            axis: None,
             readout: None,
             on: None,
             drawn: vec![],
@@ -286,7 +299,7 @@ impl ModifyTool {
                 "Click a point to turn from, or type an angle and press Enter."
             }
             Op::Rotate => "Click where that point should turn to.",
-            Op::MirrorPick => "Click a wall to mirror about.",
+            Op::MirrorPick => "Click a wall or a straight line to mirror about.",
             Op::MirrorDraw if !started => "Click the start of the mirror axis.",
             Op::MirrorDraw => "Click the end of the mirror axis.",
             Op::Offset => "Point to one side of a wall and click.",
@@ -395,6 +408,7 @@ impl ModifyTool {
             guides: [None; 2],
         };
         self.action = None;
+        self.axis = self.axis_at(&[], &[], pointer);
         if self.check_place(doc, selection).is_ok() {
             self.action = self.plan(doc, &[], pointer, snapped);
         }
@@ -482,6 +496,7 @@ impl ModifyTool {
         self.readout = None;
         (self.on, self.action) = (None, None);
         self.drawn.clear();
+        self.axis = self.axis_at(walls, &grids, pointer);
         if self.check_place(doc, selection).is_ok() {
             self.action = self.plan(doc, walls, pointer, snapped);
         }
@@ -789,10 +804,7 @@ impl ModifyTool {
                 (factor > 0.0 && factor != 1.0).then_some(Action::Scale(target, factor))
             }
             Op::MirrorPick => {
-                let axis = under(walls, pointer)?.location_line;
-                if axis.is_arc() {
-                    return None;
-                }
+                let axis = self.axis?;
                 self.mirror(axis)
             }
             Op::MirrorDraw => self.mirror(Line2::new(self.from?, target)),
@@ -892,6 +904,25 @@ impl ModifyTool {
             transform: Transform::rotation(centre, degrees.to_radians()),
             copy: self.settings.copy,
         }
+    }
+
+    /// The straight line to mirror about at a place: whichever is nearest of a
+    /// wall and the lines that are near it.
+    fn axis_at(&self, walls: &[PlanWall], guides: &[Line2], pointer: Pointer) -> Option<Line2> {
+        if self.op != Op::MirrorPick {
+            return None;
+        }
+        let at = vec(pointer.at);
+        let gap = |line: Line2| nearest_on(line, at).distance(at);
+        let wall = under(walls, pointer).map(|w| (gap(line_near(w, pointer.at)), w.location_line));
+        let lines = guides.iter().chain(&self.axes);
+        let lines = lines.filter(|l| !l.is_arc() && l.length() > 1e-6);
+        let lines = lines.map(|l| (gap(*l), *l));
+        let near = lines.filter(|(gap, _)| *gap <= pointer.reach);
+        // The first of those as near, so a wall rather than a grid along it.
+        let found = wall.into_iter().chain(near);
+        let (_, line) = found.min_by(|a, b| a.0.total_cmp(&b.0))?;
+        (!line.is_arc()).then(|| no_longer(line, at))
     }
 
     fn mirror(&mut self, axis: Line2) -> Option<Action> {
@@ -1035,6 +1066,17 @@ fn invalid<T>(why: impl Into<String>) -> Result<T> {
 fn under(walls: &[PlanWall], pointer: Pointer) -> Option<&PlanWall> {
     let id = pick_wall(walls, pointer.at, pointer.reach)?;
     walls.iter().find(|w| w.id == id)
+}
+
+/// The part of a line round a place, if it is too long to draw all of.
+fn no_longer(line: Line2, at: DVec2) -> Line2 {
+    const LONGEST: f64 = 100_000.0;
+    if line.length() <= LONGEST {
+        return line;
+    }
+    let middle = nearest_on(line, at);
+    let by = direction(line) * (LONGEST / 2.0);
+    Line2::new(point(middle - by), point(middle + by))
 }
 
 /// Whichever of a wall's location line and faces is nearest.

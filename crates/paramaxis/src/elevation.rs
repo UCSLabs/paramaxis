@@ -626,6 +626,33 @@ impl Elevation {
         scene.edge_at(ray, self.sight(), shown, &self.linework.edges, line)
     }
 
+    /// Straight lines near a place: levels, grids and the like, what is drawn
+    /// on it, and the edge of what is seen there.
+    pub fn lines_near(&self, scene: &Scene, at: Point2, reach: f64) -> Vec<Line2> {
+        let mut found = self.guides().1;
+        // Any that is not hidden.
+        let edge = self.edge_at(scene, at, reach, EdgeLine::Invisible);
+        let [from, to] = [0.0, 1.0].map(|x| self.plane.point(x, 0.0));
+        let right = (to.x - from.x, to.y - from.y);
+        let place = |q: &Place| {
+            let along = (q[0] - from.x) * right.0 + (q[1] - from.y) * right.1;
+            Point2::new(along, q[2])
+        };
+        let sides = edge.iter().flat_map(|(_, sides)| sides);
+        let sides = sides.map(|[a, b]| Line2::new(place(a), place(b)));
+        let sides: Vec<_> = sides.filter(|l| l.length() > 1e-3).collect();
+        // Those of something round are no line to speak of.
+        let way = sides.first().map(|l| l.direction_at(0.0));
+        let is_straight = sides.iter().all(|l| {
+            let ((x, y), (u, v)) = (l.direction_at(0.0), way.unwrap_or_default());
+            (x * v - y * u).abs() < 1e-3
+        });
+        if is_straight {
+            found.extend(sides);
+        }
+        found
+    }
+
     /// The wall seen at a place, and whether that is its interior.
     pub fn wall_at(
         &self,
@@ -903,6 +930,7 @@ impl Overlay<'_> {
 
     fn drawn_at(&self, at: Point2, reach: f64) -> Point2 {
         match self.draws {
+            Some(Draws::Modify(_, tool)) if tool.op == paramaxis_tools::Op::MirrorPick => at,
             Some(Draws::Edges(_) | Draws::Trim(_) | Draws::Dimension(..) | Draws::Tag(..)) => at,
             _ => self.elevation.snapped(at, reach),
         }

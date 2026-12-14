@@ -710,6 +710,16 @@ pub struct App {
     bench: Option<Bench>,
 }
 
+/// Has lines drawn in a plan there to be mirrored about.
+fn show_axes(doc: &Document, tool: &mut Tool, view: ElementId) {
+    if let Tool::Modify(tool) = tool
+        && tool.op == Op::MirrorPick
+    {
+        let drawn = doc.detail_lines_on(view).into_iter();
+        tool.axes = drawn.map(|(_, line)| line).collect();
+    }
+}
+
 impl App {
     /// Starts a new project, or a sample building of `floors`.
     pub fn new(floors: Option<usize>, bench: bool) -> Self {
@@ -1910,7 +1920,7 @@ impl App {
         match message {
             sheet::Message::ViewChanged(to) => view.set_view(Some(to)),
             sheet::Message::Dropped(at) => self.drop_on_sheet(id, at),
-            sheet::Message::Drawing(at) => {
+            sheet::Message::Drawing(at, reach) => {
                 let side = paramaxis_core::Side::Sheet(id);
                 match &mut self.tool {
                     Some(Tool::Modify(tool)) => {
@@ -1918,8 +1928,11 @@ impl App {
                             side,
                             paper: 1.0,
                             at,
-                            reach: 0.0,
+                            reach,
                         };
+                        if tool.op == Op::MirrorPick {
+                            tool.axes = view.lines_near(at, reach);
+                        }
                         let chosen = &self.view.selected;
                         tool.side_pointer(&mut self.doc, &self.model, chosen, on);
                     }
@@ -1946,6 +1959,9 @@ impl App {
                         at,
                         reach,
                     };
+                    if tool.op == Op::MirrorPick {
+                        tool.axes = view.lines_near(at, reach);
+                    }
                     let chosen = &self.view.selected;
                     let done = tool.side_click(&mut self.doc, &self.model, chosen, on);
                     self.modified(done);
@@ -2025,19 +2041,21 @@ impl App {
                 Some(sheet::Drafting {
                     preview,
                     from: tool.from().filter(|_| tool.side() == side),
+                    is_exact: false,
                 })
             }
             Tool::Note(tool) => {
                 let note = (tool.side() == side).then(|| crate::notes::preview(&self.doc, tool));
                 Some(sheet::Drafting {
                     preview: note.flatten().map(plan::Mark::Note),
-                    from: None,
+                    ..Default::default()
                 })
             }
             Tool::Paste(_) => Some(sheet::Drafting::default()),
             Tool::Modify(tool) if tool.op.suits_sides() => Some(sheet::Drafting {
                 preview: None,
                 from: tool.from().filter(|_| tool.side() == side),
+                is_exact: tool.op == Op::MirrorPick,
             }),
             _ => None,
         }
@@ -2362,6 +2380,9 @@ impl App {
                             at,
                             reach,
                         };
+                        if tool.op == Op::MirrorPick {
+                            tool.axes = elevation.lines_near(scene, at, reach);
+                        }
                         tool.side_pointer(&mut self.doc, model, &self.view.selected, on);
                     }
                     (Some(Tool::ModelLine(tool)), _) => {
@@ -2432,6 +2453,9 @@ impl App {
                         at,
                         reach,
                     };
+                    if tool.op == Op::MirrorPick {
+                        tool.axes = elevation.lines_near(scene, at, reach);
+                    }
                     let done = tool.side_click(&mut self.doc, model, &self.view.selected, on);
                     self.modified(done);
                     return Task::none();
@@ -2818,6 +2842,7 @@ impl App {
                 if let Tool::Tag(tool) = tool {
                     tool.target = plan.taggable(&self.doc, pointer);
                 }
+                show_axes(&self.doc, tool, id);
                 let place = (id, level);
                 let walls = plan.walls_to_snap(tool.only_own());
                 let done = tool.click(&mut self.doc, place, walls, selected, pointer);
@@ -2899,6 +2924,7 @@ impl App {
                 tool.plan_pointer(view, walls, pointer);
                 return;
             }
+            show_axes(&self.doc, tool, view);
             tool.pointer(&mut self.doc, level, walls, selected, pointer);
         }
     }
@@ -10424,7 +10450,7 @@ mod tests {
         });
         ui.0.run(Command::Draft(DraftKind::Cloud));
         for (x, y) in [(30.0, 480.0), (120.0, 480.0), (120.0, 520.0), (30.0, 520.0)] {
-            send(&mut ui, sheet::Message::Drawing(at(x, y)));
+            send(&mut ui, sheet::Message::Drawing(at(x, y), 1.0));
             send(&mut ui, sheet::Message::Drew(at(x, y), 1.0));
         }
         ui.named(key::Named::Enter);
@@ -15731,6 +15757,81 @@ mod tests {
     }
 
     #[test]
+    fn things_are_mirrored_about_lines_picked_anywhere() {
+        use paramaxis_core::{Draft, Line2, Note, Point2, Side};
+        let mut ui = Ui::with(sample::floors(1).unwrap());
+        ui.0.add_sheet();
+        let sheet = ui.0.sheet_in_hand().unwrap();
+        let source = Source::Facing(Facing::South);
+        let panel = Panel::Elevation(source);
+        let _ = ui.0.update(Message::Browser(browser::Message::Open(panel)));
+        let at = Point2::new;
+        let text = |x, y| Draft::Text(Note::new(at(x, y), "Render"));
+        let line = |x| Draft::Line {
+            points: vec![at(x, 0.0), at(x, 9000.0)],
+            dashed: false,
+            bulges: vec![],
+        };
+        let south = Side::Facing(Facing::South);
+        let mut notes = vec![];
+        ui.0.change("Notes", |t| {
+            notes.push(t.create_draft_on(south, text(-3000.0, 7000.0))?);
+            t.create_draft_on(south, line(-2000.0))?;
+            notes.push(t.create_draft_on(Side::Sheet(sheet), text(100.0, 100.0))?);
+            t.create_draft_on(Side::Sheet(sheet), line(150.0))?;
+            Ok(())
+        });
+        let pick = |ui: &mut Ui, note| {
+            ui.0.select(Some(note));
+            ui.0.run(Command::Modify(Op::MirrorPick));
+            if let Some(Tool::Modify(tool)) = &mut ui.0.tool {
+                tool.settings.copy = false;
+            }
+        };
+        let on_side = |ui: &mut Ui, to, reach| {
+            let sent = elevation::Message::Drawing(to, reach);
+            let _ = ui.0.update(Message::Elevation(source, sent));
+            let sent = elevation::Message::Drew(to, reach);
+            let _ = ui.0.update(Message::Elevation(source, sent));
+        };
+        let x_of = |ui: &Ui, note| ui.0.doc.note(note).unwrap().at.x;
+        pick(&mut ui, notes[0]);
+        // Nothing is there.
+        on_side(&mut ui, at(-2500.0, 8500.0), 50.0);
+        assert_eq!(x_of(&ui, notes[0]), -3000.0);
+        on_side(&mut ui, at(-1980.0, 8500.0), 50.0);
+        let x = x_of(&ui, notes[0]);
+        assert!((x + 1000.0).abs() < 0.01, "{x} {}", ui.0.status());
+
+        // About the end of the building, which nobody drew.
+        let outline = |ui: &Ui| {
+            let shown = &ui.0.elevations[&source];
+            let near = |x: f64| shown.lines_near(&ui.0.scene, at(x, 1500.0), 30.0);
+            let upright = |l: &Line2| (l.start.x - l.end.x).abs() < 0.01;
+            let found = (-200..400).find_map(|i| {
+                let x = f64::from(i) * 50.0;
+                let mut lines = near(x).into_iter().filter(upright);
+                lines.find(|l| (l.start.x - x).abs() <= 30.0 && l.start.x != -2000.0)
+            });
+            found.expect("an edge of a wall").start.x
+        };
+        let edge = outline(&ui);
+        pick(&mut ui, notes[0]);
+        on_side(&mut ui, at(edge, 1500.0), 30.0);
+        let now = x_of(&ui, notes[0]);
+        assert!((now - (2.0 * edge - x)).abs() < 0.1, "{edge} {x} {now}");
+
+        let panel = Panel::Sheet(sheet);
+        let _ = ui.0.update(Message::Browser(browser::Message::Open(panel)));
+        pick(&mut ui, notes[1]);
+        let to = at(149.5, 120.0);
+        ui.0.update_sheet(sheet, sheet::Message::Drawing(to, 1.0));
+        ui.0.update_sheet(sheet, sheet::Message::Drew(to, 1.0));
+        let x = x_of(&ui, notes[1]);
+        assert!((x - 200.0).abs() < 0.01, "{x} {}", ui.0.status());
+    }
+
+    #[test]
     fn writing_is_copied_from_sheet_to_sheet() {
         use paramaxis_core::{Draft, Note, Point2, Side};
         let mut ui = Ui::with(sample::empty().unwrap());
@@ -15749,7 +15850,7 @@ mod tests {
         ui.0.run(Command::Paste);
         assert_eq!(ui.0.status(), ui.0.tool.as_ref().unwrap().prompt());
         let at = Point2::new(200.0, 150.0);
-        ui.0.update_sheet(second, sheet::Message::Drawing(at));
+        ui.0.update_sheet(second, sheet::Message::Drawing(at, 1.0));
         ui.0.update_sheet(second, sheet::Message::Drew(at, 1.0));
         let notes = ui.0.doc.notes();
         assert_eq!(notes.len(), 2, "{}", ui.0.status());

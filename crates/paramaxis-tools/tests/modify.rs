@@ -211,6 +211,47 @@ fn mirror_about_a_wall_or_a_drawn_axis() {
 }
 
 #[test]
+fn mirror_about_a_line() {
+    let grid = |p: &mut Plan, x: f64| {
+        let line = Line2::new(Point2::new(x, -9000.0), Point2::new(x, 9000.0));
+        let made = p.doc.transact("Grid", |t| t.create_grid(None, line));
+        made.unwrap();
+    };
+    let mut p = plan(Op::MirrorPick, &[SOUTH], 1);
+    grid(&mut p, 7000.0);
+    p.tool.settings.copy = false;
+    // Too far from it.
+    p.click(6900.0, 3000.0);
+    assert_eq!(p.lines(), [[0.0, 0.0, 5000.0, 0.0]]);
+    p.click(6950.0, 3000.0);
+    assert_eq!(p.lines(), [[14000.0, 0.0, 9000.0, 0.0]]);
+
+    // One that has no ends is not shown as longer than can be drawn.
+    let mut p = plan(Op::MirrorPick, &[SOUTH], 1);
+    let line = Line2::new(Point2::new(6000.0, 0.0), Point2::new(6000.0, 1000.0));
+    let made = p
+        .doc
+        .transact("Plane", |t| t.create_reference_plane(None, line));
+    made.unwrap();
+    p.hover(6000.0, 40_000.0);
+    assert_eq!(p.tool.guides()[0].length(), 100_000.0);
+    p.tool.settings.copy = false;
+    p.click(6000.0, 40_000.0);
+    assert_eq!(p.lines(), [[12000.0, 0.0, 7000.0, 0.0]]);
+
+    // Lines drawn in the view, and no curves.
+    let mut p = plan(Op::MirrorPick, &[SOUTH], 1);
+    p.tool.settings.copy = false;
+    let [a, b] = [0.0, 1000.0].map(|y| Point2::new(8000.0, y));
+    p.tool.axes = vec![Line2::through(a, Point2::new(8500.0, 500.0), b)];
+    p.click(8500.0, 500.0);
+    assert_eq!(p.lines(), [[0.0, 0.0, 5000.0, 0.0]]);
+    p.tool.axes = vec![Line2::new(a, b)];
+    p.click(8010.0, 500.0);
+    assert_eq!(p.lines(), [[16000.0, 0.0, 11000.0, 0.0]]);
+}
+
+#[test]
 fn offset_goes_to_the_side_pointed_at() {
     let mut p = plan(Op::Offset, &[SOUTH], 0);
     p.tool.settings.distance = 1500.0;

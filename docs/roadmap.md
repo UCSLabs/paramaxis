@@ -186,6 +186,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 175. A print window: printers or PDFs, what to print, the paper, and sets and setups that are kept (15.9, 15.10)
 176. Numbers of revisions dragged to anywhere round their clouds, with a line to them (9.7)
 177. Title blocks with parts of pictures, and those pasted into a drawing
+178. Mirroring about any straight line: grids, reference planes, drawn lines and edges, on sheets, elevations and sections too
 
 Cloud features are excluded, as in the spec (21).
 
@@ -314,7 +315,7 @@ Cloud features are excluded, as in the spec (21).
   come from PNG, JPEG and BMP files beside the drawing or within it, and are left out of sheets written
   as DWG or DXF and of drawings put on plans. Anything pasted in that is kept as a Windows metafile, as
   from a spreadsheet or a word processor, is left out, and the import says so. A box on a sheet takes in what is drawn on the sheet
-  and not its views, and notes by where they start. Notes stay level when they are turned with other things. Mirroring about something picked works in plans only. Matchlines and revision clouds are made of straight lines only, and a matchline is on one plan or all of them. Printing is by the printing system of macOS and Linux, and has not been tried on a real
+  and not its views, and notes by where they start. Notes stay level when they are turned with other things. On plans, mirroring about something picked does not take the edges of floors and the like. Matchlines and revision clouds are made of straight lines only, and a matchline is on one plan or all of them. Printing is by the printing system of macOS and Linux, and has not been tried on a real
   printer. On Windows a PDF is saved or opened to print from. The printer's own settings, such as
   trays and both sides, are not in the print window, and neither is hiding marks of views or crop edges. The 3D view in
   front is printed as a picture of 1920 by 1080 dots, with the background that it has on screen. Text in
