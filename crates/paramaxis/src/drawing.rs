@@ -557,7 +557,8 @@ pub fn of(
                 _ => unreachable!("only those two are here"),
             };
             let mut drawing = elevation(doc, model, scene, scale, source);
-            let levels = doc.levels().into_iter();
+            let blank = matches!(viewport.view, Placed::Section(id) if doc.is_drafting_view(id));
+            let levels = doc.levels().into_iter().filter(|_| !blank);
             let levels = levels.filter_map(|id| doc.elevation(id).ok());
             drawing.marks[1] = levels.map(|z| z / scale).collect();
             drawing
@@ -631,6 +632,29 @@ fn elevation(
     let upright = doc.upright(Some(side));
     let mut drawing = Drawing::default();
     let pens = doc.pens(scale as u32);
+    let look = doc.upright_look(&upright, model).ok();
+    let write = |drawing: &mut Drawing| {
+        for (id, written) in doc.written_on(side, scale, model) {
+            let category = written.category();
+            drawing.layer = category.name();
+            let paint = look.as_ref().and_then(|l| l.of(id)).unwrap_or_default();
+            drawing.pen = Pen::of(&paint, &pens, category.kind(), false);
+            let ink = crate::plan::ink_of(paint).unwrap_or(INK);
+            crate::plan::Mark::new(doc, written).add_to(drawing, scale, ink);
+        }
+        drawing.pen = Pen::default();
+    };
+    let blank = matches!(side, Side::Section(id) if doc.is_drafting_view(id));
+    if blank {
+        write(&mut drawing);
+        return match upright.cropped_to() {
+            Some(CropFrame { low, high, .. }) => {
+                let corner = |[x, y]: [f64; 2]| p(x / scale, y / scale);
+                drawing.cropped([corner(low), corner(high)])
+            }
+            None => drawing,
+        };
+    }
     let mut steps = vec![];
     // A callout shows what the view it is of does.
     let source = match doc.whole_side(side) {
@@ -838,18 +862,6 @@ fn elevation(
         }
     }
 
-    let look = doc.upright_look(&upright, model).ok();
-    let write = |drawing: &mut Drawing| {
-        for (id, written) in doc.written_on(side, scale, model) {
-            let category = written.category();
-            drawing.layer = category.name();
-            let paint = look.as_ref().and_then(|l| l.of(id)).unwrap_or_default();
-            drawing.pen = Pen::of(&paint, &pens, category.kind(), false);
-            let ink = crate::plan::ink_of(paint).unwrap_or(INK);
-            crate::plan::Mark::new(doc, written).add_to(drawing, scale, ink);
-        }
-        drawing.pen = Pen::default();
-    };
     // The part that each callout shows, but for the one that this is.
     let callouts = |drawing: &mut Drawing| {
         for callout in crate::callouts::on_side(doc, side) {

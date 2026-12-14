@@ -500,6 +500,9 @@ fn held_key() -> &'static str {
 /// How many commands the menu offers to repeat.
 const RECENT: usize = 5;
 
+/// How many times smaller than life a drafting view is to begin with.
+const DETAILS: u32 = 10;
+
 /// Why there is nothing to tag a room for there.
 const ROOMS_ON_PLANS: &str = "Plans say what every room is by themselves. Tag rooms on sections.";
 
@@ -1121,13 +1124,17 @@ impl App {
             }
             Message::Browser(browser::Message::NewAreaPlan(plan)) => self.add_area_plan(&plan),
             Message::Browser(browser::Message::NewSheet) => self.add_sheet(),
+            Message::Browser(browser::Message::NewDrafting) => {
+                self.add_drafting_view();
+                return browser::start_typing();
+            }
             Message::Browser(browser::Message::New3d) => {
                 self.add_3d(None);
-                return iced::widget::operation::focus("rename");
+                return browser::start_typing();
             }
             Message::Duplicate3d(id) => {
                 self.add_3d(Some(id));
-                return iced::widget::operation::focus("rename");
+                return browser::start_typing();
             }
             Message::Browser(browser::Message::Left(panel)) => {
                 // Only a sheet that can be seen can be dropped on.
@@ -1151,7 +1158,7 @@ impl App {
                 let name = self.doc.name(id).unwrap_or_default().to_string();
                 self.browser.renaming = Some((id, name));
                 self.node_menu = None;
-                return iced::widget::operation::focus("rename");
+                return browser::start_typing();
             }
             Message::Browser(browser::Message::Renamed) => {
                 if let Some((id, name)) = self.browser.renaming.take()
@@ -2628,6 +2635,14 @@ impl App {
                     self.modified(done);
                     return Task::none();
                 }
+                if elevation.is_blank()
+                    && let Some(Tool::ModelLine(_) | Tool::Text(_)) = &self.tool
+                {
+                    let why = "That is built, and a drafting view is only to draw on. Use \
+                               Detail line or Text under Annotate.";
+                    self.notice = Some(why.into());
+                    return Task::none();
+                }
                 let made = match (&mut self.tool, elevation.side()) {
                     (Some(Tool::Dimension(tool)), Some(side)) => {
                         let ids = elevation.measured_at(scene, at, reach);
@@ -2706,6 +2721,24 @@ impl App {
             }
         }
         Task::none()
+    }
+
+    /// Adds a blank view and opens it, with its name ready to type.
+    fn add_drafting_view(&mut self) {
+        let mut made = None;
+        self.notice = None;
+        self.change("Drafting View", |t| {
+            made = Some(t.create_drafting_view(None, DETAILS)?);
+            Ok(())
+        });
+        if let Some(id) = made {
+            self.run(Command::Select);
+            self.open_view(Panel::Elevation(Source::Section(id)));
+            self.browser.folded.remove("Views");
+            self.browser.folded.remove("Drafting Views");
+            let name = self.doc.name(id).unwrap_or_default().into();
+            self.browser.renaming = Some((id, name));
+        }
     }
 
     /// Follows up adding a grid, section or level.
@@ -6777,6 +6810,7 @@ impl App {
                 };
                 let sheet = Message::Browser(browser::Message::NewSheet);
                 let another = Message::Browser(browser::Message::New3d);
+                let drafting = Message::Browser(browser::Message::NewDrafting);
                 let eye = |kind| matches!(&self.tool, Some(Tool::Eye(tool)) if tool.kind == kind);
                 vec![
                     P::new(
@@ -6797,6 +6831,7 @@ impl App {
                             run(i::DOOR_FRONT, "Elevation", Command::Eye(EyeKind::Elevation))
                                 .active(eye(EyeKind::Elevation)),
                             draft(i::CALLOUT, "Callout", DraftKind::Callout),
+                            press(i::DETAIL_LINE, "Drafting view", Some(drafting)),
                             press(i::MODEL, "3D view", Some(another)),
                             run(i::CAMERA, "Camera", Command::Eye(EyeKind::Camera))
                                 .active(eye(EyeKind::Camera)),
@@ -8020,7 +8055,8 @@ impl App {
             Panel::Elevation(source) => match self.elevations.get(&source) {
                 Some(elevation) => {
                     let level_tool = match &self.tool {
-                        Some(Tool::Level(tool)) => Some(tool),
+                        // There are no levels on one that is only to draw on.
+                        Some(Tool::Level(tool)) if !elevation.is_blank() => Some(tool),
                         _ => None,
                     };
                     let draws = match &self.tool {
@@ -9337,6 +9373,68 @@ mod tests {
         ui.0.select(Some(ui.0.doc.sections()[0]));
         ui.named(key::Named::Delete);
         assert!(ui.0.elevations.is_empty());
+    }
+
+    #[test]
+    fn details_are_drawn_on_drafting_views() {
+        let (mut ui, _) = room();
+        let _ = ui.0.update(Message::Tab(Tab::View));
+        ui.act(|s| drop(s.click("Drafting view").unwrap()));
+        let id = ui.0.doc.drafting_views()[0];
+        let source = Source::Section(id);
+        assert!(ui.0.dock.is_visible(Panel::Elevation(source)));
+        // Its name is ready to type.
+        assert_eq!(ui.0.browser.renaming, Some((id, "Drafting 1".into())));
+        let _ = ui.0.update(Message::Browser(browser::Message::Renamed));
+
+        // Nothing of the building is there, whatever there is.
+        assert!(!ui.0.model.walls().is_empty());
+        let (model, scene) = &ui.0.partial[&source];
+        assert!(model.walls().is_empty() && scene.is_empty());
+        let view = &ui.0.elevations[&source];
+        let (corners, lines) = view.guides();
+        assert!(view.is_blank() && corners.is_empty() && lines.is_empty());
+
+        // It stays still while it is drawn on.
+        ui.centre_of("Drafting View: Drafting 1");
+        ui.move_to(PLAN);
+        let size = ui.0.elevations[&source].seen.get();
+        let before = ui.0.elevations[&source].transform(size);
+        ui.0.run(Command::Draft(DraftKind::Line));
+        for x in [200.0, 900.0] {
+            let at = paramaxis_core::Point2::new(x, 300.0);
+            let drew = elevation::Message::Drew(at, 1.0);
+            let _ = ui.0.update(Message::Elevation(source, drew));
+        }
+        ui.named(key::Named::Enter);
+        let side = paramaxis_core::Side::Section(id);
+        assert_eq!(ui.0.doc.drawn_on(side, 10.0).len(), 1);
+        let after = ui.0.elevations[&source].transform(size);
+        assert!((before.scale() - after.scale()).abs() < 1e-9);
+
+        // What is built cannot go on it.
+        ui.0.run(Command::ModelLine);
+        let drew = elevation::Message::Drew(paramaxis_core::Point2::new(0.0, 0.0), 1.0);
+        let _ = ui.0.update(Message::Elevation(source, drew));
+        assert!(
+            ui.0.status().contains("only to draw on"),
+            "{}",
+            ui.0.status()
+        );
+
+        // On a sheet it is as large as what is drawn.
+        let viewport = paramaxis_core::Viewport {
+            view: paramaxis_core::Placed::Section(id),
+            at: paramaxis_core::Point2::new(100.0, 100.0),
+            scale: 10,
+            part: None,
+        };
+        let sheet = paramaxis_core::Sheet::default();
+        let (doc, model, scene) = (&ui.0.doc, &ui.0.model, &ui.0.scene);
+        let drawing = crate::drawing::of(doc, model, scene, &sheet, &viewport);
+        let (low, high) = drawing.bounds().unwrap();
+        assert!((high.x - low.x - 70.0).abs() < 1.0, "{low:?} {high:?}");
+        assert!(high.y - low.y < 1.0);
     }
 
     #[test]
@@ -13693,11 +13791,13 @@ mod tests {
         ui.0.run(Command::Select);
         // With the rest folded away, so that there is room to see them.
         ui.choose("–");
+        ui.0.dock.close(Panel::Properties);
         ui.choose("▸ Families");
         ui.choose("▸ Walls");
         ui.choose("Basic Wall");
         ui.choose("Generic - 200mm");
         assert!(ui.0.editing_type.is_some(), "its type is in Properties");
+        ui.0.dock.open(Panel::Properties);
         ui.choose("Done");
 
         ui.0.browser.search = "curtain".into();

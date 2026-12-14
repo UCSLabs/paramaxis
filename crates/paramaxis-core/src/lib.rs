@@ -20,6 +20,7 @@ mod dig;
 mod document;
 mod dormer;
 mod drafting;
+mod drafting_view;
 mod edging;
 mod elevation_mark;
 mod energy;

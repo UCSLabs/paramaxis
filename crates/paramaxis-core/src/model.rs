@@ -434,6 +434,9 @@ pub(crate) struct Section {
     pub mark: Option<crate::Point2>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub level: Option<ElementId>,
+    /// Whether it shows nothing of the building, and is only to draw on.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub blank: bool,
 }
 
 impl Shape {

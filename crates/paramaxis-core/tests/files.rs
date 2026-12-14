@@ -953,6 +953,7 @@ fn everything() -> (Project, ElementId) {
             t.create_side_callout(facing, "Part of an elevation", part)?;
             let inside = t.create_elevation(l1, corner(700.0, 600.0), None)?;
             t.set_side_scale(Side::Section(inside), 20)?;
+            t.create_drafting_view(None, 5)?;
             let plane = t.create_reference_plane(None, line(0.0, 700.0, 900.0, 700.0))?;
             let corners = || vec![Point2::new(0.0, 0.0), Point2::new(900.0, 400.0)];
             for plane in [
@@ -2100,12 +2101,19 @@ fn files_saved_by_format_127_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_128_still_open() {
+    let doc = Document::from_file(include_str!("data/format-128.paramaxis")).unwrap();
+    assert!(doc.sheets().len() > 1);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_128_still_open() {
-    assert_eq!(FORMAT_VERSION, 128);
-    let text = include_str!("data/format-128.paramaxis");
+fn files_saved_by_format_129_still_open() {
+    assert_eq!(FORMAT_VERSION, 129);
+    let text = include_str!("data/format-129.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

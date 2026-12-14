@@ -1036,3 +1036,30 @@ fn a_set_of_drawings_can_be_made() {
     let list = server.handle(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#);
     assert!(!list.unwrap().contains("export_pdf"));
 }
+
+#[test]
+fn details_are_drawn_on_drafting_views() {
+    let mut server = opened();
+    let square = json!([[0, 0], [300, 0], [300, 200]]);
+    let drawn = json!([
+        {"op": "create_drafting_view", "name": "Eaves", "scale": 5, "as": "eaves"},
+        {"op": "create_detail_lines", "view": "$eaves", "points": square, "closed": true},
+        {"op": "create_text", "view": "$eaves", "at": [0, 250], "text": "Felt"},
+        {"op": "create_detail_lines", "view": "South", "points": square, "dashed": true},
+        {"op": "create_detail_lines", "view": "L1", "points": square},
+        {"op": "create_sheet", "name": "Details", "as": "sheet"},
+        {"op": "create_detail_lines", "view": "$sheet", "points": [[10, 10], [60, 10]]},
+        {"op": "place_view", "sheet": "$sheet", "view": "$eaves"},
+    ]);
+    let made = edit(&mut server, drawn).unwrap();
+    let view = made["results"][0]["ids"][0].clone();
+    let views = call(&mut server, "list_views", json!({})).unwrap();
+    let drafting = views["drafting_views"].as_array().unwrap();
+    assert_eq!(drafting.len(), 1);
+    assert_eq!(drafting[0]["view"], view);
+    assert_eq!(drafting[0]["scale"], 5);
+    let sections = views["sections"].as_array().unwrap();
+    assert!(sections.iter().all(|s| s["view"] != view));
+    let one = json!([{"op": "create_detail_lines", "view": view, "points": [[0, 0]]}]);
+    assert!(edit(&mut server, one).is_err());
+}

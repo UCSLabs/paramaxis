@@ -21,12 +21,23 @@ const TEXT_SIZE: f32 = 12.0;
 /// What the row of something found is known by, and what holds all the rows.
 pub const FOUND: &str = "found in browser";
 const ROWS: &str = "browser rows";
+/// The box that a name is typed in.
+const NAMING: &str = "rename";
 
 /// Scrolls to what was found, once it is drawn.
 pub fn reveal<T: Send + 'static>() -> Task<T> {
+    reveal_row(FOUND)
+}
+
+/// Has what is being named ready to type, wherever it is in the list.
+pub fn start_typing<T: Send + 'static>() -> Task<T> {
+    Task::batch([operation::focus(NAMING), reveal_row(NAMING)])
+}
+
+fn reveal_row<T: Send + 'static>(row: &'static str) -> Task<T> {
     let bounds = |of: &'static str| selector::find(selector::id(of));
     bounds(ROWS).then(move |rows| {
-        bounds(FOUND).then(move |found| {
+        bounds(row).then(move |found| {
             let top = |t: Option<selector::Target>| t.map(|t| t.bounds());
             match (top(rows.clone()), top(found)) {
                 (Some(rows), Some(found)) => {
@@ -78,6 +89,7 @@ pub enum Message {
     NewSheet,
     /// A 3D view like the one that is open.
     New3d,
+    NewDrafting,
     /// Folds or unfolds the group under a heading.
     Fold(&'static str),
     /// The same for a folder, by all the names down to it.
@@ -317,7 +329,7 @@ impl<'a> Tree<'a> {
             && node.named() == Some(*id)
         {
             let input = text_input("Name", typed)
-                .id("rename")
+                .id(NAMING)
                 .size(TEXT_SIZE)
                 .padding([1, 4])
                 .on_input(Message::Renaming)
@@ -620,6 +632,13 @@ pub fn view<'a>(
             .on_press(Message::New3d);
         adding(new.into())
     };
+    let new_drafting = || {
+        let new = button(text("New drafting view").size(TEXT_SIZE))
+            .padding([2, 8])
+            .style(button::subtle)
+            .on_press(Message::NewDrafting);
+        adding(new.into())
+    };
     let new_sheet = || {
         let new = button(text("New sheet").size(TEXT_SIZE))
             .padding([2, 8])
@@ -661,7 +680,8 @@ pub fn view<'a>(
             }),
             tree.group("Sections", || {
                 let sections = doc.sections().into_iter();
-                let sections = sections.filter(|id| !is_of_elevation(doc, *id));
+                let sections =
+                    sections.filter(|id| !is_of_elevation(doc, *id) && !doc.is_drafting_view(*id));
                 let sections = sections.filter_map(|id| {
                     let panel = Panel::Elevation(Source::Section(id));
                     let icon = match doc.is_side_callout(id) {
@@ -671,6 +691,14 @@ pub fn view<'a>(
                     tree.view(icon, name(id), panel)
                 });
                 sections.collect()
+            }),
+            tree.group("Drafting Views", || {
+                let views = doc.drafting_views().into_iter();
+                let views = views.filter_map(|id| {
+                    let panel = Panel::Elevation(Source::Section(id));
+                    tree.view(icons::DETAIL_LINE, name(id), panel)
+                });
+                views.chain(new_drafting()).collect()
             }),
             tree.group("3D Views", || {
                 let title = Panel::View.title(doc);

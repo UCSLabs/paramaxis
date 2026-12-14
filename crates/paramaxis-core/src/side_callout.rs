@@ -18,6 +18,9 @@ impl Document {
     pub(crate) fn cutting(&self, id: ElementId) -> Result<&Section> {
         let section = self.section(id)?;
         match section.of {
+            None if section.blank => Err(Error::InvalidValue(
+                "a drafting view shows nothing of the building".into(),
+            )),
             None => Ok(section),
             Some(_) => Err(Error::InvalidValue(
                 "a callout shows what the view it is of does: change that instead".into(),
@@ -131,6 +134,7 @@ impl Transaction<'_> {
             of: Some(of),
             mark: None,
             level: None,
+            blank: false,
         };
         let id = self.add_named(Category::Sections, Shape::Section(section))?;
         let upright = Upright {

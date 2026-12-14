@@ -69,6 +69,11 @@ pub fn as_shown(
     upright: &Upright,
     away: BTreeSet<ElementId>,
 ) -> Option<(BuildingModel, Arc<Scene>)> {
+    if matches!(upright.on, Some(Side::Section(id)) if doc.is_drafting_view(id)) {
+        let nothing = BuildingModel::default();
+        let scene = Arc::new(Scene::new(&nothing));
+        return Some((nothing, scene));
+    }
     let is_plain = !upright.hides() && !doc.paints(upright) && !upright.has_linework();
     if is_plain && away.is_empty() && !doc.has_parts() {
         return None;

@@ -59,6 +59,7 @@ impl Panel {
                     // Its name says what it is, unless it has been given another.
                     Some(_) if name.starts_with("Elevation ") => name.into(),
                     Some(_) => format!("Elevation: {name}"),
+                    None if doc.is_drafting_view(id) => format!("Drafting View: {name}"),
                     None if doc.is_side_callout(id) => format!("Callout: {name}"),
                     None => format!("Section: {name}"),
                 };

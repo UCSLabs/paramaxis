@@ -164,8 +164,16 @@ fn seen_from(doc: &Document, side: Side) -> Result<Plane> {
     })
 }
 
+/// Whether a view is only to draw on.
+fn is_blank(doc: &Document, side: Side) -> bool {
+    matches!(side, Side::Section(id) if doc.is_drafting_view(id))
+}
+
 /// The reference planes and grids that face an upright view squarely.
 pub fn planes_facing(doc: &Document, side: Side) -> Result<Vec<(ElementId, Line2)>> {
+    if is_blank(doc, side) {
+        return Ok(vec![]);
+    }
     let plane = seen_from(doc, side)?;
     let (x, y) = plane.forward();
     let mut all = doc.reference_planes();
@@ -810,6 +818,10 @@ impl DraftTool {
         }
         if matches!(side, Side::Sheet(_)) && !self.kind.is_for_sheets() {
             return Err(Error::InvalidValue("that cannot go on a sheet".into()));
+        }
+        if self.kind == DraftKind::Spot && is_blank(doc, side) {
+            let why = "there are no heights on a drafting view";
+            return Err(Error::InvalidValue(why.into()));
         }
         if self.is_begun() && self.side != Some(side) {
             return Err(started_elsewhere());

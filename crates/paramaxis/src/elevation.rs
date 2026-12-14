@@ -237,6 +237,8 @@ pub struct Elevation {
     grids: Vec<Datum>,
     planes: Vec<Datum>,
     view: Option<Transform>,
+    /// Whether it is only to draw on, and shows nothing of the building.
+    blank: bool,
     /// What is drawn on it.
     marks: Vec<(ElementId, Mark)>,
     /// Places that drawing snaps to, across and up.
@@ -310,6 +312,7 @@ impl Elevation {
             grids: vec![],
             planes: vec![],
             view: None,
+            blank: false,
             marks: vec![],
             corners: vec![],
             surface,
@@ -392,6 +395,11 @@ impl Elevation {
 
     /// Follows the document. Returns false if there is nothing left to show.
     pub fn refresh(&mut self, doc: &Document, model: &BuildingModel) -> bool {
+        // Where it is seen from while it is empty, or fits all that is on it.
+        let before = (self.blank && self.view.is_none()).then(|| {
+            let size = self.seen.get();
+            (self.transform(size), size, self.marks.len(), self.scale)
+        });
         let upright = doc.upright(self.side());
         self.style = upright.visual_style();
         self.detail = upright.detail_level();
@@ -549,11 +557,54 @@ impl Elevation {
             .map(|(p, z)| Point2::new(self.plane.across(p), z));
         let ends: Vec<_> = ends.collect();
         self.corners.extend(ends);
+        self.blank = matches!(self.source, Source::Section(id) if doc.is_drafting_view(id));
+        if self.blank {
+            self.leave_blank(before);
+        }
         true
+    }
+
+    /// Leaves only what is drawn on it.
+    fn leave_blank(&mut self, before: Option<(Transform, Size, usize, u32)>) {
+        (self.levels, self.grids, self.planes) = (vec![], vec![], vec![]);
+        self.crop = None;
+        let ends = self.drawn.iter().flat_map(|l| [l.start, l.end]);
+        self.corners = ends.collect();
+        let paper = f64::from(self.scale);
+        let boxes = self.marks.iter().filter_map(|(_, mark)| match mark {
+            Mark::Note(shape) => Some(notes::extent(shape, paper)),
+            mark => mark_box(mark),
+        });
+        let drawn = boxes.reduce(|[a, b], [p, q]| {
+            [
+                Point2::new(a.x.min(p.x), a.y.min(p.y)),
+                Point2::new(b.x.max(q.x), b.y.max(q.y)),
+            ]
+        });
+        // It stays still while it is drawn on, rather than fitting each line.
+        if let (Some((seen, size, count, scale)), Some([low, high])) = (before, drawn)
+            && count < self.marks.len()
+            && scale == self.scale
+        {
+            let corners = [Point::ORIGIN, Point::new(size.width, size.height)];
+            let [a, b] = corners.map(|q| seen.to_model(q, size));
+            if low.x >= a.x && high.x <= b.x && low.y >= b.y && high.y <= a.y {
+                self.view = Some(seen);
+            }
+        }
+        // With nothing on it, so much of a sheet.
+        let [low, high] =
+            drawn.unwrap_or_else(|| BLANK.map(|[x, y]| Point2::new(x * paper, y * paper)));
+        self.extent = Some([(low.x, high.x), (low.y, high.y)]);
     }
 
     pub fn side(&self) -> Option<Side> {
         self.source.side()
+    }
+
+    /// Whether it is a drafting view, which shows nothing of the building.
+    pub fn is_blank(&self) -> bool {
+        self.blank
     }
 
     pub fn plane(&self) -> &Plane {
@@ -563,7 +614,10 @@ impl Elevation {
     /// Opposite corners of what there is to see, with a little room round it.
     pub fn built(&self) -> [Point2; 2] {
         let [(left, right), (low, high)] = self.extent.unwrap_or([(0.0, 10_000.0), (0.0, 3000.0)]);
-        let room = 500.0;
+        let room = match self.blank {
+            true => f64::from(self.scale) * 5.0,
+            false => 500.0,
+        };
         [
             Point2::new(left - room, low - room),
             Point2::new(right + room, high + room),
@@ -851,6 +905,9 @@ impl Elevation {
                     Point2::new(high.x + margin, high.y),
                 ];
                 return Transform::fit(&corners, size);
+            }
+            if self.blank {
+                return Transform::fit(&self.built(), size);
             }
             let [(left, right), (bottom, top)] =
                 self.extent.unwrap_or([(-7500.0, 7500.0), (0.0, 0.0)]);
@@ -2089,6 +2146,9 @@ pub fn is_within([p, q]: &SideBox, [low, high]: SideBox, touching: bool) -> bool
         false => p.x >= low.x && q.x <= high.x && p.y >= low.y && q.y <= high.y,
     }
 }
+
+/// What is seen of a drafting view with nothing on it, in millimetres on paper.
+const BLANK: [[f64; 2]; 2] = [[0.0, 0.0], [180.0, 120.0]];
 
 pub fn mark_box(mark: &Mark) -> Option<SideBox> {
     let drawn = match mark {

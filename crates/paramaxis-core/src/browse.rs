@@ -375,6 +375,9 @@ impl Document {
                 (Fact::Template, side) => name(self.upright(side).template?),
                 (Fact::Detail, side) => Some(self.upright(side).detail_level().name().into()),
                 (Fact::Kind, Some(Side::Facing(_))) => Some("Elevations".into()),
+                (Fact::Kind, Some(Side::Section(id))) if self.is_drafting_view(id) => {
+                    Some("Drafting Views".into())
+                }
                 (Fact::Kind, Some(Side::Section(_))) => Some("Sections".into()),
                 (Fact::Kind, None | Some(Side::Model(_))) => Some("3D Views".into()),
                 _ => None,

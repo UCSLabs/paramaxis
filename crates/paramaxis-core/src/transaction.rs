@@ -636,7 +636,10 @@ impl<'a> Transaction<'a> {
             .filter_map(|(id, _)| self.name(id).ok())
             .collect();
         // Callouts are named after what they are of, and elevations by number.
-        let is_plain = |id| !self.is_side_callout(id) && self.elevation_mark(id).is_none();
+        let is_plain = |id| {
+            let is_other = self.is_side_callout(id) || self.is_drafting_view(id);
+            !is_other && self.elevation_mark(id).is_none()
+        };
         let last = self.iter().filter(|(id, r)| is_alike(r) && is_plain(*id));
         let last = last.filter_map(|(id, _)| self.name(id).ok()).last();
         let first = match shape {
@@ -702,6 +705,7 @@ impl<'a> Transaction<'a> {
             of: None,
             mark: None,
             level: None,
+            blank: false,
         });
         let name = self.next_name(&shape);
         shape.set_name(&name);

@@ -72,6 +72,35 @@ pub const OPERATIONS: &[Operation] = &[
         ],
     },
     Operation {
+        name: "create_drafting_view",
+        about: "Adds a blank view for a detail that is drawn and not built, to draw on with \
+                create_detail_lines and create_text. Points are in mm at full size, across and \
+                up.",
+        required: &[("name", Text, "")],
+        optional: &[("scale", Number, "Such as 5, for 1:5. 10 if left out.")],
+    },
+    Operation {
+        name: "create_detail_lines",
+        about: "Draws lines that are only on one view or sheet, each joined to the next.",
+        required: &[
+            (
+                "view",
+                Id,
+                "A plan, elevation, section or drafting view, or the number of a sheet, where \
+                 points are in mm on paper from its bottom left corner.",
+            ),
+            (
+                "points",
+                Points,
+                "Two or more. On upright views those are across and up.",
+            ),
+        ],
+        optional: &[
+            ("closed", Flag, "Join the last point to the first."),
+            ("dashed", Flag, ""),
+        ],
+    },
+    Operation {
         name: "create_callout",
         about: "Adds a view of part of a plan, elevation or section at a larger scale, marked \
                 on it.",
@@ -119,13 +148,13 @@ pub const OPERATIONS: &[Operation] = &[
     },
     Operation {
         name: "create_text",
-        about: "Writes a note on a plan, or on a sheet itself for what is about all of it.",
+        about: "Writes a note on a view, or on a sheet itself for what is about all of it.",
         required: &[
             (
                 "view",
                 Id,
-                "A plan or a level, or the number of a sheet, where points are in mm on paper \
-                 from its bottom left corner.",
+                "A plan, level, elevation, section or drafting view, or the number of a sheet, \
+                 where points are in mm on paper from its bottom left corner.",
             ),
             ("at", Point, "The left end of its first line."),
             ("text", Text, "\\n starts a new line."),
@@ -309,6 +338,22 @@ fn scale(a: &Args<'_>) -> Result<Option<u32>, Problem> {
     }
 }
 
+/// The sheet or upright view that something is to be drawn on, unless it is a plan.
+fn drawn_on(doc: &Document, names: &Names, a: &Args<'_>) -> Result<Option<Side>, Problem> {
+    let name = a.get("view").and_then(Json::as_str);
+    if name.is_none_or(|n| n.starts_with('$'))
+        && let Ok(id) = a.id(doc, names, "view")
+        && doc.sheet(id).is_ok()
+    {
+        return Ok(Some(Side::Sheet(id)));
+    }
+    Ok(match placed(doc, names, a)? {
+        Placed::Elevation(facing) => Some(Side::Facing(facing)),
+        Placed::Section(id) => Some(Side::Section(id)),
+        _ => None,
+    })
+}
+
 fn corners(a: &Args<'_>, key: &str) -> Result<[Point2; 2], Problem> {
     let points = <[Point2; 2]>::try_from(a.points(key)?);
     Ok(points.map_err(|_| format!("{key:?} needs two points"))?)
@@ -428,6 +473,28 @@ pub fn run(
             }
             one(id)
         }
+        "create_drafting_view" => {
+            let scale = scale(a)?.unwrap_or(10);
+            one(t.create_drafting_view(Some(a.text("name")?), scale)?)
+        }
+        "create_detail_lines" => {
+            let mut points = a.points("points")?;
+            if a.flag("closed")? {
+                points.extend(points.first().copied());
+            }
+            let line = Draft::Line {
+                points,
+                dashed: a.flag("dashed")?,
+                bulges: vec![],
+            };
+            one(match drawn_on(t, names, a)? {
+                Some(side) => t.create_draft_on(side, line)?,
+                None => {
+                    let view = plan(t, names, a)?;
+                    t.create_draft(view, line)?
+                }
+            })
+        }
         "create_callout" => {
             let side = match placed(t, names, a)? {
                 Placed::Elevation(facing) => Some(Side::Facing(facing)),
@@ -483,10 +550,6 @@ pub fn run(
             Ok(vec![])
         }
         "create_text" => {
-            let is_number = a.get("view").and_then(Json::as_str);
-            let is_number = is_number.is_none_or(|n| n.starts_with('$'));
-            let sheet = is_number.then(|| a.id(t, names, "view").ok()).flatten();
-            let sheet = sheet.filter(|id| t.sheet(*id).is_ok());
             let mut note = Note::new(a.point("at")?, a.text("text")?.trim());
             if a.get("width").is_some() {
                 note.width = Some(a.number("width")?);
@@ -494,8 +557,8 @@ pub fn run(
             if a.get("points_to").is_some() {
                 note.leader = vec![a.point("points_to")?];
             }
-            one(match sheet {
-                Some(sheet) => t.create_draft_on(Side::Sheet(sheet), Draft::Text(note))?,
+            one(match drawn_on(t, names, a)? {
+                Some(side) => t.create_draft_on(side, Draft::Text(note))?,
                 None => {
                     let view = plan(t, names, a)?;
                     t.create_note(view, note)?
@@ -697,7 +760,9 @@ pub fn views(project: &mut Project) -> Outcome {
         }
         Json::Object(out)
     });
-    let sections = doc.sections().into_iter().map(|id| {
+    let sections = doc.sections().into_iter();
+    let sections = sections.filter(|id| !doc.is_drafting_view(*id));
+    let sections = sections.map(|id| {
         let mut out = about(Placed::Section(id));
         out.insert("name".into(), json!(name(id)));
         if doc.is_side_callout(id) {
@@ -724,6 +789,8 @@ pub fn views(project: &mut Project) -> Outcome {
         out.insert("name".into(), json!(name(id)));
         Json::Object(out)
     };
+    let drafting = doc.drafting_views().into_iter();
+    let drafting = drafting.map(|id| named(Placed::Section(id), id));
     let elevations = Facing::ALL.into_iter();
     let elevations = elevations.map(|f| Json::Object(about(Placed::Elevation(f))));
     let saved = doc.named_views().into_iter();
@@ -786,6 +853,7 @@ pub fn views(project: &mut Project) -> Outcome {
         "plans": plans.collect::<Vec<_>>(),
         "sections": sections.collect::<Vec<_>>(),
         "elevations": elevations.collect::<Vec<_>>(),
+        "drafting_views": drafting.collect::<Vec<_>>(),
         "views_3d": saved.map(|id| named(Placed::Saved(id), id)).collect::<Vec<_>>(),
         "schedules": schedules.map(|id| named(Placed::Schedule(id), id)).collect::<Vec<_>>(),
         "sheets": sheets.collect::<Vec<_>>(),
