@@ -1218,6 +1218,7 @@ impl<'a> Transaction<'a> {
             },
             through: BTreeSet::new(),
             glazing: None,
+            profile: None,
         };
         wall.line = wall.towards_exterior(p.line, p.offset);
         Ok(self.add_new(p.wall_type, Shape::Wall(wall), Values::new()))
@@ -1262,6 +1263,7 @@ impl<'a> Transaction<'a> {
                 self.update_opening(id, |o| o.along -= shift)?;
             }
             self.regrid(wall, |g| g.shift(shift))?;
+            self.reprofile(wall, |p| p.shift(shift))?;
         }
         Ok(())
     }

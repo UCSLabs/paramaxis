@@ -64,6 +64,8 @@ pub enum Message {
     /// Has the outline of one of its runs drawn, counted from zero.
     EditRun(ElementId, usize),
     StraightRuns(ElementId),
+    /// Makes a wall a rectangle again.
+    ResetProfile(ElementId),
     /// The roof that the roofs selected stop at.
     JoinRoof(Option<ElementId>),
     TypeNamed(String),
@@ -206,11 +208,16 @@ pub fn view<'a>(
                 };
                 let any = attached.flatten().any(|a| a.is_some());
                 let stair = one && doc.stair_goes_on_to(*first).is_ok();
+                let shaped = one && doc.has_wall_profile(*first);
                 row![small_button("Edit type", Message::EditType(id))]
                     .push(stair.then(|| small_button("Redraw", Message::RedrawStair(*first))))
                     .push(boundary.then(|| {
                         small_button(edit_label(doc, *first), Message::EditBoundary(*first))
                     }))
+                    .push(
+                        shaped
+                            .then(|| small_button("Reset profile", Message::ResetProfile(*first))),
+                    )
                     .push(words.map(|page| small_button("Edit text…", Message::EditText(page))))
                     .push(editable.map(|f| small_button("Edit family", Message::EditFamily(f))))
                     .push(walls.then(|| small_button("Attach top", Message::AttachTop(true))))
@@ -779,6 +786,7 @@ pub fn edit_label(doc: &Document, id: ElementId) -> &'static str {
     match doc.category(id) {
         Ok(Category::DetailLines | Category::Lines) => "Edit line",
         Ok(Category::Stairs | Category::Ramps) => "Edit landings",
+        Ok(Category::Walls) => "Edit profile",
         _ => "Edit boundary",
     }
 }

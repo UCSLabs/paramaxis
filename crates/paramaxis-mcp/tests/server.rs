@@ -492,6 +492,28 @@ fn runs_and_landings_are_given_outlines() {
 }
 
 #[test]
+fn walls_are_cut_to_a_profile() {
+    let mut server = opened();
+    let gable = json!([[0, 0], [5000, 0], [5000, 3000], [2500, 4500], [0, 3000]]);
+    let made = edit(
+        &mut server,
+        json!([
+            {"op": "create_walls", "level": "L1", "points": [[40000, 0], [45000, 0]],
+             "height": 3000, "as": "wall"},
+            {"op": "set_wall_profile", "id": "$wall", "outline": gable},
+        ]),
+    )
+    .unwrap();
+    let wall = made["results"][0]["ids"][0].clone();
+    let short = json!([[0, 0], [2000, 0], [2000, 3000], [0, 3000]]);
+    let wrong = json!([{"op": "set_wall_profile", "id": wall, "outline": short}]);
+    let problem = edit(&mut server, wrong).unwrap_err();
+    assert!(problem.contains("one end of the wall"), "{problem}");
+    let again = json!([{"op": "set_wall_profile", "id": wall}]);
+    edit(&mut server, again).unwrap();
+}
+
+#[test]
 fn walls_are_given_mouldings() {
     let mut server = opened();
     let skirting = type_like(&mut server, "Wall Sweeps", "Skirting");

@@ -98,6 +98,7 @@ mod upright;
 mod view;
 mod walk;
 mod wall;
+mod wall_profile;
 
 pub use analysis::{
     Analysis, Combination, CombinationResult, Joints, Load, LoadCase, LoadDirection, LoadKind,

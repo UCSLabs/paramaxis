@@ -193,6 +193,9 @@ impl Sketch {
     /// Reopens the boundary of something already built.
     pub fn edit(doc: &Document, id: ElementId) -> Result<Self> {
         let category = doc.category(id)?;
+        if category == Category::Walls {
+            return Self::edit_wall(doc, id, None);
+        }
         if let Ok(shape) = doc.region_shape(id) {
             return Self::edit_region(doc, id, shape);
         }
@@ -287,6 +290,72 @@ impl Sketch {
         })
     }
 
+    /// The outline of a wall as seen from the side: in the view given if that
+    /// looks squarely at it, or else in another that does.
+    pub fn edit_wall(doc: &Document, id: ElementId, open: Option<(Side, Plane)>) -> Result<Self> {
+        if !doc.can_shape_wall(id) {
+            return invalid("only a wall that is straight and upright can have a profile");
+        }
+        let on = doc.wall_geometry(id)?.location_line;
+        let open = open.filter(|(_, plane)| is_square(plane, on));
+        let found = open.map_or_else(|| view_of(doc, on), Ok);
+        let (side, plane) = found.map_err(|_| {
+            let why = "draw a section that looks straight at the wall first, to edit it in";
+            Error::InvalidValue(why.into())
+        })?;
+        let mut sketch = Self {
+            mode: SketchMode::Select,
+            editing: Some(id),
+            side: Some(side),
+            against: Some(plane),
+            ..Self::new(
+                Category::Walls,
+                SketchSettings::new(Category::Walls, doc.type_of(id)?),
+            )
+        };
+        let lines = doc.wall_profile(id)?.edges().into_iter();
+        let lines = lines.map(|l| carried(l, |p| sketch.seen(doc, p)));
+        let lines = lines.collect::<Result<Vec<_>>>()?;
+        sketch.lines = lines.into_iter().map(|l| sketch.sloped(l)).collect();
+        Ok(sketch)
+    }
+
+    /// Whether this is of the outline of a wall.
+    pub fn is_of_wall(&self) -> bool {
+        self.category == Category::Walls
+    }
+
+    fn finish_wall(&mut self, doc: &mut Document, id: ElementId) -> Result<ElementId> {
+        let lines = self.lines().into_iter();
+        let lines = lines.map(|l| carried(l, |p| self.placed(doc, p)));
+        let lines = lines.collect::<Result<Vec<_>>>()?;
+        let (loops, loose) = assemble(&lines);
+        if !loose.is_empty() {
+            self.faults = loose;
+            return invalid("the marked lines do not form closed loops");
+        }
+        if loops.is_empty() {
+            return invalid("no lines are left, so cancel and delete the wall instead");
+        }
+        let bend = |(p, i): &(Point2, usize)| match near(lines[*i].start, *p) {
+            true => lines[*i].bulge,
+            false => -lines[*i].bulge,
+        };
+        let outline = Boundary {
+            bulges: match lines.iter().any(|l| l.is_arc()) {
+                true => loops.iter().map(|l| l.iter().map(bend).collect()).collect(),
+                false => vec![],
+            },
+            ..loops
+                .iter()
+                .map(|l| l.iter().map(|(p, _)| *p).collect())
+                .collect::<Vec<Vec<_>>>()
+                .into()
+        };
+        doc.transact("Edit Profile", |t| t.set_wall_profile(id, Some(outline)))?;
+        Ok(id)
+    }
+
     /// Which run of a stair or a ramp this is of, from zero, if it is of one.
     pub fn stair_run(&self) -> Option<usize> {
         self.stair_run
@@ -331,6 +400,7 @@ impl Sketch {
     /// Whether there are lines of something to sketch again.
     pub fn can_edit(doc: &Document, id: ElementId) -> bool {
         doc.slab_level(id).is_ok()
+            || doc.can_shape_wall(id)
             || doc.region_shape(id).is_ok()
             || doc.model_line(id).is_ok()
             || doc.drawn_run(id).is_ok()
@@ -369,12 +439,15 @@ impl Sketch {
         Ok(sketch)
     }
 
-    /// The plane of the model line being edited, as a line in plan, with the
-    /// view it is seen in. None if it lies flat, or is a detail line.
+    /// The plane of the model line or the wall being edited, as a line in plan,
+    /// with the view it is seen in. None if it lies flat, or is a detail line.
     fn upright(&self, doc: &Document) -> Result<Option<(Plane, Line2)>> {
         let (Some(view), Some(id)) = (self.against, self.editing) else {
             return Ok(None);
         };
+        if self.is_of_wall() {
+            return Ok(Some((view, doc.wall_geometry(id)?.location_line)));
+        }
         match doc.surface(&doc.model_line(id)?.plane)? {
             Surface::Upright(on) => Ok(Some((view, on))),
             Surface::Flat(_) => Ok(None),
@@ -387,7 +460,15 @@ impl Sketch {
             return Ok(p);
         };
         let (at, z) = Surface::Upright(on).locate(p);
-        Ok(Point2::new(view.across(at), z))
+        Ok(Point2::new(view.across(at), z + self.foot(doc)?))
+    }
+
+    /// What heights are measured from: the base of a wall, or zero.
+    fn foot(&self, doc: &Document) -> Result<f64> {
+        match self.editing.filter(|_| self.is_of_wall()) {
+            Some(id) => Ok(doc.wall_geometry(id)?.base_elevation),
+            None => Ok(0.0),
+        }
     }
 
     /// The place on the plane that the view shows somewhere.
@@ -396,7 +477,7 @@ impl Sketch {
             return Ok(p);
         };
         match view.meets(on, p.x) {
-            Some(along) => Ok(Point2::new(along, p.y)),
+            Some(along) => Ok(Point2::new(along, p.y - self.foot(doc)?)),
             None => invalid("this view no longer sees the work plane"),
         }
     }
@@ -432,6 +513,9 @@ impl Sketch {
         match (self.mode, self.from.is_some() || self.picked.is_some()) {
             (SketchMode::Select, _) if self.is_of_lines() => {
                 "Click a line to select it, with Ctrl or Cmd for more. Draw more, or Finish."
+            }
+            (SketchMode::Select, _) if self.is_of_wall() => {
+                "Change the outline of the wall. It has to go from one end to the other. Then Finish."
             }
             (SketchMode::Select, _) if self.stair_run.is_some() => {
                 "Change its sides. It has to go straight across at its foot and its head. Then Finish."
@@ -1175,6 +1259,9 @@ impl Sketch {
         if let Some(id) = self.editing.filter(|_| self.is_of_lines()) {
             return self.finish_run(doc, id);
         }
+        if let Some(id) = self.editing.filter(|_| self.is_of_wall()) {
+            return self.finish_wall(doc, id);
+        }
         let (loops, loose) = assemble(&self.lines());
         if !loose.is_empty() {
             self.faults = loose;
@@ -1330,6 +1417,11 @@ fn level_under(doc: &Document, z: f64) -> Option<ElementId> {
     under.or(levels.first()).map(|(id, _)| *id)
 }
 
+fn is_square(plane: &Plane, on: Line2) -> bool {
+    let ((x, y), (fx, fy)) = (on.direction_at(0.0), plane.forward());
+    (fx * x + fy * y).abs() < 1e-6
+}
+
 /// An elevation or a section that looks squarely at an upright plane.
 fn view_of(doc: &Document, on: Line2) -> Result<(Side, Plane)> {
     let facing = [Facing::South, Facing::North, Facing::East, Facing::West];
@@ -1340,13 +1432,8 @@ fn view_of(doc: &Document, on: Line2) -> Result<(Side, Plane)> {
         let shows = is_whole && !doc.is_drafting_view(id);
         shows.then_some((Side::Section(id), Plane::section(line)))
     });
-    let (x, y) = on.direction_at(0.0);
-    let square = |plane: &Plane| {
-        let (fx, fy) = plane.forward();
-        (fx * x + fy * y).abs() < 1e-6
-    };
     let mut all = facing.into_iter().chain(sections);
-    all.find(|(_, plane)| square(plane)).ok_or_else(|| {
+    all.find(|(_, plane)| is_square(plane, on)).ok_or_else(|| {
         let why = "draw a section that looks straight at its work plane first, to edit it in";
         Error::InvalidValue(why.into())
     })

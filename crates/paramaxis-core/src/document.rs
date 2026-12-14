@@ -2894,6 +2894,7 @@ impl Document {
                                 .into(),
                         ));
                     }
+                    self.check_wall_profile(id)?;
                     length >= MIN_SIZE && height >= MIN_SIZE && fits && g.volume().is_finite()
                 }
                 Shape::Opening(_) => self.opening_fits(id)?,
@@ -2944,10 +2945,18 @@ impl Document {
         let wall = self.wall_geometry(opening.host)?;
         let half = size.width / 2.0;
         let bottom = self.elevation(id)?;
+        let (foot, top) = match &self.wall(opening.host)?.profile {
+            Some(profile) => {
+                let [foot, top] = profile.at(opening.along, wall.length(), wall.height());
+                let base = wall.base_elevation;
+                (base + foot, base + top)
+            }
+            None => (wall.base_elevation, wall.top_elevation),
+        };
         Ok(opening.along - half >= -1e-6
             && opening.along + half <= wall.length() + 1e-6
-            && bottom < wall.top_elevation - MIN_SIZE
-            && bottom + size.height > wall.base_elevation + MIN_SIZE)
+            && bottom < top - MIN_SIZE
+            && bottom + size.height > foot + MIN_SIZE)
     }
 
     fn validate_formulas(&self, instances: &[ElementId], all: bool) -> Result<()> {

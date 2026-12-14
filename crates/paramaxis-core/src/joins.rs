@@ -470,6 +470,12 @@ impl WallShape {
         !self.feet.is_empty()
     }
 
+    /// Whether its top is at its full height all the way along.
+    pub fn has_level_top(&self) -> bool {
+        let mut tops = self.tops.iter().flat_map(|t| t.height);
+        tops.all(|z| (z - self.geometry.top_elevation).abs() < 1e-6)
+    }
+
     /// Elevation of the highest point.
     pub fn highest(&self) -> f64 {
         let tops = self.tops.iter().flat_map(|t| t.height);
@@ -582,6 +588,23 @@ impl WallShape {
     /// Corners of each end, on its exterior and interior faces.
     pub fn end_corners(&self) -> [[Point2; 2]; 2] {
         [0, 1].map(|i| [self.ends[i][0], self.ends[i][self.ends[i].len() - 1]])
+    }
+
+    /// Cuts it to an outline of its own.
+    fn cut_to(&mut self, profile: &crate::wall_profile::WallProfile) {
+        let g = &mut self.geometry;
+        let base = g.base_elevation;
+        let spans = profile.fitted(g.length(), g.height());
+        let slope = |along, height: [f64; 2]| TopSlope {
+            along,
+            height: height.map(|z| base + z),
+        };
+        self.tops = spans.iter().map(|s| slope(s.along, s.top)).collect();
+        if spans.iter().any(|s| s.foot != [0.0; 2]) {
+            self.feet = spans.iter().map(|s| slope(s.along, s.foot)).collect();
+            let feet = self.feet.iter().flat_map(|t| t.height);
+            g.base_elevation = feet.fold(base, f64::min);
+        }
     }
 
     /// Makes the top follow the underside of a slab, judged along the middle
@@ -1006,6 +1029,7 @@ struct Candidate {
     over: Option<Box<SlabShape>>,
     /// What its foot stands on, without any openings.
     standing: Option<Box<SlabShape>>,
+    profile: Option<Box<crate::wall_profile::WallProfile>>,
     /// Whether rooms stop at it.
     bounding: bool,
     curtain: Option<CurtainGrid>,
@@ -1090,6 +1114,7 @@ impl Candidate {
         let plain = |w: &Self| !w.g.location_line.is_arc() && w.slant == 0.0 && w.curtain.is_none();
         // Where the foot of one is depends on what it stands on.
         if other.standing.is_some()
+            || other.profile.is_some()
             || other.id == self.id
             || !plain(self)
             || !plain(other)
@@ -1899,6 +1924,7 @@ impl BuildingModel {
                     (w.attached, w.over.clone(), w.standing.clone()),
                     w.bounding,
                     (w.curtain, w.glazing.clone(), w.coats, w.layers.clone()),
+                    w.profile.clone(),
                     w.leaving,
                     w.arriving,
                 )
@@ -2285,6 +2311,9 @@ impl BuildingModel {
         };
         for (id, shape) in &mut made {
             let wall = &self.walls[id];
+            if let Some(profile) = &wall.profile {
+                shape.cut_to(profile);
+            }
             let whole = wall.over.as_deref();
             if let Some(slab) = whole.or_else(|| self.slabs.get(&wall.attached?)) {
                 shape.follow(slab);
@@ -2374,6 +2403,7 @@ impl Document {
             attached,
             over: None,
             standing: None,
+            profile: wall.profile.clone(),
             bounding,
             joins: wall.joins,
             through: wall.through.clone(),
@@ -2414,6 +2444,7 @@ impl Document {
             standing: self
                 .stands_on(wall)?
                 .and_then(|s| Some(Box::new(self.uncut_slab(s).ok()?))),
+            profile: self.wall(wall)?.profile.clone(),
             bounding: self.wall(wall)?.room_bounding,
             coats: crate::material::coats(&layers),
             layers,
@@ -2432,6 +2463,9 @@ impl Document {
         near.retain(|o| overlaps(o, &wall));
         let mut shape = shape(&wall, |_| near.iter().collect());
         shape.crossings = crossings(&wall, &shape, near.iter());
+        if let Some(profile) = &wall.profile {
+            shape.cut_to(profile);
+        }
         let over = wall.over.as_deref().cloned();
         let over = over.or_else(|| self.slab_shape(wall.attached?).ok());
         if let Some(slab) = over {

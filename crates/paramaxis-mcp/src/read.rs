@@ -417,6 +417,14 @@ fn geometry(model: &BuildingModel, doc: &Document, id: ElementId) -> Json {
             "openings": openings.collect::<Vec<_>>(),
             "about": "start and end are of the centreline, and openings are measured along it",
         });
+        if let Some(outline) = doc
+            .has_wall_profile(id)
+            .then(|| doc.wall_profile(id).ok()?.loops.pop())
+            .flatten()
+        {
+            let outline: Vec<_> = outline.into_iter().map(at).collect();
+            out["profile"] = json!(outline);
+        }
         if let Ok(grid) = doc.glazing(id) {
             let at = |way| {
                 grid.lines(way)

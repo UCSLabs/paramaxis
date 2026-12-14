@@ -784,6 +784,7 @@ impl Transaction<'_> {
         for id in ids {
             if self.wall(*id).is_ok() {
                 self.regrid(*id, |g| g.stretch(by))?;
+                self.reprofile(*id, |p| p.stretch(by))?;
             }
         }
         Ok(())
@@ -847,6 +848,7 @@ impl Transaction<'_> {
             })?;
         }
         self.regrid(rest, |g| g.shift(cut))?;
+        self.reprofile(rest, |p| p.shift(cut))?;
         // The new ends meet in the usual way. Only the old ones keep theirs.
         self.set_wall_join(rest, 0, WallJoin::Miter)?;
         self.set_wall_join(wall, 1, WallJoin::Miter)?;

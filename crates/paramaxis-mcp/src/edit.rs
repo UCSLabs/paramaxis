@@ -264,6 +264,18 @@ const OPERATIONS: &[Operation] = &[
         optional: &[],
     },
     Operation {
+        name: "set_wall_profile",
+        about: "Cuts a straight wall to an outline as seen from the side, such as a gable or a \
+                stepped top. It goes from one end of the wall to the other, and cannot overhang.",
+        required: &[("id", Id, "")],
+        optional: &[(
+            "outline",
+            Points,
+            "Closed. Each place is how far along the wall from its start, then how far up from \
+             its base. A rectangle again if left out.",
+        )],
+    },
+    Operation {
         name: "set_stair_landings",
         about: "Gives every landing of a stair or ramp an outline of its own, in any order. \
                 Each has to reach the head of one run and the foot of the next.",
@@ -1314,6 +1326,15 @@ fn run(
             }
             let outline = vec![a.points("outline")?];
             t.set_stair_run(id, run as usize - 1, outline.into())?;
+            one(id)
+        }
+        "set_wall_profile" => {
+            let id = a.id(t, names, "id")?;
+            let outline = match a.get("outline").is_some() {
+                true => Some(vec![a.points("outline")?].into()),
+                false => None,
+            };
+            t.set_wall_profile(id, outline)?;
             one(id)
         }
         "set_stair_landings" => {

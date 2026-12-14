@@ -2099,6 +2099,15 @@ impl App {
         }
     }
 
+    /// The elevation or section that was last worked in.
+    fn upright_in_front(&self) -> Option<(paramaxis_core::Side, paramaxis_tools::Plane)> {
+        let Some(Panel::Elevation(source)) = self.last_view else {
+            return None;
+        };
+        let view = self.elevations.get(&source)?;
+        Some((view.side()?, *view.plane()))
+    }
+
     fn update_sheet(&mut self, id: ElementId, message: sheet::Message) {
         self.apply_drafts();
         self.active_sheet = Some(id);
@@ -5497,7 +5506,13 @@ impl App {
             M::EditFamily(id) => self.open_family(id),
             M::EditText(page) => self.run(Command::Review(page)),
             M::EditBoundary(id) => {
-                let sketch = match Sketch::edit(&self.doc, id) {
+                let sketch = match self.doc.category(id) {
+                    Ok(Category::Walls) => {
+                        Sketch::edit_wall(&self.doc, id, self.upright_in_front())
+                    }
+                    _ => Sketch::edit(&self.doc, id),
+                };
+                let sketch = match sketch {
                     Ok(sketch) => Some(sketch),
                     Err(error) => {
                         self.notice = Some(format!("Not opened: {error}"));
@@ -5580,6 +5595,10 @@ impl App {
             M::StraightRuns(id) => {
                 self.apply_drafts();
                 self.change("Straight Runs", |t| t.straighten_stair_runs(id));
+            }
+            M::ResetProfile(id) => {
+                self.apply_drafts();
+                self.change("Reset Profile", |t| t.set_wall_profile(id, None));
             }
             M::UsualLandings(id) => {
                 self.apply_drafts();
@@ -7333,6 +7352,10 @@ impl App {
                     properties::edit_label(&self.doc, *first),
                     edit,
                 ));
+            }
+            if self.doc.has_wall_profile(*first) {
+                let reset = about(properties::Message::ResetProfile(*first));
+                own.push(B::new(i::EDIT, "Reset profile", reset));
             }
             if self.doc.stair_goes_on_to(*first).is_ok() {
                 let edit = about(properties::Message::RedrawStair(*first));
@@ -18073,6 +18096,63 @@ mod tests {
         let made = lines.last().unwrap();
         assert!((made.start.y - made.end.y).abs() < 1e-3, "{made:?}");
         assert!((made.start.y - high.y + 500.0).abs() < 1.0, "{made:?}");
+    }
+
+    #[test]
+    fn walls_are_given_a_profile() {
+        use paramaxis_core::Point2;
+        use paramaxis_tools::{Shape, SketchMode};
+        let (mut ui, _) = room();
+        ui.named(key::Named::Escape);
+        ui.0.run(Command::Select);
+        let walls = ui.0.model.walls().iter();
+        let mut level = walls.filter(|(_, w)| {
+            let (_, y) = w.geometry.location_line.direction_at(0.0);
+            y.abs() < 1e-6
+        });
+        let (wall, g) = level.next().map(|(id, w)| (*id, w.geometry)).unwrap();
+        let north = Source::Facing(Facing::North);
+        ui.0.open_view(Panel::Elevation(north));
+        ui.move_to(PLAN);
+        ui.0.last_view = Some(Panel::Elevation(north));
+        ui.0.select(Some(wall));
+        ui.choose("Edit profile");
+        ui.centre_of("Wall: editing profile");
+        let plane = *ui.0.elevations[&north].plane();
+        let Some(Tool::Sketch(sketch)) = &ui.0.tool else {
+            panic!("{}", ui.0.status())
+        };
+        // In the view that was open, although it sees the wall from behind.
+        assert_eq!(sketch.side(), north.side());
+        assert_eq!(sketch.lines().len(), 4);
+        let click = |ui: &mut Ui, x: f64, z: f64| {
+            let pointer = Pointer {
+                at: Point2::new(x, z),
+                reach: 20.0,
+                orthogonal: false,
+            };
+            let message = elevation::Message::Sketched(pointer, Choice::Replace);
+            let _ = ui.0.update(Message::Elevation(north, message));
+        };
+        let [a, b] = [g.location_line.start, g.location_line.end].map(|p| plane.across(p));
+        // A gable in place of the top.
+        let middle = (a + b) / 2.0;
+        click(&mut ui, middle + 300.0, g.top_elevation);
+        ui.0.run(Command::Delete);
+        let mode = sketch_options::Message::Mode(SketchMode::Draw(Shape::Line));
+        let _ = ui.0.update(Message::Sketch(mode));
+        for (x, up) in [(a, 0.0), (middle, 1200.0), (b, 0.0)] {
+            click(&mut ui, x, g.top_elevation + up);
+        }
+        ui.choose("✓ Finish");
+        assert!(!ui.0.is_sketching(), "{}", ui.0.status());
+        let built = &ui.0.model.walls()[&wall];
+        let half = g.length() / 2.0;
+        assert!((built.top_at(half) - g.top_elevation - 1200.0).abs() < 30.0);
+        assert!((built.top_at(0.0) - g.top_elevation).abs() < 1.0);
+        ui.0.select(Some(wall));
+        ui.choose("Reset profile");
+        assert_eq!(ui.0.model.walls()[&wall].highest(), g.top_elevation);
     }
 
     #[test]

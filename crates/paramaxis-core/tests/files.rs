@@ -988,6 +988,30 @@ fn everything() -> (Project, ElementId) {
                 length: 1500.0,
             };
             t.create_symbol(legend, symbol)?;
+            let mut gabled = WallPlacement::new(
+                ty,
+                l1,
+                line(0.0, 90000.0, 5000.1, 90000.0),
+                WallExtent::Up(3000.0),
+            );
+            gabled.room_bounding = false;
+            let gabled = t.create_wall(&gabled)?;
+            let outline = [
+                (0.0, 0.0),
+                (5000.1, 0.0),
+                (5000.1, 3000.0),
+                (2500.0, 4000.0 + 1.0 / 3.0),
+                (0.0, 3000.0),
+            ];
+            let outline = outline.map(|(x, y)| Point2::new(x, y)).to_vec();
+            let bulges = vec![vec![0.0, 0.0, 0.1 + 0.2, 0.0, 0.0]];
+            t.set_wall_profile(
+                gabled,
+                Some(Boundary {
+                    bulges,
+                    ..vec![outline].into()
+                }),
+            )?;
             let plane = t.create_reference_plane(None, line(0.0, 700.0, 900.0, 700.0))?;
             let corners = || vec![Point2::new(0.0, 0.0), Point2::new(900.0, 400.0)];
             for plane in [
@@ -2202,12 +2226,19 @@ fn files_saved_by_format_136_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_137_still_open() {
+    let doc = Document::from_file(include_str!("data/format-137.paramaxis")).unwrap();
+    assert!(doc.sheets().len() > 1);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_137_still_open() {
-    assert_eq!(FORMAT_VERSION, 137);
-    let text = include_str!("data/format-137.paramaxis");
+fn files_saved_by_format_138_still_open() {
+    assert_eq!(FORMAT_VERSION, 138);
+    let text = include_str!("data/format-138.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

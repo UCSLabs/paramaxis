@@ -663,9 +663,7 @@ impl Export<'_> {
             }
             return;
         }
-        let flat =
-            wall.highest() == g.top_elevation && wall.top_at(g.length() / 2.0) == g.top_elevation;
-        let flat = flat && !wall.has_sloping_foot();
+        let flat = wall.has_level_top() && !wall.has_sloping_foot();
         let courses = wall.courses();
         let parts = if flat && !wall.is_crossed() && courses.is_none() {
             vec![(

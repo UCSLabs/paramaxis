@@ -343,6 +343,9 @@ pub(crate) struct Wall {
     /// The grid of a curtain wall, if not laid out by its type.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub glazing: Option<Box<crate::Glazing>>,
+    /// Its outline from the side, if it is not a rectangle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<Box<crate::wall_profile::WallProfile>>,
 }
 
 fn is_upright(slant: &f64) -> bool {

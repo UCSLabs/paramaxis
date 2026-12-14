@@ -578,6 +578,31 @@ fn what_slopes_one_way_comes_back_sloping() {
 }
 
 #[test]
+fn walls_go_out_with_their_profiles() {
+    let mut doc = house();
+    doc.transact("Notched", |t| {
+        let line = line(20_000.0, 0.0, 25_000.0, 0.0);
+        let level = t.levels()[0];
+        let wall = WallPlacement::new(t.default_wall_type(), level, line, WallExtent::Up(3000.0));
+        let wall = t.create_wall(&wall)?;
+        // As high as it was in the middle, but not at one end.
+        let outline = vec![
+            at(0.0, 0.0),
+            at(5000.0, 0.0),
+            at(5000.0, 1234.5),
+            at(4000.0, 1234.5),
+            at(4000.0, 3000.0),
+            at(0.0, 3000.0),
+        ];
+        t.set_wall_profile(wall, Some(vec![outline].into()))
+    })
+    .unwrap();
+    fits_the_schema(&doc);
+    let (text, _) = there_and_back(&doc);
+    assert!(text.contains("1234.5"));
+}
+
+#[test]
 fn rooms_go_out_as_high_as_they_are() {
     let mut doc = house();
     doc.transact("Higher", |t| {

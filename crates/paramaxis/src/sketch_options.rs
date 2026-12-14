@@ -283,7 +283,8 @@ pub fn palette<'a>(doc: &'a Document, sketch: &Sketch, texts: &Texts) -> Element
     let is_line = sketch.is_of_lines();
     let is_region = sketch.category == Category::FilledRegions;
     let is_stair = sketch.is_of_stair();
-    let is_placed = !is_region && !is_stair && !is_line && through.is_none();
+    let is_wall = sketch.is_of_wall();
+    let is_placed = !is_wall && !is_region && !is_stair && !is_line && through.is_none();
     let place = is_placed.then(|| {
         column![
             row![
@@ -308,6 +309,8 @@ pub fn palette<'a>(doc: &'a Document, sketch: &Sketch, texts: &Texts) -> Element
         }
     } else if let Some(run) = sketch.stair_run() {
         format!("{}: editing run {}", sketch.category.name(), run + 1)
+    } else if is_wall {
+        "Wall: editing profile".into()
     } else if is_stair {
         format!("{}: editing landings", sketch.category.name())
     } else if is_line {
@@ -318,7 +321,7 @@ pub fn palette<'a>(doc: &'a Document, sketch: &Sketch, texts: &Texts) -> Element
         format!("New {}", sketch.category.name())
     };
     column![text(title).size(13).style(text::primary),]
-        .push((!is_line && !is_through && !is_stair).then(|| {
+        .push((!is_line && !is_through && !is_stair && !is_wall).then(|| {
             pick_list(types, Some(choice(sketch.settings.type_id)), |c| {
                 Message::Type(c.id.expect("types always have an id"))
             })
