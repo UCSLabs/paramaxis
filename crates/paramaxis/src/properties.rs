@@ -10,9 +10,9 @@ use iced::widget::{
 use iced::{Element, Fill, FillPortion};
 use paramaxis_core::browse::Listed;
 use paramaxis_core::{
-    BuiltIn, Category, Column, CurveSays, DataType, Document, ElementId, Hold, Parameter,
-    ParameterGroup, ParameterId, ParameterScope, PhaseFilter, Reference, Setting, Side, SpotSays,
-    SymbolView, Underlay, Value, ViewKind,
+    BuiltIn, Category, CurveSays, DataType, Document, ElementId, Hold, Parameter, ParameterGroup,
+    ParameterId, PhaseFilter, Reference, Setting, Side, SpotSays, SymbolView, Underlay, Value,
+    ViewKind,
 };
 use paramaxis_tools::Sketch;
 
@@ -78,6 +78,10 @@ pub enum Message {
     TypeNamed(String),
     /// Colours the rooms or areas of a view by a parameter.
     ViewColor(ElementId, Option<ParameterId>),
+    /// Colours a plan by a colour scheme.
+    ViewScheme(ElementId, ElementId),
+    /// Opens those to change them.
+    ColorSchemes,
     /// Sets how many times smaller than life a view prints.
     ViewScale(ElementId, u32),
     /// Whether true north is up the sheet for a plan.
@@ -501,11 +505,11 @@ fn circuits<'a>(doc: &Document, id: ElementId) -> Element<'a, Message> {
 
 /// Something to colour by.
 #[derive(Debug, Clone, PartialEq)]
-struct ColorBy(Option<ParameterId>, String);
+struct ColorBy(Option<ParameterId>, Option<ElementId>, String);
 
 impl fmt::Display for ColorBy {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.1)
+        f.write_str(&self.2)
     }
 }
 
@@ -810,28 +814,31 @@ fn view_palette<'a>(
     if kind.is_ceiling() {
         return palette(rows);
     }
-    let (category, label) = match kind.scheme() {
-        Some(_) => (Category::Areas, "Colour areas by"),
-        None => (Category::Rooms, "Colour rooms by"),
+    let label = match kind.scheme() {
+        Some(_) => "Colour areas by",
+        None => "Colour rooms by",
     };
-    let columns = doc.schedule_columns(category).into_iter();
-    let parameters = columns.filter_map(|(column, name, _)| match column {
-        Column::Parameter(id) => {
-            let of_type =
-                matches!(id, ParameterId::BuiltIn(b) if b.scope() == ParameterScope::Type);
-            (!of_type).then_some(ColorBy(Some(id), name))
-        }
-        _ => None,
+    let parameters = doc.coloring_parameters(kind.scheme()).into_iter();
+    let parameters = parameters.map(|(id, name, _)| ColorBy(Some(id), None, name));
+    let schemes = doc.color_schemes().into_iter().filter_map(|id| {
+        let scheme = doc.color_scheme(id).ok()?;
+        let fits = scheme.areas == kind.scheme();
+        fits.then(|| ColorBy(None, Some(id), format!("Scheme: {}", scheme.name)))
     });
-    let mut choices = vec![ColorBy(None, "(not coloured)".into())];
-    choices.extend(parameters);
-    let current = doc.view_color(view);
-    let current = choices.iter().find(|c| c.0 == current).cloned();
-    let list = pick_list(choices, current, move |c| Message::ViewColor(view, c.0))
-        .text_size(TEXT_SIZE)
-        .padding([2, 6])
-        .width(Fill);
-    palette(rows.push(field(label, list.into())))
+    let mut choices = vec![ColorBy(None, None, "(not coloured)".into())];
+    choices.extend(schemes.chain(parameters));
+    let current = (doc.view_color(view), doc.view_scheme(view));
+    let mut found = choices.iter().filter(|c| (c.0, c.1) == current);
+    let current = found.next().cloned();
+    let list = pick_list(choices, current, move |c| match c.1 {
+        Some(scheme) => Message::ViewScheme(view, scheme),
+        None => Message::ViewColor(view, c.0),
+    })
+    .text_size(TEXT_SIZE)
+    .padding([2, 6])
+    .width(Fill);
+    let schemes = small_button("Colour schemes…", Message::ColorSchemes);
+    palette(rows.push(field(label, list.into())).push(schemes))
 }
 
 /// The palette while editing a type. Changes reach everything of that type.

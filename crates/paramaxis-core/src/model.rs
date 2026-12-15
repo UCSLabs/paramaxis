@@ -318,6 +318,9 @@ pub(crate) struct View {
     /// What rooms or areas are coloured by, if they are.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color_by: Option<crate::ParameterId>,
+    /// The colour scheme they have instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color_scheme: Option<ElementId>,
     /// Where its settings come from, if not its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub template: Option<ElementId>,
@@ -367,6 +370,7 @@ impl View {
             name: None,
             kind,
             color_by: None,
+            color_scheme: None,
             template: None,
             hidden_elements: BTreeSet::new(),
             phase: None,
@@ -735,6 +739,7 @@ pub(crate) enum Record {
     View(View),
     /// A way of dividing a building into areas, by its name.
     AreaScheme(String),
+    ColorScheme(crate::ColorScheme),
     Template(crate::ViewTemplate),
     Filter(crate::ViewFilter),
     Sheet(crate::Sheet),

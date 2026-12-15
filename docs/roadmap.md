@@ -268,6 +268,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 257. Sheets as large as their title block, and upright ones (9.7, 9.11)
 258. True north, survey points, coordinates from them, plans turned to true north on sheets, and links and IFC files that share them (2.13, 15.47)
 259. Plans, elevations, sections and callouts cropped to any outline of straight sides (4, 9.11)
+260. Colour schemes: chosen colours and patterns for each value or for ranges, for rooms and areas (15.40)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -298,7 +299,7 @@ Views, sheets and documents:
 15. Sheets as large as their title block (done)
 16. True north, a survey point and coordinates from it (done)
 17. Crops that are not rectangles (done)
-18. Colour schemes with chosen colours and ranges
+18. Colour schemes with chosen colours and ranges (done)
 19. Object styles for parts of categories, line patterns of one's own, and patterns by category
 20. Views set to a design option, and phase filters of one's own
 21. Dimensions, layers by choice, and elevations in DWG and DXF files
@@ -521,8 +522,9 @@ engineer to look at the results of the structural and energy checks.
   patterns, and white parts cover what is under them. Insulation and rows are redrawn rather
   than stretched, and rows have no typed spacing in the app.
 - Area boundaries and room lines follow the walls that they run along or end on when they are
-  drawn or moved, so those from files saved before that was so follow none until they are moved. They cannot be told not to, other than by a pin, nor go from one side of a wall to another by what the areas are for. Colour fills use
-  colours of their own choosing, one for each value rather than for ranges.
+  drawn or moved, so those from files saved before that was so follow none until they are moved. They cannot be told not to, other than by a pin, nor go from one side of a wall to another by what the areas are for. Colour
+  schemes are for rooms and areas only: ducts and pipes have the colours of their systems. Rooms in
+  linked files are not coloured, and the key to a plan is always at its lower left.
 - What is drawn along a picked line does not follow it when it moves. On elevations and sections, Tab takes a run only
   of what is drawn there or cut, and not of edges seen beyond; on sheets, only of what is drawn on the sheet itself. Corners rounded as they are drawn
   are only those between two straight lines. Ellipses and splines are made of arcs that run into each other, which is how

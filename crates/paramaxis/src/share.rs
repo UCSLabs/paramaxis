@@ -241,6 +241,7 @@ impl App {
             Message::Coordinates(message) => self.update_coordinates(message),
             Message::Sun(message) => self.update_sun(message),
             Message::Materials(message) => self.update_materials(message),
+            Message::ColorSchemes(message) => self.update_color_schemes(message),
             Message::Patterns(message) => return self.update_patterns(message),
             Message::Detail(message) => self.update_detail_levels(message),
             Message::Bring(message) => return self.update_bring(message),
@@ -533,6 +534,7 @@ impl App {
             Page::Coordinates => self.open_coordinates(),
             Page::Templates => self.open_templates(),
             Page::Materials => self.open_materials(),
+            Page::ColorSchemes => self.open_color_schemes(),
             Page::Patterns => self.open_patterns(None, None),
             Page::WorkPlane => self.review.plane = crate::work_plane::Draft::new(self),
             Page::Browsing => {

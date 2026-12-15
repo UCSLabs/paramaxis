@@ -279,6 +279,7 @@ impl App {
                 Page::WorkPlane => "Work planes",
                 Page::Sun => "Sun and shadows",
                 Page::Materials => "Materials",
+                Page::ColorSchemes => "Colour fills",
                 Page::Patterns => "Patterns",
                 Page::Revisions => "Revisions",
                 Page::Detail => "Detail levels",

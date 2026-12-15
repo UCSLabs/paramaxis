@@ -9,6 +9,7 @@ mod browser;
 mod browsing;
 mod callouts;
 mod carrying;
+mod color_schemes;
 mod coordinates;
 mod cropping;
 mod detail_levels;

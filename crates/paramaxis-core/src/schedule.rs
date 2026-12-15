@@ -421,7 +421,7 @@ fn is_blank(value: &Value) -> bool {
     }
 }
 
-fn number(value: &Value) -> Option<f64> {
+pub(crate) fn number(value: &Value) -> Option<f64> {
     match value {
         Value::Length(v)
         | Value::Area(v)
@@ -435,7 +435,7 @@ fn number(value: &Value) -> Option<f64> {
 }
 
 /// Orders values of the same kind, with numbers inside text in number order.
-fn compare(a: &Value, b: &Value) -> Ordering {
+pub(crate) fn compare(a: &Value, b: &Value) -> Ordering {
     if let (Some(a), Some(b)) = (number(a), number(b)) {
         // Closer than a thousandth is the same, as that is all that is shown.
         return if (a - b).abs() < 1e-3 {

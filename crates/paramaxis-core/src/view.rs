@@ -985,6 +985,7 @@ impl Transaction<'_> {
             callout_of: Some(self.whole_view(of)),
             part_of: None,
             color_by: None,
+            color_scheme: None,
             template: None,
             settings,
             ..self.view(of)?.clone()

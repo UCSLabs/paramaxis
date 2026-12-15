@@ -19,6 +19,7 @@ pub enum Standard {
     ObjectStyles,
     ProjectParameters,
     GlobalParameters,
+    ColorSchemes,
     Filters,
     Templates,
 }
@@ -52,6 +53,7 @@ impl Standard {
             Self::ObjectStyles => "Object and line styles".into(),
             Self::ProjectParameters => "Project parameters".into(),
             Self::GlobalParameters => "Global parameters".into(),
+            Self::ColorSchemes => "Colour schemes".into(),
             Self::Filters => "Filters".into(),
             Self::Templates => "View templates".into(),
         }
@@ -67,6 +69,7 @@ impl Standard {
             Self::ObjectStyles,
             Self::ProjectParameters,
             Self::GlobalParameters,
+            Self::ColorSchemes,
             Self::Filters,
             Self::Templates,
         ];
@@ -92,6 +95,7 @@ impl Document {
             | (Standard::LinePatterns, Record::LinePattern(_))
             | (Standard::ObjectStyles, Record::Style(_))
             | (Standard::GlobalParameters, Record::Global(_))
+            | (Standard::ColorSchemes, Record::ColorScheme(_))
             | (Standard::Filters, Record::Filter(_))
             | (Standard::Templates, Record::Template(_)) => true,
             (Standard::ProjectParameters, Record::Parameter(p)) => {

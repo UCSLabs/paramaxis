@@ -229,6 +229,148 @@ fn views_colour_rooms_by_what_they_have_in_common() {
     assert_eq!(found, [vec![a], vec![b]]);
 }
 
+#[test]
+fn colour_schemes_give_each_value_its_own() {
+    let mut h = plan();
+    let (a, b) = (h.room(1000.0, 1000.0), h.room(5000.0, 1000.0));
+    let view = h.p.doc.views()[0].0;
+    let set = |h: &mut Plan, id, name: &str| {
+        let value = Value::Text(name.into());
+        h.p.set(id, BuiltIn::Department, value).unwrap();
+        h.follow();
+    };
+    set(&mut h, a, "Ward");
+    set(&mut h, b, "Stores");
+    let mut scheme = ColorScheme {
+        name: "Departments".into(),
+        title: "Who has it".into(),
+        areas: None,
+        by: BuiltIn::Department.into(),
+        ranges: false,
+        rows: vec![],
+    };
+    h.p.doc.add_values(&mut scheme, &h.model);
+    let says = |h: &Plan, s: &ColorScheme| -> Vec<String> {
+        (0..s.rows.len()).map(|i| h.p.doc.row_says(s, i)).collect()
+    };
+    assert_eq!(says(&h, &scheme), ["Stores", "Ward"]);
+    let red = Color::read_hex("#FF0000").unwrap();
+    (scheme.rows[0].color, scheme.rows[0].hatch) = (red, Hatch::Diagonal);
+    let id = h.edit(|t| {
+        let id = t.add_color_scheme(scheme.clone())?;
+        t.set_view_scheme(view, Some(id))?;
+        Ok(id)
+    });
+    let key = |h: &Plan| {
+        let rooms = h.model.rooms().values();
+        h.p.doc.color_key(view, rooms, &h.model)
+    };
+    let found = key(&h);
+    assert_eq!(found.title, "Who has it");
+    let first = &found.fills[0];
+    assert_eq!((first.says.as_str(), first.color), ("Stores", red));
+    assert_eq!((first.hatch, &first.ids), (Hatch::Diagonal, &vec![b]));
+
+    // One that is not listed has a colour all the same, until it is.
+    set(&mut h, a, "Theatre");
+    let found = key(&h);
+    assert_eq!(
+        (found.fills[1].says.as_str(), &found.fills[1].ids),
+        ("Theatre", &vec![a])
+    );
+    let (uses, missing) = h.p.doc.scheme_uses(&scheme, &h.model);
+    assert_eq!((uses, missing.len()), (vec![1, 0], 1));
+    // One that is not shown has none, nor a place in the key.
+    scheme.rows[0].hidden = true;
+    h.edit(|t| t.set_color_scheme(id, scheme.clone()));
+    assert_eq!(key(&h).fills.len(), 1);
+
+    // No two alike, nor values of another kind.
+    let mut twice = scheme.clone();
+    twice.rows.push(twice.rows[1].clone());
+    let made = h.p.doc.transact("No", |t| t.set_color_scheme(id, twice));
+    assert!(
+        made.unwrap_err()
+            .to_string()
+            .contains("Ward is there twice")
+    );
+    let mut odd = scheme.clone();
+    odd.rows[1].value = Some(Value::Integer(2));
+    assert!(
+        h.p.doc
+            .transact("No", |t| t.set_color_scheme(id, odd))
+            .is_err()
+    );
+    let mut words = scheme.clone();
+    (words.ranges, words.rows) = (true, vec![]);
+    let made = h.p.doc.transact("No", |t| t.set_color_scheme(id, words));
+    assert!(made.unwrap_err().to_string().contains("not a number"));
+
+    // It is for rooms, until it is for areas, and then the plan has it no more.
+    let areas = h.p.doc.area_schemes()[0];
+    scheme.areas = Some(areas);
+    scheme.by = BuiltIn::Name.into();
+    h.edit(|t| t.set_color_scheme(id, scheme.clone()));
+    assert_eq!(h.p.doc.view_scheme(view), None);
+    let made =
+        h.p.doc
+            .transact("No", |t| t.set_view_scheme(view, Some(id)));
+    assert!(made.is_err());
+    let copy = Document::from_file(&h.p.doc.to_file()).unwrap();
+    assert_eq!(copy.color_scheme(id).unwrap(), &scheme);
+}
+
+#[test]
+fn colour_schemes_have_ranges() {
+    let mut h = plan();
+    let (a, b) = (h.room(1000.0, 1000.0), h.room(5000.0, 1000.0));
+    let view = h.p.doc.views()[0].0;
+    let mut scheme = ColorScheme {
+        name: "Sizes".into(),
+        title: String::new(),
+        areas: None,
+        by: BuiltIn::Area.into(),
+        ranges: true,
+        rows: vec![],
+    };
+    // From 10.64 to 18.24 m².
+    h.p.doc.usual_ranges(&mut scheme, &h.model);
+    let says: Vec<_> = (0..scheme.rows.len())
+        .map(|i| h.p.doc.row_says(&scheme, i))
+        .collect();
+    let wanted = [
+        "Less than 12 m²",
+        "12 m² to 14 m²",
+        "14 m² to 16 m²",
+        "16 m² to 18 m²",
+        "18 m² or more",
+    ];
+    assert_eq!(says, wanted);
+    // Given in any order, and with one that is just where a room is.
+    scheme.rows[0].value = Some(Value::Area(RIGHT));
+    scheme.rows[1].value = None;
+    let id = h.edit(|t| {
+        let id = t.add_color_scheme(scheme)?;
+        t.set_view_scheme(view, Some(id))?;
+        Ok(id)
+    });
+    let key = h.p.doc.color_key(view, h.model.rooms().values(), &h.model);
+    let found: Vec<_> = key
+        .fills
+        .iter()
+        .map(|f| (f.says.as_str(), &f.ids))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("Less than 14 m²", &vec![a]),
+            ("18.24 m² or more", &vec![b])
+        ]
+    );
+    h.edit(|t| t.delete(id));
+    assert_eq!(h.p.doc.view_scheme(view), None);
+}
+
 /// A slab over all of the plan, sloping up along x if it is given a rise.
 fn over(h: &mut Plan, category: Category, at: f64, rise: f64) -> ElementId {
     let level = h.p.l1;

@@ -4,10 +4,10 @@ use std::collections::BTreeSet;
 
 use paramaxis_core::browse::Listed;
 use paramaxis_core::{
-    BuildingModel, Calculation, Category, Column, Document, Draft, ElementId, Facing, Line2,
-    MarkShape, Note, PaperSize, ParameterId, Part, PasteOn, Placed, Point2, Reference, Revision,
-    Schedule, ScheduleField, SchedulePart, Share, Sheet, SheetShape, Side, Symbol, SymbolView,
-    Transaction, ViewKind, ViewMark, Viewport,
+    BuildingModel, BuiltIn, Calculation, Category, Color, ColorRow, ColorScheme, Column, Document,
+    Draft, ElementId, Facing, Line2, MarkShape, Note, PaperSize, ParameterGroup, ParameterId, Part,
+    PasteOn, Placed, Point2, Reference, Revision, Schedule, ScheduleField, SchedulePart, Share,
+    Sheet, SheetShape, Side, Symbol, SymbolView, Transaction, ViewKind, ViewMark, Viewport,
 };
 use serde_json::{Map, Value as Json, json};
 
@@ -256,6 +256,43 @@ pub const OPERATIONS: &[Operation] = &[
                 "true_north_up",
                 Flag,
                 "Whether true north is up the sheet for a plan, rather than the way it is drawn.",
+            ),
+            (
+                "color_scheme",
+                Text,
+                "The name of one to colour the rooms or areas of a plan by, or \"\" for none.",
+            ),
+        ],
+    },
+    Operation {
+        name: "set_color_scheme",
+        about: "Adds a way of colouring rooms or areas by one of their parameters, or changes the \
+                one of that name. set_view has a plan use it.",
+        required: &[("name", Text, "")],
+        optional: &[
+            (
+                "areas",
+                Text,
+                "The area scheme that it is for, such as Gross Building. For rooms if left out.",
+            ),
+            (
+                "by",
+                Text,
+                "The parameter, such as Department or Area. Name if left out.",
+            ),
+            (
+                "ranges",
+                Flag,
+                "Whether each row is for a range, from its value as far as that of the next.",
+            ),
+            ("title", Text, "What its key has over it."),
+            (
+                "rows",
+                Anything,
+                "A list of objects with value (text, or a number in mm, m² or m³; null for none, \
+                 or for where the first range starts), and if wanted color (such as \"#A65844\"), \
+                 pattern (such as Diagonal) and hidden. If left out when adding one, values in \
+                 use get rows, or usual ranges do. Values without a row still get a colour.",
             ),
         ],
     },
@@ -580,6 +617,102 @@ fn own(doc: &Document, of: Listed) -> Map<String, Json> {
 fn corners(a: &Args<'_>, key: &str) -> Result<[Point2; 2], Problem> {
     let points = <[Point2; 2]>::try_from(a.points(key)?);
     Ok(points.map_err(|_| format!("{key:?} needs two points"))?)
+}
+
+fn color_scheme(doc: &Document, name: &str) -> Option<ElementId> {
+    let is_it = |id: &ElementId| doc.name(*id).is_ok_and(|n| n.eq_ignore_ascii_case(name));
+    doc.color_schemes().into_iter().find(is_it)
+}
+
+fn set_color_scheme(
+    t: &mut Transaction<'_>,
+    names: &Names,
+    a: &Args<'_>,
+) -> Result<ElementId, Problem> {
+    let name = a.text("name")?.trim();
+    let there = color_scheme(t, name);
+    let mut scheme = match there {
+        Some(id) => t.color_scheme(id)?.clone(),
+        None => ColorScheme {
+            name: name.into(),
+            title: String::new(),
+            areas: None,
+            by: BuiltIn::Name.into(),
+            ranges: false,
+            rows: vec![],
+        },
+    };
+    let before = scheme.clone();
+    if let Some(of) = a.optional("areas")? {
+        let mut all = t.area_schemes().into_iter();
+        let found = all.find(|id| t.name(*id).is_ok_and(|n| n.eq_ignore_ascii_case(of)));
+        scheme.areas = Some(found.ok_or_else(|| format!("there is no area scheme {of:?}"))?);
+    }
+    let parameters = t.coloring_parameters(scheme.areas);
+    if let Some(by) = a.optional("by")? {
+        let found = parameters.iter().find(|p| p.1.eq_ignore_ascii_case(by));
+        let found = found.ok_or_else(|| {
+            let all: Vec<_> = parameters.iter().map(|p| p.1.as_str()).collect();
+            format!(
+                "they have no parameter {by:?}. These can be used: {}",
+                all.join(", ")
+            )
+        })?;
+        scheme.by = found.0;
+    }
+    if a.get("ranges").is_some() {
+        scheme.ranges = a.flag("ranges")?;
+    }
+    if let Some(title) = a.optional("title")? {
+        scheme.title = title.trim().into();
+    }
+    if let Some(rows) = a.get("rows") {
+        let kind = parameters.iter().find(|p| p.0 == scheme.by).map(|p| p.2);
+        let kind = kind.ok_or("they do not have that parameter")?;
+        let rows = rows.as_array().ok_or("\"rows\" must be a list")?;
+        scheme.rows.clear();
+        for (i, row) in rows.iter().enumerate() {
+            let row = row
+                .as_object()
+                .ok_or("each of \"rows\" must be an object")?;
+            let row = Args::new(row);
+            row.check(|key| ["value", "color", "pattern", "hidden"].contains(&key))?;
+            let value = match row.get("value") {
+                None | Some(Json::Null) => None,
+                Some(_) => Some(value_of(t, names, &row, (kind, ParameterGroup::Other))?),
+            };
+            let color = match row.optional("color")? {
+                Some(typed) => Color::read_hex(typed)
+                    .ok_or_else(|| format!("{typed:?} is not a colour such as \"#A65844\""))?,
+                None => Color::nth(i),
+            };
+            let mut new = ColorRow::new(value, color);
+            if let Some(name) = row.optional("pattern")? {
+                let found = t.hatch_named(name);
+                new.hatch = found.ok_or_else(|| format!("there is no pattern {name:?}"))?;
+            }
+            if row.get("hidden").is_some() {
+                new.hidden = row.flag("hidden")?;
+            }
+            scheme.rows.push(new);
+        }
+    } else if there.is_none()
+        || (scheme.areas, scheme.by, scheme.ranges) != (before.areas, before.by, before.ranges)
+    {
+        scheme.rows.clear();
+        let model = BuildingModel::new(t);
+        match scheme.ranges {
+            true => t.usual_ranges(&mut scheme, &model),
+            false => t.add_values(&mut scheme, &model),
+        }
+    }
+    match there {
+        Some(id) => {
+            t.set_color_scheme(id, scheme)?;
+            Ok(id)
+        }
+        None => Ok(t.add_color_scheme(scheme)?),
+    }
 }
 
 /// Every corner of what two opposite ones, or three or more, stand for.
@@ -921,8 +1054,24 @@ pub fn run(
                 settings.to_north = a.flag("true_north_up")?;
                 t.set_view_settings(view, settings)?;
             }
+            if let Some(name) = a.optional("color_scheme")? {
+                let scheme = match name.trim() {
+                    "" => None,
+                    name => Some(color_scheme(t, name).ok_or_else(|| {
+                        let all = t.color_schemes().into_iter();
+                        let all: Vec<_> = all.filter_map(|id| t.name(id).ok()).collect();
+                        let all = match all.is_empty() {
+                            true => "none yet".into(),
+                            false => all.join(", "),
+                        };
+                        format!("there is no colour scheme {name:?}. There are: {all}")
+                    })?),
+                };
+                t.set_view_scheme(view, scheme)?;
+            }
             Ok(vec![])
         }
+        "set_color_scheme" => one(set_color_scheme(t, names, a)?),
         "create_text" => {
             let mut note = Note::new(a.point("at")?, a.text("text")?.trim());
             if a.get("width").is_some() {
@@ -1205,6 +1354,9 @@ pub fn views(project: &mut Project) -> Outcome {
         out.insert("name".into(), json!(name(id)));
         out.insert("level".into(), json!(name(kind.level())));
         out.insert("scale".into(), json!(doc.view_scale(id).ok()));
+        if let Some(scheme) = doc.view_scheme(id) {
+            out.insert("color_scheme".into(), json!(name(scheme)));
+        }
         if let Some([low, high]) = doc.crop(id) {
             let shape = doc.crop_shape(id).cloned();
             let shape = shape.unwrap_or_else(|| vec![low, high]);
@@ -1311,10 +1463,25 @@ pub fn views(project: &mut Project) -> Outcome {
     let (x, y) = (reach(|p| p.x), reach(|p| p.y));
     let walls =
         (!ends.is_empty()).then(|| json!([at(Point2::new(x.0, y.0)), at(Point2::new(x.1, y.1))]));
+    let schemes = doc.color_schemes().into_iter().filter_map(|id| {
+        let scheme = doc.color_scheme(id).ok()?;
+        let by = doc.coloring_parameters(scheme.areas).into_iter();
+        let by = by.filter(|p| p.0 == scheme.by).map(|p| p.1).next();
+        let rows = scheme.rows.iter().enumerate().map(|(i, row)| {
+            json!({"for": doc.row_says(scheme, i), "color": row.color.hex(),
+                   "pattern": doc.hatch_name(row.hatch), "hidden": row.hidden})
+        });
+        Some(
+            json!({"name": scheme.name, "areas": scheme.areas.map(name), "by": by,
+                    "ranges": scheme.ranges, "title": scheme.title,
+                    "rows": rows.collect::<Vec<_>>()}),
+        )
+    });
     let blocks = doc.project().title_blocks.into_iter().map(|b| b.name);
     Ok(json!({
         "walls_reach": walls,
         "plans": plans.collect::<Vec<_>>(),
+        "color_schemes": schemes.collect::<Vec<_>>(),
         "sections": sections.collect::<Vec<_>>(),
         "elevations": elevations.collect::<Vec<_>>(),
         "drafting_views": drafting.collect::<Vec<_>>(),

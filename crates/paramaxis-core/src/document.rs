@@ -801,6 +801,7 @@ impl Document {
             Record::Global(g) => Ok(&g.name),
             Record::Schedule(s) => Ok(&s.name),
             Record::AreaScheme(name) => Ok(name),
+            Record::ColorScheme(scheme) => Ok(&scheme.name),
             Record::Template(template) => Ok(&template.name),
             Record::Filter(filter) => Ok(&filter.name),
             Record::Sheet(sheet) => Ok(&sheet.number),
@@ -1075,7 +1076,12 @@ impl Document {
         for room in rooms {
             let column = crate::Column::Parameter(parameter);
             let value = self.schedule_value(&[room.id], column, false, model);
-            match groups.iter_mut().find(|(v, _)| *v == value) {
+            let alike = |v: &Option<Value>| {
+                // What reads the same is not told apart.
+                let says = |v: &Option<Value>| v.as_ref().map(|v| self.in_words(v));
+                *v == value || says(v).unwrap_or_default() == says(&value).unwrap_or_default()
+            };
+            match groups.iter_mut().find(|(v, _)| alike(v)) {
                 Some((_, ids)) => ids.push(room.id),
                 None => groups.push((value, vec![room.id])),
             }
@@ -3089,10 +3095,12 @@ impl Document {
                 s.style.graphics.forget(|id| deleted.contains(&id));
             }
             Record::Schedule(s) => s.forget(|id| deleted.contains(&id)),
+            Record::ColorScheme(s) => s.forget(|id| deleted.contains(&id)),
             Record::View(view) => {
                 let gone =
                     |p: &ParameterId| matches!(p, ParameterId::User(id) if deleted.contains(id));
                 view.color_by = view.color_by.filter(|p| !gone(p));
+                view.color_scheme = view.color_scheme.filter(|s| !deleted.contains(s));
                 view.hidden_elements.retain(|id| !deleted.contains(id));
                 crate::linework::forget(&mut view.linework, |id| deleted.contains(id));
                 // It goes on as a view in its own right.
@@ -3468,6 +3476,7 @@ impl Record {
                 ];
                 needs.into_iter().flatten().any(|id| ids.contains(&id))
             }
+            Self::ColorScheme(scheme) => scheme.needs(|id| ids.contains(&id)),
             Self::DesignOption(option) => ids.contains(&option.set),
             Self::Circuit(circuit) => ids.contains(&circuit.panel),
             Self::Upright(u) => u.section().is_some_and(|id| ids.contains(&id)),

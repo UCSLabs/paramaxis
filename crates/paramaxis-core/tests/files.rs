@@ -1077,6 +1077,21 @@ fn everything() -> (Project, ElementId) {
             t.set_view_template(plan, Some(template))?;
             t.set_hidden(plan, &[wall].into(), true)?;
             t.set_view_color(plan, Some(BuiltIn::Number.into()))?;
+            let own = Pattern::plain("Scheme", 20.0, 0.1 + 0.2, None);
+            let mut row = ColorRow::new(None, Color::nth(3));
+            (row.hatch, row.hidden) = (Hatch::Own(t.add_pattern(own)?), true);
+            let of = t.create_area_scheme("Coloured")?;
+            let start = Some(Value::Area(1.0e7 / 3.0));
+            let scheme = t.add_color_scheme(ColorScheme {
+                name: "Sizes".into(),
+                title: "Sizes of areas".into(),
+                areas: Some(of),
+                by: BuiltIn::Area.into(),
+                ranges: true,
+                rows: vec![row, ColorRow::new(start, Color::nth(4))],
+            })?;
+            let areas = t.create_area_plan(l1, of, &[])?;
+            t.set_view_scheme(areas, Some(scheme))?;
             let arc = Line2::arc(corner(0.0, 9000.0), corner(3000.0, 9000.0), 0.25);
             let up = WallExtent::Up(2500.0);
             t.create_wall(&WallPlacement::new(t.default_wall_type(), l1, arc, up))?;
@@ -2705,12 +2720,19 @@ fn files_saved_by_format_169_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_170_still_open() {
+    let doc = Document::from_file(include_str!("data/format-170.paramaxis")).unwrap();
+    assert!(doc.color_schemes().is_empty());
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_170_still_open() {
-    assert_eq!(FORMAT_VERSION, 170);
-    let text = include_str!("data/format-170.paramaxis");
+fn files_saved_by_format_171_still_open() {
+    assert_eq!(FORMAT_VERSION, 171);
+    let text = include_str!("data/format-171.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

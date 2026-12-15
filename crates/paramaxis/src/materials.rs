@@ -93,21 +93,6 @@ impl fmt::Display for Named {
     }
 }
 
-fn hex(c: Tint) -> String {
-    format!("#{:02X}{:02X}{:02X}", c.r, c.g, c.b)
-}
-
-/// Reads a colour as it is written on the web.
-fn read_hex(typed: &str) -> Option<Tint> {
-    let digits = typed.trim().trim_start_matches('#');
-    let all = digits.len() == 6 && digits.chars().all(|c| c.is_ascii_hexdigit());
-    let whole = all
-        .then(|| u32::from_str_radix(digits, 16).ok())
-        .flatten()?;
-    let [_, r, g, b] = whole.to_be_bytes();
-    Some(Tint { r, g, b })
-}
-
 impl Draft {
     pub fn new(doc: &Document, chosen: Option<ElementId>) -> Self {
         let there = chosen.filter(|id| doc.material(*id).is_ok());
@@ -121,7 +106,7 @@ impl Draft {
         self.typed = match id.and_then(|id| doc.material(id).ok()) {
             Some(m) => [
                 m.name.clone(),
-                hex(m.coat.color),
+                m.coat.color.hex(),
                 m.description.clone(),
                 m.manufacturer.clone(),
                 m.keynote.clone(),
@@ -166,7 +151,7 @@ impl App {
             return true;
         };
         let [name, color, description, manufacturer, keynote] = draft.typed.clone();
-        let Some(color) = read_hex(&color) else {
+        let Some(color) = Tint::read_hex(&color) else {
             let why = "A colour is six digits, such as #A65844.";
             self.review.materials.problem = Some(why.into());
             return false;
@@ -224,7 +209,7 @@ impl App {
                 self.keep_material();
             }
             Message::Tint(color) => {
-                self.review.materials.typed[Field::Color as usize] = hex(color);
+                self.review.materials.typed[Field::Color as usize] = color.hex();
                 self.keep_material();
             }
             Message::Texture(texture) => self.change_coat(|coat| coat.set_texture(texture)),
@@ -292,7 +277,7 @@ impl App {
     }
 }
 
-fn patch<'a>(tint: Tint, size: f32) -> Element<'a, Message> {
+pub fn patch<'a, Message: 'a>(tint: Tint, size: f32) -> Element<'a, Message> {
     let fill = Color::from_rgb8(tint.r, tint.g, tint.b);
     container(space())
         .width(size)
@@ -512,10 +497,10 @@ mod tests {
             g: 88,
             b: 68,
         };
-        assert_eq!(hex(brick), "#A65844");
-        assert_eq!(read_hex(" a65844 "), Some(brick));
+        assert_eq!(brick.hex(), "#A65844");
+        assert_eq!(Tint::read_hex(" a65844 "), Some(brick));
         for wrong in ["", "red", "#12345", "#1234567", "+12345"] {
-            assert_eq!(read_hex(wrong), None, "{wrong}");
+            assert_eq!(Tint::read_hex(wrong), None, "{wrong}");
         }
     }
 }

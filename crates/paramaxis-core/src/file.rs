@@ -117,9 +117,9 @@ use crate::{
 /// parameters are for, and 148 headings and order of global parameters, and
 /// those that say how long something is, and 149 diameters, lengths of arcs,
 /// coordinates and slopes, 150 numbers of steps, 151 tags of materials,
-/// 152 how types of dimension look, 153 tags that are turned, 154 which way floors span, 155 where the lines of tags bend and end, 156 tags about several things, 157 layers that wrap, 158 room lines that follow walls, 159 materials of doors, windows, structure and parts of families, 160 more designs of door and window, and the sizes of their frames, 161 lines for plans in families, 162 eaves cut square and returns at the ends of fascias, 163 the gaps at the ends of beams, 164 what is written with groups, 165 angles, curves and places on elevations and sections, 166 symbols, scale bars and writing in families, 167 parameters of views, sheets and schedules, 168 sheets that are upright or as large as their title block, 169 survey points and plans with true north up the sheet, and 170 crops of other shapes.
+/// 152 how types of dimension look, 153 tags that are turned, 154 which way floors span, 155 where the lines of tags bend and end, 156 tags about several things, 157 layers that wrap, 158 room lines that follow walls, 159 materials of doors, windows, structure and parts of families, 160 more designs of door and window, and the sizes of their frames, 161 lines for plans in families, 162 eaves cut square and returns at the ends of fascias, 163 the gaps at the ends of beams, 164 what is written with groups, 165 angles, curves and places on elevations and sections, 166 symbols, scale bars and writing in families, 167 parameters of views, sheets and schedules, 168 sheets that are upright or as large as their title block, 169 survey points and plans with true north up the sheet, 170 crops of other shapes, and 171 colour schemes.
 /// Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 170;
+pub const FORMAT_VERSION: u32 = 171;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -755,6 +755,12 @@ impl Document {
                     if let Some(ParameterId::User(id)) = view.color_by {
                         self.user_parameter(id)?;
                     }
+                    if let Some(id) = view.color_scheme
+                        && self.color_scheme(id)?.areas != view.kind.scheme()
+                    {
+                        let why = "a plan has a colour scheme of another kind";
+                        return Err(Error::InvalidValue(why.into()));
+                    }
                     if let Some(name) = &view.name {
                         check_name(name)?;
                     }
@@ -846,6 +852,10 @@ impl Document {
                     unique("filter".into(), &filter.name)?;
                 }
                 Record::AreaScheme(name) => unique("area scheme".into(), name)?,
+                Record::ColorScheme(scheme) => {
+                    self.check_color_scheme(scheme)?;
+                    unique("colour scheme".into(), &scheme.name)?;
+                }
                 Record::Material(m) => {
                     self.check_hatch(m.coat.hatch)?;
                     self.check_hatch(m.coat.face)?;

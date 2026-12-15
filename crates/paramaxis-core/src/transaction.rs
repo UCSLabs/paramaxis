@@ -405,6 +405,10 @@ impl<'a> Transaction<'a> {
                 self.check_unique(name, Some(id), |r| matches!(r, Record::AreaScheme(_)))?;
                 *current = name.into();
             }
+            Record::ColorScheme(scheme) => {
+                self.check_unique(name, Some(id), |r| matches!(r, Record::ColorScheme(_)))?;
+                scheme.name = name.into();
+            }
             Record::GroupKind(current) => {
                 self.check_unique(name, Some(id), |r| matches!(r, Record::GroupKind(_)))?;
                 *current = name.into();
@@ -975,7 +979,7 @@ impl<'a> Transaction<'a> {
         if let Some(ParameterId::User(id)) = by {
             self.user_parameter(id)?;
         }
-        self.update_view(view, |v| v.color_by = by)
+        self.update_view(view, |v| (v.color_by, v.color_scheme) = (by, None))
     }
 
     pub(crate) fn next_room_number(&self, areas: bool) -> String {

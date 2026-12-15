@@ -12,11 +12,11 @@ use iced::{
     mouse,
 };
 use paramaxis_core::{
-    Annotation, BuildingModel, CLOUD_SLICE, Category, CategoryKind, ComponentShape, Dashes,
-    DetailLevel, DimensionShape, Document, Drawn, EdgeLine, EdgeView, ElementId, Enclosure,
-    GridName, Hatch, ImportedPath, ImportedText, Laid, Lettering, Line2, Loop, NoteShape, PasteOn,
-    Patterns, Pens, Place, Placed, PlacedDrawing, Point2, Reference, RoomShape, RoomSpace, Side,
-    Sizes, TagEnd, TagLine, ViewKind, VisualStyle, WallShape,
+    Annotation, BuildingModel, CLOUD_SLICE, Category, CategoryKind, ColorFill, ColorKey,
+    ComponentShape, Dashes, DetailLevel, DimensionShape, Document, Drawn, EdgeLine, EdgeView,
+    ElementId, Enclosure, GridName, Hatch, ImportedPath, ImportedText, Laid, Lettering, Line2,
+    Loop, NoteShape, PasteOn, Patterns, Pens, Place, Placed, PlacedDrawing, Point2, Reference,
+    RoomShape, RoomSpace, Side, Sizes, TagEnd, TagLine, ViewKind, VisualStyle, WallShape,
 };
 use paramaxis_tools::{
     CEILING_CUT, CUT_HEIGHT, Gauge, HoleTool, LayerShape, LineKind, LineTool, ModifyTool,
@@ -325,7 +325,7 @@ pub struct Plan {
     id: ElementId,
     /// Colours for rooms or areas, by number, and what each stands for.
     colors: BTreeMap<ElementId, usize>,
-    legend: Vec<String>,
+    key: ColorKey,
     marks: Vec<(ElementId, Mark)>,
     /// Colours of the systems that runs are in.
     tints: HashMap<ElementId, Color>,
@@ -410,7 +410,7 @@ impl Plan {
             kind: doc.view_kind(view).ok()?,
             id: view,
             colors: BTreeMap::new(),
-            legend: vec![],
+            key: ColorKey::default(),
             marks: vec![],
             tints: HashMap::new(),
             wires: vec![],
@@ -803,19 +803,10 @@ impl Plan {
             // Floors would only be mistaken for boundaries.
             self.slabs.clear();
         }
-        let groups = doc.color_groups_of(self.id, self.rooms.iter(), model);
-        self.colors = (groups.iter().enumerate())
-            .flat_map(|(i, (_, ids))| ids.iter().map(move |id| (*id, i)))
+        self.key = doc.color_key(self.id, self.rooms.iter(), model);
+        self.colors = (self.key.fills.iter().enumerate())
+            .flat_map(|(i, fill)| fill.ids.iter().map(move |id| (*id, i)))
             .collect();
-        let names = groups.iter().map(|(value, _)| {
-            let shown = crate::properties::shown(doc, value.as_ref());
-            if shown.is_empty() {
-                "(none)".into()
-            } else {
-                shown
-            }
-        });
-        self.legend = names.collect();
     }
 
     /// Everything in sight.
@@ -1129,9 +1120,11 @@ impl Plan {
         let line = |l: Line2| on_paper(l, scale);
         let mut d = Drawing::on(Category::Rooms.name());
         for room in &self.rooms {
-            if let (Some(space), Some(i)) = (room.enclosure(), self.colors.get(&room.id)) {
+            if let Some((space, fill)) = self.fill_in(room) {
                 let loops = std::iter::once(&space.outline).chain(&space.islands);
-                d.fill(loops.map(|l| path(l)).collect(), fill_color(*i));
+                let loops: Vec<_> = loops.map(|l| path(l)).collect();
+                d.fill(loops.clone(), rgb(fill.color));
+                d.hatch(&loops, fill.hatch, &self.patterns, scale);
             }
         }
         d.layer = Category::ImportedDrawings.name();
@@ -1375,17 +1368,34 @@ impl Plan {
             d = d.within(&path(shape));
         }
         d.layer = "Legend";
-        if let Some((low, _)) = d.bounds().filter(|_| !self.legend.is_empty()) {
-            for (i, shown) in self.legend.iter().enumerate() {
-                let y = low.y - 8.0 - i as f64 * 5.0;
+        if let Some((low, _)) = d.bounds().filter(|_| !self.key.fills.is_empty()) {
+            let mut top = low.y - 8.0;
+            if !self.key.title.is_empty() {
+                d.text(p(low.x, top), TEXT * 1.2, &self.key.title, INK, Align::Left);
+                top -= 6.0;
+            }
+            for (i, fill) in self.key.fills.iter().enumerate() {
+                let y = top - i as f64 * 5.0;
                 let swatch = [(0.0, -1.7), (6.0, -1.7), (6.0, 1.7), (0.0, 1.7)];
                 let swatch = swatch.map(|(dx, dy)| p(low.x + dx, y + dy)).to_vec();
-                d.fill(vec![swatch.clone()], fill_color(i));
+                d.fill(vec![swatch.clone()], rgb(fill.color));
+                d.hatch(
+                    std::slice::from_ref(&swatch),
+                    fill.hatch,
+                    &self.patterns,
+                    scale,
+                );
                 d.outline(swatch, THIN, INK);
-                d.text(p(low.x + 8.0, y), TEXT, shown, INK, Align::Left);
+                d.text(p(low.x + 8.0, y), TEXT, &fill.says, INK, Align::Left);
             }
         }
         d
+    }
+
+    /// Where a room is and how it is filled, if it is.
+    fn fill_in<'a>(&'a self, room: &'a RoomShape) -> Option<(&'a Enclosure, &'a ColorFill)> {
+        let fill = self.key.fills.get(*self.colors.get(&room.id)?)?;
+        Some((room.enclosure()?, fill))
     }
 
     /// Forgets how it was drawn, as when its colours change.
@@ -3078,13 +3088,18 @@ impl canvas::Program<Message> for Canvas<'_> {
             let draw = |frame: &mut Frame, view: Transform| {
                 let size = frame.size();
                 for room in &self.plan.rooms {
-                    if let (Some(space), Some(i)) =
-                        (room.enclosure(), self.plan.colors.get(&room.id))
-                    {
-                        fill_region(frame, space, view, fill_color(*i));
+                    if let Some((space, fill)) = self.plan.fill_in(room) {
+                        fill_region(frame, space, view, rgb(fill.color));
                     }
                 }
                 let plan = self.plan;
+                let filled = plan.rooms.iter().filter_map(|room| plan.fill_in(room));
+                let filled = filled.filter(|(_, fill)| fill.hatch != Hatch::None);
+                let filled = filled.map(|(space, fill)| {
+                    let loops = std::iter::once(&space.outline).chain(&space.islands);
+                    (loops.cloned().collect(), fill.hatch)
+                });
+                draw_hatches(frame, filled, &plan.patterns, view, f64::from(plan.scale));
                 for (id, cloud) in &plan.clouds {
                     draw_cloud(frame, cloud, view, plan.ink(*id, SCAN).color());
                 }
@@ -3191,7 +3206,7 @@ impl canvas::Program<Message> for Canvas<'_> {
                     }
                 }
             }
-            draw_legend(frame, &self.plan.legend);
+            draw_key(frame, self.plan);
         });
 
         let mut overlay = Frame::new(renderer, size);
@@ -3798,35 +3813,50 @@ fn fill_region(frame: &mut Frame, region: &Enclosure, view: Transform, color: Co
     frame.fill(&path, tone(color));
 }
 
-/// A light colour for the nth of a set, as different as can be from the last.
-fn fill_color(n: usize) -> Color {
-    // Steps round the colour wheel by the golden ratio never land close together.
-    let hue = (0.08 + n as f32 * 0.618_034).fract() * 6.0;
-    let part = |shift: f32| {
-        let from_peak = ((hue + shift).rem_euclid(6.0) - 3.0).abs() - 1.0;
-        1.0 - 0.24 * (1.0 - from_peak.clamp(0.0, 1.0))
-    };
-    Color::from_rgb(part(0.0), part(4.0), part(2.0))
-}
-
 /// What the colours mean, in the bottom left corner.
-fn draw_legend(frame: &mut Frame, legend: &[String]) {
+fn draw_key(frame: &mut Frame, plan: &Plan) {
     const ROW: f32 = 18.0;
-    let bottom = frame.height() - 12.0;
-    for (i, shown) in legend.iter().enumerate() {
-        let y = bottom - (legend.len() - i) as f32 * ROW;
-        let swatch = Path::rectangle(Point::new(12.0, y), Size::new(22.0, 13.0));
-        frame.fill(&swatch, tone(fill_color(i)));
-        frame.stroke(&swatch, stroke(FAINT, 0.8));
+    /// How large a millimetre on paper is in it.
+    const PAPER: f64 = 3.7;
+    let (bottom, fills) = (frame.height() - 12.0, &plan.key.fills);
+    let write = |frame: &mut Frame, content: &str, x: f32, y: f32, size: f32| {
         frame.fill_text(Text {
-            content: shown.clone(),
-            position: Point::new(42.0, y + 6.5),
+            content: content.into(),
+            position: Point::new(x, y),
             color: tone(INK),
-            size: 12.0.into(),
+            size: size.into(),
             font: notes::font(Lettering::default()),
             align_y: alignment::Vertical::Center,
             ..Text::default()
         });
+    };
+    let top = bottom - fills.len() as f32 * ROW;
+    if !fills.is_empty() && !plan.key.title.is_empty() {
+        write(frame, &plan.key.title, 12.0, top - 9.0, 13.0);
+    }
+    let sizes = Sizes {
+        paper: PAPER,
+        real: PAPER / f64::from(plan.scale),
+    };
+    for (i, fill) in fills.iter().enumerate() {
+        let y = top + i as f32 * ROW;
+        let (w, h) = (22.0, 13.0);
+        let swatch = Path::rectangle(Point::new(12.0, y), Size::new(w, h));
+        frame.fill(&swatch, tone(rgb(fill.color)));
+        if plan.patterns.closest(fill.hatch, sizes) >= 2.5 {
+            let (w, h) = (f64::from(w), f64::from(h));
+            let outline = [p(0.0, 0.0), p(w, 0.0), p(w, h), p(0.0, h)];
+            let at = |q: Point2| Point::new(12.0 + q.x as f32, y + (h - q.y) as f32);
+            let path = Path::new(|path| {
+                for [a, b] in plan.patterns.lines(fill.hatch, &[&outline], sizes) {
+                    path.move_to(at(a));
+                    path.line_to(at(b));
+                }
+            });
+            frame.stroke(&path, stroke(HATCH, 0.5));
+        }
+        frame.stroke(&swatch, stroke(FAINT, 0.8));
+        write(frame, &fill.says, 42.0, y + 6.5, 12.0);
     }
 }
 

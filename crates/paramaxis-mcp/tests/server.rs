@@ -1394,3 +1394,52 @@ fn views_are_cropped_to_outlines() {
             .contains("two points or more")
     );
 }
+
+#[test]
+fn plans_are_coloured_by_schemes() {
+    let mut server = opened();
+    let before = call(&mut server, "list_views", json!({})).unwrap();
+    let plan = before["plans"][0]["view"].clone();
+    let rows = json!([{"value": null, "color": "#DDEEFF"},
+                      {"value": 20, "color": "#A65844", "pattern": "Diagonal"},
+                      {"value": 12.5, "hidden": true}]);
+    let all = json!([{"op": "set_color_scheme", "name": "Sizes", "by": "Area", "ranges": true,
+                      "title": "How large", "rows": rows},
+                     {"op": "set_color_scheme", "name": "Who", "by": "Department"},
+                     {"op": "set_view", "view": plan, "color_scheme": "sizes"}]);
+    edit(&mut server, all).unwrap();
+    let now = call(&mut server, "list_views", json!({})).unwrap();
+    assert_eq!(now["plans"][0]["color_scheme"], "Sizes");
+    let sizes = &now["color_schemes"][0];
+    assert_eq!(
+        (&sizes["by"], &sizes["title"]),
+        (&json!("Area"), &json!("How large"))
+    );
+    assert_eq!(sizes["rows"][1]["for"], "12.5 m² to 20 m²");
+    assert_eq!(sizes["rows"][2]["color"], "#A65844");
+    for (change, why) in [
+        (
+            json!({"op": "set_view", "view": plan, "color_scheme": "Size"}),
+            "Sizes, Who",
+        ),
+        (
+            json!({"op": "set_color_scheme", "name": "Who", "ranges": true}),
+            "not a number",
+        ),
+        (
+            json!({"op": "set_color_scheme", "name": "Who", "by": "Colour"}),
+            "Department",
+        ),
+        (
+            json!({"op": "set_color_scheme", "name": "Who", "rows": [{"color": "red"}]}),
+            "not a colour",
+        ),
+    ] {
+        let said = edit(&mut server, json!([change])).unwrap_err();
+        assert!(said.contains(why), "{said}");
+    }
+    let none = json!([{"op": "set_view", "view": plan, "color_scheme": ""}]);
+    edit(&mut server, none).unwrap();
+    let now = call(&mut server, "list_views", json!({})).unwrap();
+    assert!(now["plans"][0].get("color_scheme").is_none());
+}

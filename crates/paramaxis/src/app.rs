@@ -1101,6 +1101,7 @@ impl App {
                         | review::Message::WorkPlane(crate::work_plane::Message::Help)
                         | review::Message::Sun(crate::sun::Message::Help)
                         | review::Message::Materials(crate::materials::Message::Help)
+                        | review::Message::ColorSchemes(crate::color_schemes::Message::Help)
                         | review::Message::Patterns(crate::patterns::Message::Help)
                         | review::Message::Detail(crate::detail_levels::Message::Help)
                         | review::Message::Bring(crate::bring::Message::Help)
@@ -6003,6 +6004,12 @@ impl App {
             M::ViewColor(view, by) => {
                 self.change("Colour Fill", |t| t.set_view_color(view, by));
             }
+            M::ViewScheme(view, scheme) => {
+                self.change("Colour Fill", |t| t.set_view_scheme(view, Some(scheme)));
+            }
+            M::ColorSchemes => {
+                self.run(Command::Review(review::Page::ColorSchemes));
+            }
             M::Done => {
                 self.apply_drafts();
                 self.stop_editing_type();
@@ -7380,6 +7387,11 @@ impl App {
                             open(i::TEMPLATE, "View templates…", review::Page::Templates),
                             press(i::THEME, "Dark theme", Some(Message::Theme)).active(self.dark),
                             open(i::SUNSHINE, "Sun settings…", review::Page::Sun),
+                            open(
+                                i::COLOR_SCHEMES,
+                                "Colour schemes…",
+                                review::Page::ColorSchemes,
+                            ),
                             open(i::SECTION_BOX, "Section box size…", review::Page::BoxSize),
                         ],
                     ),
@@ -8578,7 +8590,8 @@ impl App {
                     ))
                     .push(viewing::temporary(panel, self.is_temporary(panel)))
                     .push(press(i::FIT, "Zoom to fit", named(Command::Fit), false));
-                let color = self.doc.view_color(view).is_some();
+                let scheme = self.doc.view_scheme(view).is_some();
+                let color = scheme || self.doc.view_color(view).is_some();
                 bar =
                     bar.push(color.then(|| text("Rooms coloured").size(11).style(text::secondary)));
             }
@@ -15216,6 +15229,7 @@ mod tests {
             P::Parameters,
             P::Globals,
             P::Materials,
+            P::ColorSchemes,
             P::Patterns,
             P::Detail,
             P::Underlay,
@@ -16035,6 +16049,84 @@ mod tests {
         let groups = ui.0.doc.color_groups(view, &ui.0.model);
         assert_eq!(groups.len(), 1);
         assert_eq!(groups[0].0, Some(Value::Text("Area".into())));
+    }
+
+    #[test]
+    fn colour_schemes_are_made_and_used() {
+        use crate::color_schemes::{Field, Message as M};
+        use crate::drawing::Item;
+        use paramaxis_core::{Color as Tint, Hatch};
+        let (mut ui, _) = room();
+        ui.named(key::Named::Escape);
+        ui.0.run(Command::Select);
+        ui.act(|s| drop(s.click("Architecture").unwrap()));
+        ui.act(|s| drop(s.click("Fill every space").unwrap()));
+        let view = ui.0.front_plan().unwrap();
+        let send = |ui: &mut Ui, m| {
+            let _ =
+                ui.0.update(Message::Review(review::Message::ColorSchemes(m)));
+        };
+        ui.0.select(None);
+        ui.choose("Colour schemes…");
+        assert_eq!(ui.0.review.page, Some(review::Page::ColorSchemes));
+        ui.choose("New");
+        let id = ui.0.doc.color_schemes()[0];
+        let rows = |ui: &Ui| ui.0.doc.color_scheme(id).unwrap().rows.clone();
+        assert_eq!(rows(&ui).len(), 1, "{}", ui.0.status());
+        ui.centre_of("1 room");
+        send(&mut ui, M::Typed(Field::Title, "What for".into()));
+        send(&mut ui, M::Typed(Field::Color, "#ff8000".into()));
+        send(&mut ui, M::Hatch(Hatch::Crossed));
+        let first = rows(&ui)[0].clone();
+        assert_eq!(
+            (first.color.hex().as_str(), first.hatch),
+            ("#FF8000", Hatch::Crossed)
+        );
+        // A colour that is none stops nothing else from being seen to.
+        send(&mut ui, M::Typed(Field::Color, "orange".into()));
+        send(&mut ui, M::Close);
+        ui.centre_of("A colour is six digits, such as #A65844.");
+        send(&mut ui, M::Tint(Tint::read_hex("#FF8000").unwrap()));
+        send(&mut ui, M::Use(view, true));
+        assert_eq!(ui.0.doc.view_scheme(view), Some(id));
+
+        // The plan and its key are filled so on paper.
+        let drawn = ui.0.plans[&view].drawing();
+        let orange = iced::Color::from_rgb8(255, 128, 0);
+        let is_orange = |i: &&Item| matches!(i, Item::Fill { color, .. } if *color == orange);
+        assert_eq!(drawn.items.iter().filter(is_orange).count(), 2);
+        let says = |what: &str| {
+            let mut all = drawn.items.iter();
+            all.any(|i| matches!(i, Item::Text { text, .. } if text == what))
+        };
+        assert!(says("What for") && says("Room"));
+        assert!(drawn.items.iter().any(|i| matches!(i, Item::Hatch { .. })));
+
+        // By size, in ranges, with one added and one taken away.
+        send(&mut ui, M::By(BuiltIn::Area.into()));
+        send(&mut ui, M::Ranges(true));
+        assert_eq!(rows(&ui).len(), 1, "one size has no ranges");
+        for (typed, count) in [("10", 2), ("5 m²", 3), ("ten", 3), ("5", 3)] {
+            send(&mut ui, M::Added(typed.into()));
+            send(&mut ui, M::AddRange);
+            assert_eq!(rows(&ui).len(), count, "{typed}");
+        }
+        assert_eq!(rows(&ui)[1].value, Some(Value::Area(5.0e6)));
+        send(&mut ui, M::Row(1));
+        ui.centre_of("5 m² to 10 m²");
+        send(&mut ui, M::Typed(Field::Start, "7.5".into()));
+        send(&mut ui, M::Enter);
+        ui.centre_of("Less than 7.5 m²");
+        send(&mut ui, M::Row(0));
+        send(&mut ui, M::Remove);
+        ui.centre_of("Less than 10 m²");
+        // In a list, they are put in another order.
+        send(&mut ui, M::Duplicate);
+        assert_eq!(ui.0.doc.color_schemes().len(), 2);
+        send(&mut ui, M::Delete);
+        assert_eq!(ui.0.doc.color_schemes(), [id]);
+        send(&mut ui, M::Close);
+        assert!(ui.0.review.page.is_none());
     }
 
     #[test]

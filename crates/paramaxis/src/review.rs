@@ -60,6 +60,7 @@ pub enum Page {
     Parameters,
     Globals,
     Materials,
+    ColorSchemes,
     /// The project's own patterns.
     Patterns,
     /// How much plans show at each scale.
@@ -122,6 +123,7 @@ pub struct Review {
     pub pasting: crate::pasting::Draft,
     pub templates: crate::templates::Draft,
     pub materials: crate::materials::Draft,
+    pub colors: crate::color_schemes::Draft,
     pub patterns: crate::patterns::Draft,
     pub detail: crate::detail_levels::Draft,
     pub bring: crate::bring::Draft,
@@ -147,6 +149,7 @@ pub enum Message {
     WorkPlane(crate::work_plane::Message),
     Sun(crate::sun::Message),
     Materials(crate::materials::Message),
+    ColorSchemes(crate::color_schemes::Message),
     Patterns(crate::patterns::Message),
     Detail(crate::detail_levels::Message),
     Bring(crate::bring::Message),
@@ -1166,6 +1169,7 @@ impl Review {
             pasting: Default::default(),
             templates: Default::default(),
             materials: Default::default(),
+            colors: Default::default(),
             patterns: Default::default(),
             detail: Default::default(),
             bring: Default::default(),
@@ -1199,6 +1203,9 @@ impl Review {
             Page::Browsing => crate::browsing::view(doc, &self.browsing).map(Message::Browsing),
             Page::WorkPlane => crate::work_plane::view(doc, &self.plane).map(Message::WorkPlane),
             Page::Sun => crate::sun::view(doc, &self.sun).map(Message::Sun),
+            Page::ColorSchemes => {
+                crate::color_schemes::view(doc, &self.colors).map(Message::ColorSchemes)
+            }
             Page::Materials => crate::materials::view(doc, &self.materials).map(Message::Materials),
             Page::Patterns => crate::patterns::view(doc, &self.patterns).map(Message::Patterns),
             Page::Detail => crate::detail_levels::view(&self.detail).map(Message::Detail),
@@ -1240,6 +1247,7 @@ impl Review {
             Page::WorkPlane => (560.0, 290.0),
             Page::Sun => (640.0, 500.0),
             Page::Materials => (760.0, 560.0),
+            Page::ColorSchemes => (860.0, 560.0),
             Page::Patterns => (700.0, 500.0),
             Page::Detail => (560.0, 380.0),
             Page::Bring => (480.0, 480.0),

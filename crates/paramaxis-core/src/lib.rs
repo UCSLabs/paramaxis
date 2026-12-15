@@ -15,6 +15,7 @@ mod category;
 mod check;
 mod clip_file;
 mod cloud;
+mod color_scheme;
 mod concrete;
 mod copy_views;
 mod crop_shape;
@@ -136,6 +137,7 @@ pub use check::{Clash, Fault};
 pub use cloud::{
     CLOUD_FILES, CLOUD_SLICE, CloudBuilder, MOST_POINTS, PlacedCloud, PointCloud, is_cloud,
 };
+pub use color_scheme::{ColorFill, ColorKey, ColorRow, ColorScheme};
 pub use concrete::{ConcreteGrade, ConcreteUse};
 pub use copy_views::SheetCopy;
 pub use crop_shape::{MOST_CROP_CORNERS, box_of, stretched};
