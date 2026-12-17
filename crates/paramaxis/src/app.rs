@@ -1107,6 +1107,7 @@ impl App {
                         | review::Message::Bring(crate::bring::Message::Help)
                         | review::Message::Standards(crate::standards::Message::Help)
                         | review::Message::Measuring(crate::measuring::Message::Help)
+                        | review::Message::Cad(crate::cad_setups::Message::Help)
                         | review::Message::Tags(crate::tag_all::Message::Help)
                         | review::Message::Parameters(crate::project_parameters::Message::Help)
                         | review::Message::Globals(crate::global_parameters::Message::Help)
@@ -2583,7 +2584,9 @@ impl App {
             M::Cad(format) => {
                 let name = format!("{} {}", sheet.number, sheet.name);
                 let drawing = sheet::drawing(&self.doc, &self.model, &self.scene, id);
-                return exchange::save_cad(name, &drawing, 1.0, format).map(Message::Exported);
+                let setup = self.doc.cad_setup();
+                return exchange::save_cad(name, &drawing, 1.0, format, &setup)
+                    .map(Message::Exported);
             }
             M::Print => return self.open_print(),
         }
@@ -7214,13 +7217,18 @@ impl App {
                     vec![
                         exchange(
                             i::PLAN,
-                            "Plan to DWG…",
-                            exchange::Message::ExportPlan(CadFormat::Dwg),
+                            "View to DWG…",
+                            exchange::Message::ExportView(CadFormat::Dwg),
                         ),
                         exchange(
                             i::PLAN,
-                            "Plan to DXF…",
-                            exchange::Message::ExportPlan(CadFormat::Dxf),
+                            "View to DXF…",
+                            exchange::Message::ExportView(CadFormat::Dxf),
+                        ),
+                        B::new(
+                            i::LAYERS,
+                            "DWG/DXF setups…",
+                            Some(Message::Run(Command::Review(review::Page::CadSetups))),
                         ),
                         B::new(
                             i::GROUP,
@@ -8369,14 +8377,19 @@ impl App {
             item("Export IFC…", "", Message::Exchange(X::ExportIfc)),
             item("Export gbXML…", "", Message::Exchange(X::ExportGbxml)),
             item(
-                "Export plan to DWG…",
+                "Export view to DWG…",
                 "",
-                Message::Exchange(X::ExportPlan(CadFormat::Dwg)),
+                Message::Exchange(X::ExportView(CadFormat::Dwg)),
             ),
             item(
-                "Export plan to DXF…",
+                "Export view to DXF…",
                 "",
-                Message::Exchange(X::ExportPlan(CadFormat::Dxf)),
+                Message::Exchange(X::ExportView(CadFormat::Dxf)),
+            ),
+            item(
+                "DWG/DXF export setups…",
+                "",
+                Message::Run(Command::Review(review::Page::CadSetups)),
             ),
             item(
                 "Save picture of 3D view…",
@@ -12631,7 +12644,7 @@ mod tests {
         let outlines = drawn.items.iter().zip(drawn.layers());
         let mut seen = 0;
         for (item, layer) in outlines {
-            if let (Item::Line { points, .. }, "Outlines") = (item, layer) {
+            if let (Item::Line { points, .. }, "Outlines" | "Walls") = (item, layer) {
                 for w in points.windows(2) {
                     seen += 1;
                     let middle = Point2::new((w[0].x + w[1].x) / 2.0, (w[0].y + w[1].y) / 2.0);
@@ -17673,6 +17686,127 @@ mod tests {
         let outlines = ui.0.model.walls().values().flat_map(|w| w.outline());
         let real: Vec<f64> = outlines.map(|p| p.x).collect();
         assert!((wide(&xs) - wide(&real)).abs() < 0.01);
+    }
+
+    #[test]
+    fn views_go_to_cad_files_with_dimensions_on_layers_of_ones_own() {
+        use paramaxis_core::{CadColors, CadSetup, CadUnit, Part, Point2, Reference};
+        use paramaxis_exchange::{CadFormat, read_cad, write_cad_with};
+        let (mut ui, _) = room();
+        let walls = ui.0.model.walls();
+        let upright = walls.iter().filter(|(_, w)| {
+            let line = w.geometry.location_line;
+            (line.start.x - line.end.x).abs() < 1.0
+        });
+        let pair: Vec<_> = upright
+            .map(|(id, _)| Reference {
+                element: *id,
+                part: Part::Centre,
+            })
+            .collect();
+        let view = ui.0.front_plan().unwrap();
+        ui.0.change("Dimension", |t| {
+            t.create_dimension(view, pair, Point2::new(0.0, 500.0))
+                .map(drop)
+        });
+        let drawing = ui.0.plans[&view].drawing();
+        assert_eq!(drawing.dimensions.len(), 1, "{}", ui.0.status());
+        let length = drawing.dimensions[0].length;
+
+        // Dimensions are whole, on the layers that a setup says.
+        let mut setup = CadSetup::aia("AIA");
+        (setup.colors, setup.unit) = (CadColors::Index, CadUnit::Metre);
+        let file = exchange::cad_file(&drawing, &setup);
+        assert_eq!(file.dimensions.len(), 1);
+        assert_eq!(file.dimensions[0].layer, "A-ANNO-DIMS");
+        assert!(file.parts.iter().filter(|p| p.is_some()).count() > 3);
+        assert!(file.items.iter().any(|i| i.layer == "A-WALL"));
+        assert!(!file.items.iter().any(|i| i.layer == "Walls"));
+        let options = exchange::cad_options(&setup);
+        for format in [CadFormat::Dxf, CadFormat::Dwg] {
+            let bytes = write_cad_with(&file, 100.0, format, &options).unwrap();
+            let back = read_cad(bytes.clone(), "Plan").unwrap().drawing;
+            assert!(
+                back.layers.iter().any(|l| l == "A-ANNO-DIMS"),
+                "{:?}",
+                back.layers
+            );
+            // What the dimension says, from the picture of it in the file.
+            let said = back.texts.iter().map(|t| t.text.clone());
+            let said: Vec<_> = said.collect();
+            let text = drawing.dimensions[0].text.clone();
+            assert!(said.contains(&text), "{said:?} {text}");
+            if format == CadFormat::Dxf {
+                let dxf = String::from_utf8_lossy(&bytes);
+                assert!(dxf.contains("DIMENSION") && dxf.contains("*D1"));
+                assert!(dxf.contains("Paramaxis"));
+                // In metres, which the measurement is.
+                let lines: Vec<_> = dxf.lines().map(str::trim).collect();
+                let after = lines.iter().position(|l| *l == "DIMENSION").unwrap();
+                let at = lines[after..].windows(2).find(|w| w[0] == "42").unwrap();
+                let measured: f64 = at[1].parse().unwrap();
+                assert!(
+                    (measured - length / 1000.0).abs() < 1e-6,
+                    "{measured} {length}"
+                );
+            }
+        }
+
+        // An elevation in front goes out instead of the plan.
+        let south = Panel::Elevation(crate::elevation::Source::Facing(Facing::South));
+        ui.0.open_view(south);
+        ui.0.last_view = Some(south);
+        let (panel, drawing, scale) = ui.0.view_to_export().unwrap();
+        assert_eq!(panel, south);
+        assert_eq!(scale, 100.0);
+        assert!(drawing.items.len() > 4);
+        let file = exchange::cad_file(&drawing, &CadSetup::usual());
+        let layers: BTreeSet<_> = file.items.iter().map(|i| i.layer.clone()).collect();
+        assert!(layers.contains("Walls"), "{layers:?}");
+        let options = exchange::cad_options(&CadSetup::usual());
+        assert!(write_cad_with(&file, scale, CadFormat::Dwg, &options).is_ok());
+    }
+
+    #[test]
+    fn cad_setups_are_made_and_changed_in_their_dialog() {
+        let mut ui = Ui::new();
+        let send = |ui: &mut Ui, m| {
+            let _ = ui.0.update(Message::Review(review::Message::Cad(m)));
+        };
+        ui.0.run(Command::Review(review::Page::CadSetups));
+        ui.centre_of("DWG and DXF Export Setups");
+        ui.choose("New with AIA layers");
+        assert_eq!(ui.0.doc.chosen_cad_setup().as_deref(), Some("AIA layers"));
+        assert_eq!(ui.0.doc.cad_setup().layer("Doors"), "A-DOOR");
+        ui.enter("CAD layer Walls", "MY-WALLS");
+        ui.enter("CAD colour Walls", "3");
+        let setup = ui.0.doc.cad_setup();
+        assert_eq!(
+            (setup.layer("Walls"), setup.color("Walls")),
+            ("MY-WALLS", Some(3))
+        );
+        ui.enter("CAD colour Walls", "300");
+        assert!(
+            ui.0.notice
+                .as_deref()
+                .is_some_and(|n| n.contains("1 to 255"))
+        );
+        assert_eq!(ui.0.doc.cad_setup().color("Walls"), Some(3));
+        send(&mut ui, crate::cad_setups::Message::Reset("Walls".into()));
+        assert_eq!(ui.0.doc.cad_setup().layer("Walls"), "Walls");
+        let unit = crate::cad_setups::Choice(paramaxis_core::CadUnit::Metre);
+        send(&mut ui, crate::cad_setups::Message::Unit(unit));
+        assert_eq!(ui.0.doc.cad_setup().unit, paramaxis_core::CadUnit::Metre);
+        ui.enter("CAD setup name", "Office");
+        assert_eq!(ui.0.doc.chosen_cad_setup().as_deref(), Some("Office"));
+        send(&mut ui, crate::cad_setups::Message::Duplicate);
+        assert_eq!(ui.0.doc.chosen_cad_setup().as_deref(), Some("Office copy"));
+        assert_eq!(ui.0.doc.cad_setups().len(), 2);
+        send(&mut ui, crate::cad_setups::Message::Delete);
+        assert_eq!(ui.0.doc.cad_setups().len(), 1);
+        assert_eq!(ui.0.doc.cad_setup().name, "Usual");
+        ui.choose("Close");
+        assert!(ui.0.review.page.is_none());
     }
 
     #[test]

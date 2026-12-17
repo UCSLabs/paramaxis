@@ -571,3 +571,48 @@ fn sheets_are_as_large_as_their_title_block() {
     has(&mut p, None);
     assert_eq!(p.doc.sheet(id).unwrap().shape, Wide);
 }
+
+#[test]
+fn cad_files_are_written_as_setups_with_names_say() {
+    use paramaxis_core::{CadLayer, CadSetup};
+    let mut doc = paramaxis_core::Document::new();
+    assert_eq!(doc.cad_setup().name, "Usual");
+    assert_eq!(doc.cad_setup().layer("Walls"), "Walls");
+    let aia = CadSetup::aia("Office");
+    doc.transact("Setup", |t| {
+        t.set_cad_setups(vec![aia.clone()], Some("Office".into()))
+    })
+    .unwrap();
+    assert_eq!(doc.cad_setup().layer("Walls"), "A-WALL");
+    assert_eq!(doc.cad_setup().layer("Survey"), "Survey");
+    // Names have to be there, and be different, and not the usual one's.
+    let wrong = [
+        (vec![aia.clone(), aia.clone()], None),
+        (vec![CadSetup::aia("Usual")], None),
+        (vec![CadSetup::aia(" ")], None),
+        (vec![aia.clone()], Some("Other".to_string())),
+    ];
+    for (setups, chosen) in wrong {
+        assert!(
+            doc.transact("Setup", |t| t.set_cad_setups(setups, chosen))
+                .is_err()
+        );
+    }
+    // So do layers, without what CAD programs do not allow.
+    for (name, color) in [("A/B", None), ("", None), ("Fine", Some(0))] {
+        let mut setup = aia.clone();
+        let layer = CadLayer {
+            name: name.into(),
+            color,
+        };
+        setup.layers.insert("Walls".into(), layer);
+        assert!(
+            doc.transact("Setup", |t| t.set_cad_setups(vec![setup], None))
+                .is_err()
+        );
+    }
+    doc.transact("Setup", |t| t.set_cad_setups(vec![aia], None))
+        .unwrap();
+    assert_eq!(doc.cad_setup().name, "Usual");
+    assert_eq!(doc.cad_setups().len(), 1);
+}

@@ -70,6 +70,8 @@ pub enum Page {
     Standards,
     /// How rooms are measured, and the ways of dividing up areas.
     Measuring,
+    /// Ways of writing DWG and DXF files.
+    CadSetups,
     /// Tagging everything that has no tag.
     Tags,
     Underlay,
@@ -130,6 +132,7 @@ pub struct Review {
     pub standards: crate::standards::Draft,
     pub underlay: crate::underlay::Draft,
     pub measuring: crate::measuring::Draft,
+    pub cad: crate::cad_setups::Draft,
     pub tags: crate::tag_all::Draft,
     pub parameters: crate::project_parameters::Draft,
     pub globals: crate::global_parameters::Draft,
@@ -155,6 +158,7 @@ pub enum Message {
     Bring(crate::bring::Message),
     Standards(crate::standards::Message),
     Measuring(crate::measuring::Message),
+    Cad(crate::cad_setups::Message),
     Tags(crate::tag_all::Message),
     Parameters(crate::project_parameters::Message),
     Globals(crate::global_parameters::Message),
@@ -1174,6 +1178,7 @@ impl Review {
             detail: Default::default(),
             bring: Default::default(),
             measuring: Default::default(),
+            cad: Default::default(),
             tags: Default::default(),
             parameters: Default::default(),
             globals: Default::default(),
@@ -1212,6 +1217,7 @@ impl Review {
             Page::Bring => crate::bring::view(&self.bring).map(Message::Bring),
             Page::Standards => crate::standards::view(&self.standards).map(Message::Standards),
             Page::Measuring => crate::measuring::view(doc, &self.measuring).map(Message::Measuring),
+            Page::CadSetups => crate::cad_setups::view(doc, &self.cad).map(Message::Cad),
             Page::Tags => crate::tag_all::view(doc, &self.tags).map(Message::Tags),
             Page::Underlay => crate::underlay::view(doc, &self.underlay).map(Message::Underlay),
             Page::Ifc => crate::ifc_export::view(doc, &self.ifc).map(Message::Ifc),
@@ -1253,6 +1259,7 @@ impl Review {
             Page::Bring => (480.0, 480.0),
             Page::Standards => (600.0, 520.0),
             Page::Measuring => (480.0, 440.0),
+            Page::CadSetups => (820.0, 640.0),
             Page::Tags => (560.0, 460.0),
             Page::Underlay => (480.0, 330.0),
             Page::Ifc => (500.0, 260.0),

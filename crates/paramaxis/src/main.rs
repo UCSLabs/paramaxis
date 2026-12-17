@@ -7,6 +7,7 @@ mod box_size;
 mod bring;
 mod browser;
 mod browsing;
+mod cad_setups;
 mod callouts;
 mod carrying;
 mod color_schemes;

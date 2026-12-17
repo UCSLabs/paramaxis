@@ -11,6 +11,7 @@ mod annotation;
 mod array;
 mod boundary_walls;
 pub mod browse;
+mod cad_setup;
 mod category;
 mod check;
 mod clip_file;
@@ -132,6 +133,9 @@ pub use analysis::{
 };
 pub use annotation::{Annotation, DimensionShape, Part, Reference};
 pub use array::{ArrayKeeps, ArrayStep, InArray, MOST_IN_ARRAY};
+pub use cad_setup::{
+    CadColors, CadLayer, CadSetup, CadUnit, CadVersion, OTHER_LAYERS, cad_kinds, is_layer_name,
+};
 pub use category::{Category, CategoryKind, Color, ObjectStyle};
 pub use check::{Clash, Fault};
 pub use cloud::{

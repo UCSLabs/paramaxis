@@ -222,6 +222,33 @@ pub struct Drawing {
     /// Where grids, levels and the edges of what is shown are, across and up,
     /// for lining it up on a sheet.
     pub marks: [Vec<f64>; 2],
+    /// The dimension that each item is part of, by its place among
+    /// `dimensions`, which CAD files keep as one.
+    parts: Vec<Option<usize>>,
+    /// What is added from now on is part of.
+    pub part: Option<usize>,
+    pub dimensions: Vec<PaperDimension>,
+}
+
+/// One length of a dimension, on paper, as CAD files have it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PaperDimension {
+    /// What it measures between.
+    pub ends: [Point2; 2],
+    /// Where its line is, at those ends.
+    pub line: [Point2; 2],
+    pub text: String,
+    /// How long it is in life, in millimetres.
+    pub length: f64,
+}
+
+impl PaperDimension {
+    fn each_point(&mut self, mut change: impl FnMut(&mut Point2)) {
+        self.ends
+            .iter_mut()
+            .chain(&mut self.line)
+            .for_each(&mut change);
+    }
 }
 
 /// How a view says that something is drawn, as far as it does.
@@ -300,11 +327,30 @@ impl Drawing {
     pub fn push(&mut self, item: Item) {
         self.items.push(item);
         self.layers.push(self.layer);
+        self.parts.push(self.part);
     }
 
     pub fn append(&mut self, other: Self) {
+        let after = self.dimensions.len();
+        self.parts.resize(self.items.len(), None);
         self.items.extend(other.items);
         self.layers.extend(other.layers);
+        self.parts
+            .extend(other.parts.into_iter().map(|p| p.map(|p| p + after)));
+        self.parts.resize(self.items.len(), None);
+        self.dimensions.extend(other.dimensions);
+    }
+
+    /// The dimension that each item is part of, if any.
+    pub fn parts(&self) -> impl Iterator<Item = Option<usize>> + '_ {
+        let all = self.parts.iter().copied().chain(std::iter::repeat(None));
+        all.take(self.items.len())
+    }
+
+    /// Starts a length of a dimension, which what is added from now on is part of.
+    pub fn start_dimension(&mut self, dimension: PaperDimension) {
+        self.part = Some(self.dimensions.len());
+        self.dimensions.push(dimension);
     }
 
     /// The layer of each item, which is 0 where none was given.
@@ -442,10 +488,15 @@ impl Drawing {
     /// Only what is between two corners, the lowest first. Writing is kept whole
     /// if it starts inside.
     pub fn cropped(self, [low, high]: [Point2; 2]) -> Self {
-        let mut kept = Self::default();
+        let mut kept = Self {
+            dimensions: self.dimensions.clone(),
+            ..Self::default()
+        };
         let within = |q: &Point2| q.x >= low.x && q.x <= high.x && q.y >= low.y && q.y <= high.y;
-        for (item, layer) in self.items.into_iter().zip(self.layers) {
+        let parts: Vec<_> = self.parts().collect();
+        for ((item, layer), part) in self.items.into_iter().zip(self.layers).zip(parts) {
             kept.layer = layer;
+            kept.part = part;
             match item {
                 // Plans have none.
                 Item::Picture { .. } => kept.push(item),
@@ -507,9 +558,14 @@ impl Drawing {
     /// Only what is inside an outline, which can have corners that point inwards.
     /// Writing is kept whole if it starts there.
     pub fn within(self, shape: &Loop) -> Self {
-        let mut kept = Self::default();
-        for (item, layer) in self.items.into_iter().zip(self.layers) {
+        let mut kept = Self {
+            dimensions: self.dimensions.clone(),
+            ..Self::default()
+        };
+        let parts: Vec<_> = self.parts().collect();
+        for ((item, layer), part) in self.items.into_iter().zip(self.layers).zip(parts) {
             kept.layer = layer;
+            kept.part = part;
             match item {
                 Item::Picture {
                     low,
@@ -576,6 +632,7 @@ impl Drawing {
         let (sin, cos) = by.sin_cos();
         let turned = |q: Point2| p(q.x * cos - q.y * sin, q.x * sin + q.y * cos);
         let turn = |q: &mut Point2| *q = turned(*q);
+        self.dimensions.iter_mut().for_each(|d| d.each_point(turn));
         let mut pictures = vec![];
         for (i, item) in self.items.iter_mut().enumerate() {
             match item {
@@ -634,6 +691,9 @@ impl Drawing {
             marks.iter_mut().for_each(|m| *m += by);
         }
         let shifted = |q: &mut Point2| *q = p(q.x + x, q.y + y);
+        self.dimensions
+            .iter_mut()
+            .for_each(|d| d.each_point(shifted));
         for item in &mut self.items {
             match item {
                 Item::Picture {
@@ -1064,19 +1124,21 @@ fn elevation(
                 };
                 (to > from).then(|| {
                     ruled.extend(scene.hatching(&view, scale, CLOSEST * scale / 1000.0));
-                    scene.painted_outline(&view)
+                    scene.owned_outline(&view)
                 })
             });
             parts.flatten().collect()
         }
         false => {
             ruled = scene.hatching(&viewpoint, scale, CLOSEST * scale / 1000.0);
-            scene.painted_outline(&viewpoint)
+            scene.owned_outline(&viewpoint)
         }
     };
     drawing.ruled(ruled, scale, paper);
-    drawing.layer = "Outlines";
-    for ([a, b], paint, keeps) in lines {
+    for ([a, b], paint, keeps, id) in lines {
+        // On the layer of what it is an edge of, for CAD files.
+        let category = id.and_then(|id| doc.category(id).ok());
+        drawing.layer = category.map_or("Outlines", |c| c.name());
         let ends = [a, b].map(|q| paper(f64::from(q.x) * 1000.0, f64::from(q.y) * 1000.0));
         drawing.pen = Pen::of(&paint, &pens, CategoryKind::Model, false);
         drawing.line(ends.to_vec(), THIN, edge_ink(paint, style, keeps));

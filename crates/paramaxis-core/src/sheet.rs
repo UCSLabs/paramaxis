@@ -293,6 +293,12 @@ pub struct ProjectInfo {
     /// How phase filters draw what they override, where that is not usual.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub phase_graphics: std::collections::BTreeMap<crate::PhaseStatus, crate::Graphics>,
+    /// Ways of writing DWG and DXF files.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cad_setups: Vec<crate::CadSetup>,
+    /// The one of those that is used, if not the usual one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cad_setup: Option<String>,
 }
 
 impl ProjectInfo {
@@ -323,6 +329,7 @@ impl ProjectInfo {
             .or_else(|| self.revisions.as_ref().and_then(|r| r.problem()))
             .or_else(|| self.keynote_table.problem())
             .or_else(|| crate::print::problem_of(&self.print_sets, &self.print_setups))
+            .or_else(|| crate::cad_setup::problem_of(&self.cad_setups, self.cad_setup.as_deref()))
     }
 }
 

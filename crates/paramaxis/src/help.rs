@@ -288,6 +288,7 @@ impl App {
                 Page::Measuring => "Areas and volumes",
                 Page::Underlay => "Underlays",
                 Page::Ifc => "IFC",
+                Page::CadSetups => "DWG and DXF",
                 Page::Styles => "Object styles",
                 Page::LinePatterns | Page::LineWeights => "Line weights and patterns",
                 Page::ModelText => "Model text",

@@ -306,6 +306,32 @@ pub const OPERATIONS: &[Operation] = &[
         ],
     },
     Operation {
+        name: "set_cad_setup",
+        about: "Adds a way of writing DWG and DXF files, or changes the one of that name: the \
+                layer each kind of thing goes on, and its colour, the colours, unit and version. \
+                Exports from the program use the one chosen with use.",
+        required: &[("name", Text, "")],
+        optional: &[
+            (
+                "layers",
+                Text,
+                "Pairs such as \"Walls = A-WALL; Doors = A-DOOR : 3\", where 3 is a colour \
+                 from 1 to 255 for all on the layer. An empty layer puts it back on one named \
+                 after it.",
+            ),
+            (
+                "start",
+                Text,
+                "For a new one: usual, with layers named after categories, or AIA.",
+            ),
+            ("colors", Text, "Index or True."),
+            ("unit", Text, "Millimetre, Centimetre, Metre, Inch or Foot."),
+            ("version", Text, "2018, 2013, 2010 or 2007."),
+            ("use", Flag, "Whether exports use it from now on."),
+            ("rename", Text, "A new name for it."),
+        ],
+    },
+    Operation {
         name: "set_color_scheme",
         about: "Adds a way of colouring rooms or areas by one of their parameters, or changes the \
                 one of that name. set_view has a plan use it.",
@@ -875,6 +901,105 @@ fn set_phase_filter(t: &mut Transaction<'_>, a: &Args<'_>) -> Result<ElementId, 
     }
 }
 
+fn set_cad_setup(t: &mut Transaction<'_>, a: &Args<'_>) -> Result<(), Problem> {
+    use paramaxis_core::{CadColors, CadLayer, CadSetup, CadUnit, CadVersion};
+    let name = a.text("name")?.trim().to_string();
+    let mut setups = t.cad_setups();
+    let mut chosen = t.chosen_cad_setup();
+    let at = match setups
+        .iter()
+        .position(|s| s.name.eq_ignore_ascii_case(&name))
+    {
+        Some(at) => at,
+        None => {
+            let setup = match a.optional("start")?.map(str::trim) {
+                Some(start) if start.eq_ignore_ascii_case("aia") => CadSetup::aia(&name),
+                None | Some("") => CadSetup {
+                    name: name.clone(),
+                    ..CadSetup::default()
+                },
+                Some(start) if start.eq_ignore_ascii_case("usual") => CadSetup {
+                    name: name.clone(),
+                    ..CadSetup::default()
+                },
+                Some(other) => return Err(format!("start says usual or AIA, not {other:?}").into()),
+            };
+            setups.push(setup);
+            setups.len() - 1
+        }
+    };
+    let setup = &mut setups[at];
+    let was = setup.name.clone();
+    if let Some(pairs) = a.optional("layers")? {
+        for pair in pairs
+            .split([';', '\n'])
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+        {
+            let Some((what, layer)) = pair.split_once('=') else {
+                return Err(format!("{pair:?} is not of the form Walls = A-WALL").into());
+            };
+            let what = what.trim();
+            let known = paramaxis_core::cad_kinds();
+            let Some(what) = known.iter().find(|k| k.eq_ignore_ascii_case(what)) else {
+                return Err(format!(
+                    "{what:?} is not a category or other kind of thing on a layer"
+                )
+                .into());
+            };
+            let (layer, color) = match layer.rsplit_once(':') {
+                Some((layer, color)) => {
+                    let color = color.trim().parse::<u8>().ok().filter(|c| *c > 0);
+                    let color = color.ok_or("layer colours are numbered from 1 to 255")?;
+                    (layer.trim(), Some(color))
+                }
+                None => (layer.trim(), None),
+            };
+            if layer.is_empty() || (layer == *what && color.is_none()) {
+                setup.layers.remove(*what);
+            } else {
+                let name = layer.into();
+                setup
+                    .layers
+                    .insert((*what).into(), CadLayer { name, color });
+            }
+        }
+    }
+    if let Some(said) = a.optional("colors")? {
+        let found = CadColors::ALL.into_iter().find(|c| {
+            let name = c.name().split_whitespace().next().unwrap_or_default();
+            name.eq_ignore_ascii_case(said.trim())
+        });
+        setup.colors = found.ok_or_else(|| format!("colors says Index or True, not {said:?}"))?;
+    }
+    if let Some(said) = a.optional("unit")? {
+        let found = CadUnit::ALL
+            .into_iter()
+            .find(|u| u.name().eq_ignore_ascii_case(said.trim()));
+        setup.unit = found.ok_or_else(|| {
+            format!("unit can be Millimetre, Centimetre, Metre, Inch or Foot, not {said:?}")
+        })?;
+    }
+    if let Some(said) = a.optional("version")? {
+        let found = CadVersion::ALL
+            .into_iter()
+            .find(|v| v.name() == said.trim());
+        setup.version = found
+            .ok_or_else(|| format!("version can be 2018, 2013, 2010 or 2007, not {said:?}"))?;
+    }
+    if let Some(new) = a.optional("rename")? {
+        setup.name = new.trim().into();
+        if chosen.as_ref() == Some(&was) {
+            chosen = Some(setup.name.clone());
+        }
+    }
+    if a.flag("use")? {
+        chosen = Some(setup.name.clone());
+    }
+    t.set_cad_setups(setups, chosen)?;
+    Ok(())
+}
+
 fn color_scheme(doc: &Document, name: &str) -> Option<ElementId> {
     let is_it = |id: &ElementId| doc.name(*id).is_ok_and(|n| n.eq_ignore_ascii_case(name));
     doc.color_schemes().into_iter().find(is_it)
@@ -1339,6 +1464,10 @@ pub fn run(
             Ok(vec![])
         }
         "set_phase_filter" => one(set_phase_filter(t, a)?),
+        "set_cad_setup" => {
+            set_cad_setup(t, a)?;
+            Ok(vec![])
+        }
         "create_design_option" => {
             let set_name = a.text("set")?.trim();
             let sets = t.option_sets();

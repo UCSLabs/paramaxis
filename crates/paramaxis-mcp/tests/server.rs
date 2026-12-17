@@ -1536,3 +1536,62 @@ fn views_show_chosen_options_and_phase_filters() {
         assert!(said.contains(why), "{said}");
     }
 }
+
+#[test]
+fn cad_files_are_written_with_setups_of_ones_own() {
+    let mut server = opened();
+    let all = json!([{"op": "set_cad_setup", "name": "Office", "start": "AIA", "use": true,
+                      "layers": "Walls = WALLS : 3; doors = ; Rooms = Rooms", "unit": "metre",
+                      "colors": "index", "version": "2013"}]);
+    edit(&mut server, all).unwrap();
+    let now = call(&mut server, "overview", json!({})).unwrap();
+    let setup = &now["cad_setups"][0];
+    assert_eq!(setup["name"], "Office");
+    assert_eq!(setup["used"], true);
+    assert_eq!(
+        (setup["unit"].clone(), setup["version"].clone()),
+        (json!("Metre"), json!("2013"))
+    );
+    let layers = setup["layers"].as_array().unwrap();
+    let of = |what: &str| layers.iter().find(|l| l["of"] == what).cloned();
+    assert_eq!(of("Walls").unwrap()["layer"], "WALLS");
+    assert_eq!(of("Walls").unwrap()["colour"], 3);
+    // Back on layers named after them.
+    assert!(of("Doors").is_none() && of("Rooms").is_none());
+    assert_eq!(of("Windows").unwrap()["layer"], "A-GLAZ");
+    let renamed = json!([{"op": "set_cad_setup", "name": "office", "rename": "Studio"}]);
+    edit(&mut server, renamed).unwrap();
+    let now = call(&mut server, "overview", json!({})).unwrap();
+    assert_eq!(now["cad_setups"][0]["name"], "Studio");
+    assert_eq!(now["cad_setups"][0]["used"], true);
+    for (change, why) in [
+        (
+            json!({"op": "set_cad_setup", "name": "A", "layers": "Walls"}),
+            "Walls = A-WALL",
+        ),
+        (
+            json!({"op": "set_cad_setup", "name": "A", "layers": "Sky = S"}),
+            "category",
+        ),
+        (
+            json!({"op": "set_cad_setup", "name": "A", "layers": "Walls = W : 0"}),
+            "1 to 255",
+        ),
+        (
+            json!({"op": "set_cad_setup", "name": "A", "layers": "Walls = W/X"}),
+            "without",
+        ),
+        (
+            json!({"op": "set_cad_setup", "name": "A", "unit": "Yard"}),
+            "Inch",
+        ),
+        (
+            json!({"op": "set_cad_setup", "name": "A", "version": "2004"}),
+            "2007",
+        ),
+        (json!({"op": "set_cad_setup", "name": "Usual"}), "usual"),
+    ] {
+        let said = edit(&mut server, json!([change])).unwrap_err();
+        assert!(said.contains(why), "{said}");
+    }
+}

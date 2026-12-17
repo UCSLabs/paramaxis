@@ -271,6 +271,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 260. Colour schemes: chosen colours and patterns for each value or for ranges, for rooms and areas (15.40)
 261. Object styles for subcategories, such as the frames and glass of windows and parts of families, with materials by category and subcategory (15.18, 15.3)
 262. Views and templates set to a design option, phase filters of one's own, and how phases are drawn (2.6, 2.7, 15.3, 15.48)
+263. Dimensions kept whole, layers and colours by named setups, and elevations and sections in DWG and DXF files (15.29)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -304,7 +305,7 @@ Views, sheets and documents:
 18. Colour schemes with chosen colours and ranges (done)
 19. Object styles for parts of categories, line patterns of one's own, and patterns by category (done)
 20. Views set to a design option, and phase filters of one's own (done)
-21. Dimensions, layers by choice, and elevations in DWG and DXF files
+21. Dimensions, layers by choice, and elevations in DWG and DXF files (done)
 22. Contours with heights, and ground with areas of different materials
 23. Schedules with heights of rows, and lettering for each part
 
@@ -596,8 +597,12 @@ engineer to look at the results of the structural and energy checks.
 - IFC export has only been checked by this program's own reader and against the
   number of values each entity should have. It needs opening in other programs,
   and a run through an IFC validator.
-- DWG and DXF export has one fixed set of layers, named after categories, and only
-  for plans and sheets. Dimensions go out as lines and text. Import leaves out
+- DWG and DXF export writes plans, elevations, sections and sheets, with layers and colours from
+  named setups (one layer per category, not a separate one for what is cut), in index or true
+  colours, five units and the 2007 to 2018 versions. There are no saved sets of views to export
+  together, nor mapping of line patterns, hatches or fonts; 3D views and solids are not exported.
+  Each length of a dimension is a dimension of its own, with the picture of it that CAD programs
+  show; a program that draws dimensions again will use its own arrows and spacing. Import leaves out
   3D solids and pictures, shows gradients as one colour, and always goes on one level. Linked drawings show as they last were if their file is missing,
   and one that has changed is updated as an edit that can be undone. Neither has been tried yet with files from, or in, other CAD programs.
 - Scans are read with the `e57` (MIT), `las` (MIT) and `laz` (Apache-2.0) crates.

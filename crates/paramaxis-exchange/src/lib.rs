@@ -12,7 +12,8 @@ mod step;
 mod time;
 
 pub use cad::{
-    CadDrawing, CadFormat, CadItem, CadShape, PictureFrom, read_cad, read_cad_with, write_cad,
+    CadDimension, CadDrawing, CadFile, CadFormat, CadItem, CadOptions, CadShape, PictureFrom,
+    read_cad, read_cad_with, write_cad, write_cad_with,
 };
 pub use cloud::read_cloud;
 pub use gbxml::write_gbxml;

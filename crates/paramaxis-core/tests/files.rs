@@ -1101,6 +1101,20 @@ fn everything() -> (Project, ElementId) {
                 ..Graphics::default()
             };
             t.set_status_graphics(paramaxis_core::PhaseStatus::Existing, Some(grey))?;
+            let mut cad = paramaxis_core::CadSetup::aia("Office");
+            cad.layers.insert(
+                "Walls".into(),
+                paramaxis_core::CadLayer {
+                    name: "WALLS-CUT".into(),
+                    color: Some(3),
+                },
+            );
+            (cad.colors, cad.unit) = (
+                paramaxis_core::CadColors::Index,
+                paramaxis_core::CadUnit::Metre,
+            );
+            cad.version = paramaxis_core::CadVersion::Of2013;
+            t.set_cad_setups(vec![cad], Some("Office".into()))?;
             t.set_view_settings(plan, settings)?;
             let template = t.create_template("Template", plan)?;
             t.set_view_template(plan, Some(template))?;
@@ -2773,12 +2787,19 @@ fn files_saved_by_format_172_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_173_still_open() {
+    let doc = Document::from_file(include_str!("data/format-173.paramaxis")).unwrap();
+    assert!(doc.cad_setups().is_empty());
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_173_still_open() {
-    assert_eq!(FORMAT_VERSION, 173);
-    let text = include_str!("data/format-173.paramaxis");
+fn files_saved_by_format_174_still_open() {
+    assert_eq!(FORMAT_VERSION, 174);
+    let text = include_str!("data/format-174.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

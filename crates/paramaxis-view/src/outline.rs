@@ -2,7 +2,7 @@
 
 use glam::{Vec2, Vec3};
 
-use paramaxis_core::{Graphics, Sight};
+use paramaxis_core::{ElementId, Graphics, Sight};
 
 use crate::Scene;
 use crate::scene::{keeps_color, paint_of};
@@ -214,15 +214,40 @@ impl Scene {
     /// The same, with how the view draws each, and whether it keeps its own
     /// colour where faces have the colour.
     pub fn painted_outline(&self, from: &Viewpoint) -> Vec<([Vec2; 2], Graphics, bool)> {
+        let lines = self.owned_outline(from).into_iter();
+        lines
+            .map(|(ends, paint, keeps, _)| (ends, paint, keeps))
+            .collect()
+    }
+
+    /// The same, with the element that each is an edge of, where that is known.
+    pub fn owned_outline(
+        &self,
+        from: &Viewpoint,
+    ) -> Vec<([Vec2; 2], Graphics, bool, Option<ElementId>)> {
         let seen = from.placed();
         let mut lines = vec![];
         for chunk in self.chunks.values() {
             let shown = |i: u32| chunk.vertices[i as usize].skip & from.sight.bits() == 0;
+            // Whose each corner is, by where their shares start.
+            let mut spans: Vec<_> = chunk
+                .elements
+                .iter()
+                .filter(|e| !e.vertices.is_empty())
+                .map(|e| (e.vertices.clone(), e.id))
+                .collect();
+            spans.sort_by_key(|(range, _)| range.start);
+            let owner = |i: u32| {
+                let i = i as usize;
+                let at = spans.partition_point(|(range, _)| range.start <= i);
+                let (range, id) = spans.get(at.checked_sub(1)?)?;
+                range.contains(&i).then_some(*id)
+            };
             let (ends, _) = chunk.lines.as_chunks::<2>();
             let ends = ends.iter().filter(|e| shown(e[0]));
             lines.extend(ends.filter_map(|e| {
                 let end = &chunk.vertices[e[0] as usize];
-                let paint = (paint_of(end), keeps_color(end));
+                let paint = (paint_of(end), keeps_color(end), owner(e[0]));
                 let line = e.map(|i| seen(chunk.vertices[i as usize].position));
                 let line = clip(line, |p| p.z, 0.0, from.depth)?;
                 let line = match from.crop {
@@ -236,7 +261,7 @@ impl Scene {
         grid.seen(
             &lines,
             |(line, _)| *line,
-            |ends, (_, (paint, own))| (ends, *paint, *own),
+            |ends, (_, (paint, own, id))| (ends, *paint, *own, *id),
         )
     }
 }

@@ -147,6 +147,14 @@ pub fn overview(project: &mut Project) -> Outcome {
             Some(json!({"id": id.number(), "name": name}))
         }).collect::<Vec<_>>(),
         "object_styles": object_styles(doc),
+        "cad_setups": doc.cad_setups().into_iter().map(|s| json!({
+            "name": s.name,
+            "used": doc.chosen_cad_setup().as_deref() == Some(s.name.as_str()),
+            "layers": s.layers.iter().map(|(what, l)| json!({"of": what, "layer": l.name, "colour": l.color})).collect::<Vec<_>>(),
+            "colors": format!("{:?}", s.colors),
+            "unit": s.unit.name(),
+            "version": s.version.name(),
+        })).collect::<Vec<_>>(),
         "library": starter::LIBRARY.iter().map(|e| e.name).collect::<Vec<_>>(),
         "symbols": starter::SYMBOLS.iter().map(|e| e.name).collect::<Vec<_>>(),
         "can_undo": doc.undo_names().take(10).collect::<Vec<_>>(),

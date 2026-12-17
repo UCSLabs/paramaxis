@@ -1,8 +1,12 @@
 //! Bringing in and sending out files that other programs use.
 
 use iced::Task;
+use paramaxis_core::CadSetup;
 use paramaxis_core::{ElementId, Point2};
-use paramaxis_exchange::{CadDrawing, CadFormat, CadItem, CadShape, Imported, read_cad, write_cad};
+use paramaxis_exchange::{
+    CadDimension, CadDrawing, CadFile, CadFormat, CadItem, CadOptions, CadShape, Imported,
+    read_cad, write_cad_with,
+};
 
 use crate::app::{App, Message as AppMessage};
 use crate::drawing::{Align, Drawing, Item, width_in};
@@ -20,8 +24,8 @@ pub enum Message {
     ExportIfc,
     /// The energy model, which there has to be.
     ExportGbxml,
-    /// The plan in front, at its real size.
-    ExportPlan(CadFormat),
+    /// The plan, elevation or section in front, at its real size.
+    ExportView(CadFormat),
 }
 
 /// What an IFC file became, or nothing if it was one of our own.
@@ -46,9 +50,17 @@ pub fn convert(text: &str) -> Result<Imported, String> {
 }
 
 /// A drawing in the terms that CAD files have.
+#[cfg(test)]
 pub fn cad_items(drawing: &Drawing) -> Vec<CadItem> {
     let items = drawing.items.iter().zip(drawing.layers());
-    let items = items.flat_map(|(item, layer)| {
+    items
+        .flat_map(|(item, layer)| cad_of(item, layer))
+        .collect()
+}
+
+/// One thing that is drawn, in those terms.
+fn cad_of(item: &Item, layer: &str) -> Vec<CadItem> {
+    {
         let (color, shape) = match item {
             // CAD files keep those beside them, not in them.
             Item::Picture { .. } => return vec![],
@@ -123,8 +135,7 @@ pub fn cad_items(drawing: &Drawing) -> Vec<CadItem> {
             color: paramaxis_core::Color { r, g, b },
             shape,
         }]
-    });
-    items.collect()
+    }
 }
 
 fn kind(format: CadFormat) -> &'static str {
@@ -134,14 +145,84 @@ fn kind(format: CadFormat) -> &'static str {
     }
 }
 
+/// A drawing as a CAD file has it, on the layers that a setup says, with its
+/// dimensions kept whole.
+pub fn cad_file(drawing: &Drawing, setup: &CadSetup) -> CadFile {
+    let mut items = vec![];
+    let mut parts = vec![];
+    let all = drawing
+        .items
+        .iter()
+        .zip(drawing.layers())
+        .zip(drawing.parts());
+    for ((item, layer), part) in all {
+        for mut made in cad_of(item, layer) {
+            made.layer = setup.layer(&made.layer).to_string();
+            items.push(made);
+            parts.push(part);
+        }
+    }
+    // Only those with something left to show, as cropping can take it all.
+    let mut kept: Vec<Option<usize>> = vec![None; drawing.dimensions.len()];
+    let mut dimensions = vec![];
+    for (i, part) in parts.iter_mut().enumerate() {
+        let Some(p) = *part else { continue };
+        let Some(dimension) = drawing.dimensions.get(p) else {
+            *part = None;
+            continue;
+        };
+        let at = *kept[p].get_or_insert_with(|| {
+            dimensions.push(CadDimension {
+                ends: dimension.ends,
+                line: dimension.line,
+                text: dimension.text.clone(),
+                length: dimension.length,
+                height: crate::drawing::TEXT,
+                layer: items[i].layer.clone(),
+                color: items[i].color,
+            });
+            dimensions.len() - 1
+        });
+        if let CadShape::Text { height, .. } = items[i].shape {
+            dimensions[at].height = height;
+        }
+        *part = Some(at);
+    }
+    CadFile {
+        items,
+        parts,
+        dimensions,
+    }
+}
+
+/// How a setup says to write files, besides their layers.
+pub fn cad_options(setup: &CadSetup) -> CadOptions {
+    let colored = setup
+        .layers
+        .values()
+        .filter_map(|l| Some((l.name.clone(), l.color?)));
+    CadOptions {
+        colors: setup.colors,
+        unit: setup.unit,
+        version: setup.version,
+        layer_colors: colored.collect(),
+    }
+}
+
 /// Asks where to save a drawing, at so many times its size on paper.
 pub fn save_cad(
     name: String,
     drawing: &Drawing,
     scale: f64,
     format: CadFormat,
+    setup: &CadSetup,
 ) -> Task<Result<Option<std::path::PathBuf>, String>> {
-    match write_cad(&cad_items(drawing), scale, format) {
+    match write_cad_with(
+        &cad_file(drawing, setup),
+        scale,
+        format,
+        &cad_options(setup),
+    ) {
         Ok(bytes) => sheet::save(name, kind(format), format.extension(), bytes),
         Err(problem) => Task::done(Err(problem)),
     }
@@ -200,20 +281,58 @@ impl App {
                 }
                 self.notice = Some("Create an energy model first, to export it.".into());
             }
-            Message::ExportPlan(format) => {
+            Message::ExportView(format) => {
                 self.apply_drafts();
-                let Some(view) = self.front_plan() else {
-                    self.notice = Some("Open a plan to export.".into());
+                let Some((panel, drawing, scale)) = self.view_to_export() else {
+                    self.notice = Some("Open a plan, elevation or section to export.".into());
                     return Task::none();
                 };
-                let plan = &self.plans[&view];
-                let title = crate::dock::Panel::Plan(view).title(&self.doc);
+                let title = panel.title(&self.doc);
                 let name = format!("{} {title}", self.files.name());
-                let scale = f64::from(plan.scale);
-                return save_cad(name, &plan.drawing(), scale, format).map(AppMessage::Exported);
+                let setup = self.doc.cad_setup();
+                return save_cad(name, &drawing, scale, format, &setup).map(AppMessage::Exported);
             }
         }
         Task::none()
+    }
+
+    /// The view in front that can be written to a CAD file, as it is drawn on
+    /// paper, and how many times smaller than life that is.
+    pub fn view_to_export(&self) -> Option<(crate::dock::Panel, Drawing, f64)> {
+        use crate::dock::Panel;
+        use crate::elevation::Source;
+        use paramaxis_core::Placed;
+        let upright = match self.last_view {
+            Some(Panel::Elevation(source)) if self.dock.is_visible(Panel::Elevation(source)) => {
+                match source {
+                    Source::Facing(facing) => Some(Placed::Elevation(facing)),
+                    Source::Section(id) => Some(Placed::Section(id)),
+                    Source::WorkPlane => None,
+                }
+            }
+            _ => None,
+        };
+        if let Some(view) = upright {
+            let scale = self.doc.scale_of(view);
+            let viewport = paramaxis_core::Viewport {
+                view,
+                at: Point2::new(0.0, 0.0),
+                scale,
+                part: None,
+            };
+            let sheet = paramaxis_core::Sheet::default();
+            let drawing =
+                crate::drawing::of(&self.doc, &self.model, &self.scene, &sheet, &viewport);
+            let panel = self.last_view?;
+            return Some((panel, drawing, f64::from(scale)));
+        }
+        let view = self.front_plan()?;
+        let plan = self.plans.get(&view)?;
+        Some((
+            crate::dock::Panel::Plan(view),
+            plan.drawing(),
+            f64::from(plan.scale),
+        ))
     }
 
     fn place_drawing(&mut self, read: CadDrawing) {

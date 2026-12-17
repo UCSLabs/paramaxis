@@ -1628,26 +1628,67 @@ impl Mark {
                 let (x, y) = Line2::new(first, last).direction_at(0.0);
                 let beyond = |q: Point2, by: f64| p(q.x + x * by, q.y + y * by);
                 let style = &shape.style;
-                let ends = [beyond(first, -style.beyond), beyond(last, style.beyond)];
-                d.line(ends.to_vec(), THIN, color);
-                for (at, witness) in points.iter().zip(&shape.witnesses) {
-                    let foot = paper(&witness.start);
+                // Each length is a dimension of its own in CAD files, with
+                // what is drawn for it.
+                let was = d.part;
+                let first_part = d.dimensions.len();
+                let count = shape.lengths.len().min(points.len().saturating_sub(1));
+                let feet: Vec<_> = shape.witnesses.iter().map(|w| paper(&w.start)).collect();
+                for k in 0..count {
+                    let foot = |i: usize| feet.get(i).copied().unwrap_or(points[i]);
+                    d.start_dimension(crate::drawing::PaperDimension {
+                        ends: [foot(k), foot(k + 1)],
+                        line: [points[k], points[k + 1]],
+                        text: shape.text(shape.lengths[k]),
+                        length: shape.lengths[k],
+                    });
+                }
+                let part = |i: usize| (count > 0).then(|| first_part + i.min(count - 1));
+                if count == 0 {
+                    let ends = [beyond(first, -style.beyond), beyond(last, style.beyond)];
+                    d.part = None;
+                    d.line(ends.to_vec(), THIN, color);
+                }
+                for k in 0..count {
+                    let from = match k {
+                        0 => beyond(first, -style.beyond),
+                        _ => points[k],
+                    };
+                    let to = match k + 1 == count {
+                        true => beyond(last, style.beyond),
+                        false => points[k + 1],
+                    };
+                    d.part = part(k);
+                    d.line(vec![from, to], THIN, color);
+                }
+                for (i, (at, foot)) in points.iter().zip(&feet).enumerate() {
                     let gap = (at.x - foot.x).hypot(at.y - foot.y);
                     if gap > style.gap + 0.5 {
                         let (wx, wy) = ((at.x - foot.x) / gap, (at.y - foot.y) / gap);
                         let from = p(foot.x + wx * style.gap, foot.y + wy * style.gap);
                         let to = p(at.x + wx * style.past, at.y + wy * style.past);
+                        d.part = part(i);
                         d.line(vec![from, to], THIN, color);
                     }
                 }
                 for (mark, filled) in shape.marks(scale) {
-                    let mark = mark.iter().map(paper).collect();
+                    let mark: Vec<_> = mark.iter().map(paper).collect();
+                    // It belongs to the point it is nearest.
+                    let (sx, sy) = mark.iter().fold((0.0, 0.0), |(x, y), q| (x + q.x, y + q.y));
+                    let n = mark.len().max(1) as f64;
+                    let away = |q: &Point2| (q.x - sx / n).hypot(q.y - sy / n);
+                    let nearest = points
+                        .iter()
+                        .enumerate()
+                        .min_by(|a, b| away(a.1).total_cmp(&away(b.1)));
+                    d.part = nearest.and_then(|(i, _)| part(i));
                     match filled {
                         true => d.fill(vec![mark], color),
                         false => d.line(mark, THICK, color),
                     }
                 }
-                for (pair, length) in points.windows(2).zip(&shape.lengths) {
+                for (k, (pair, length)) in points.windows(2).zip(&shape.lengths).enumerate() {
+                    d.part = part(k);
                     let above = style.height * 1.1;
                     let middle = p(
                         (pair[0].x + pair[1].x) / 2.0 - y * above,
@@ -1663,6 +1704,7 @@ impl Mark {
                         look: Lettering::default(),
                     });
                 }
+                d.part = was;
             }
             Self::Tag {
                 at,

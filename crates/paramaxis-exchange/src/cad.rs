@@ -13,9 +13,11 @@ use acadrust::entities::{
     BoundaryEdge, BoundaryPath, ClipMode, EntityCommon, EntityType, Hatch, LwPolyline, LwVertex,
     Ole2Frame, OlePresentation, RasterImage, Spline, Text,
 };
-use acadrust::tables::{Layer, LineType, LineTypeElement, TextStyle};
+use acadrust::entities::{Dimension, DimensionLinear};
+use acadrust::tables::{BlockRecord, DimStyle, Layer, LineType, LineTypeElement, TextStyle};
 use acadrust::types::{Color as CadColor, LineWeight, Vector2, Vector3};
 use acadrust::{CadDocument, DwgReader, DwgWriter, DxfReader, DxfVersion, DxfWriter};
+use paramaxis_core::{CadColors, CadUnit, CadVersion};
 use paramaxis_core::{
     Color, Dashes, ImportedDrawing, ImportedFill, ImportedPath, ImportedPicture, ImportedText,
     Line2, PICTURE_BYTES, PictureClip, Point2,
@@ -66,6 +68,42 @@ pub enum CadShape {
         bold: bool,
         italic: bool,
     },
+}
+
+/// One length of a dimension, in millimetres on paper.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CadDimension {
+    /// What it measures between.
+    pub ends: [Point2; 2],
+    /// Where its line is at those ends.
+    pub line: [Point2; 2],
+    pub text: String,
+    /// How long it is in life, in millimetres.
+    pub length: f64,
+    /// Of its writing.
+    pub height: f64,
+    pub layer: String,
+    pub color: Color,
+}
+
+/// How a drawing is written, beyond what is in it.
+#[derive(Debug, Clone, Default)]
+pub struct CadOptions {
+    pub colors: CadColors,
+    pub unit: CadUnit,
+    pub version: CadVersion,
+    /// The colour that everything on a layer is, by the name of the layer, where
+    /// it is not each thing's own.
+    pub layer_colors: BTreeMap<String, u8>,
+}
+
+/// A drawing to write: what is in it, the dimension each of those is part of, if
+/// any, and the dimensions.
+#[derive(Debug, Clone, Default)]
+pub struct CadFile {
+    pub items: Vec<CadItem>,
+    pub parts: Vec<Option<usize>>,
+    pub dimensions: Vec<CadDimension>,
 }
 
 /// The style of letters that are bold or italic, which says what font they are
@@ -122,10 +160,33 @@ fn line_types(items: &[CadItem]) -> Vec<(Dashes, String)> {
 /// Writes a drawing at `scale` times its size on paper, so that a plan can be
 /// its real size. Pens keep their widths.
 pub fn write_cad(items: &[CadItem], scale: f64, format: CadFormat) -> Result<Vec<u8>, String> {
+    let file = CadFile {
+        items: items.to_vec(),
+        ..CadFile::default()
+    };
+    write_cad_with(&file, scale, format, &CadOptions::default())
+}
+
+/// The same with dimensions, in the units, colours and version that are asked
+/// for.
+pub fn write_cad_with(
+    file: &CadFile,
+    scale: f64,
+    format: CadFormat,
+    options: &CadOptions,
+) -> Result<Vec<u8>, String> {
     let failed = |e: acadrust::error::DxfError| e.to_string();
-    let mut doc = CadDocument::with_version(DxfVersion::AC1032);
-    // Millimetres.
-    doc.header.insertion_units = 4;
+    let items = &file.items;
+    let version = match options.version {
+        CadVersion::Of2018 => DxfVersion::AC1032,
+        CadVersion::Of2013 => DxfVersion::AC1027,
+        CadVersion::Of2010 => DxfVersion::AC1024,
+        CadVersion::Of2007 => DxfVersion::AC1021,
+    };
+    let mut doc = CadDocument::with_version(version);
+    doc.header.insertion_units = options.unit.code();
+    // From millimetres on paper to units of the file.
+    let scale = scale / options.unit.millimetres();
     let line_types = line_types(items);
     for (dashes, name) in &line_types {
         if doc.line_types.get(name).is_none() {
@@ -142,28 +203,82 @@ pub fn write_cad(items: &[CadItem], scale: f64, format: CadFormat) -> Result<Vec
             doc.line_types.add(kind).map_err(failed)?;
         }
     }
-    let names: std::collections::BTreeSet<&str> = items.iter().map(|i| i.layer.as_str()).collect();
+    let names = items.iter().map(|i| i.layer.as_str());
+    let names = names.chain(file.dimensions.iter().map(|d| d.layer.as_str()));
+    let names: std::collections::BTreeSet<&str> = names.collect();
     for name in names.into_iter().filter(|n| *n != "0") {
-        doc.layers.add(Layer::new(name)).map_err(failed)?;
+        let mut layer = Layer::new(name);
+        if let Some(index) = options.layer_colors.get(name) {
+            layer.color = CadColor::Index(*index);
+        }
+        doc.layers.add(layer).map_err(failed)?;
+    }
+    let color_of = |layer: &str, color: Color| {
+        let Color { r, g, b } = color;
+        match (options.layer_colors.contains_key(layer), (r, g, b)) {
+            (true, _) => CadColor::ByLayer,
+            // Black on white paper, and white on a black screen.
+            (false, (0..=40, 0..=40, 0..=40)) => CadColor::Index(7),
+            (false, _) => match options.colors {
+                CadColors::True => CadColor::Rgb { r, g, b },
+                CadColors::Index => CadColor::Index(
+                    u8::try_from(CadColor::Rgb { r, g, b }.approximate_index()).unwrap_or(7),
+                ),
+            },
+        }
+    };
+    // What each dimension is drawn with, which CAD programs show as it is.
+    let mut blocks = vec![];
+    if !file.dimensions.is_empty() {
+        let mut style = DimStyle::new("Paramaxis");
+        let height = file.dimensions.iter().map(|d| d.height).fold(0.0, f64::max);
+        style.dimtxt = height * scale;
+        style.dimtsz = 1.2 * scale;
+        style.dimasz = 1.2 * scale;
+        style.dimexo = 2.0 * scale;
+        style.dimexe = 2.0 * scale;
+        style.dimgap = 0.5 * scale;
+        style.dimtad = 1;
+        style.dimtih = false;
+        style.dimtoh = false;
+        style.dimtxsty = text_style(false, false).name;
+        if doc.text_styles.get(&style.dimtxsty).is_none() {
+            doc.text_styles
+                .add(text_style(false, false))
+                .map_err(failed)?;
+        }
+        doc.dim_styles.add(style).map_err(failed)?;
+        for i in 0..file.dimensions.len() {
+            let mut block = BlockRecord::new(format!("*D{}", i + 1));
+            block.flags.anonymous = true;
+            block.handle = doc.allocate_handle();
+            block.block_entity_handle = doc.allocate_handle();
+            block.block_end_handle = doc.allocate_handle();
+            blocks.push(block.handle);
+            doc.block_records.add(block).map_err(failed)?;
+        }
     }
     let mut looks = std::collections::BTreeSet::new();
     for item in items {
         if let CadShape::Text { bold, italic, .. } = item.shape
             && looks.insert((bold, italic))
+            && doc
+                .text_styles
+                .get(&text_style(bold, italic).name)
+                .is_none()
         {
             let style = text_style(bold, italic);
             doc.text_styles.add(style).map_err(failed)?;
         }
     }
-    for item in items {
+    let parts = file.parts.iter().copied().chain(std::iter::repeat(None));
+    for (item, part) in items.iter().zip(parts) {
         let mut common = EntityCommon::new();
         common.layer = item.layer.clone();
-        let Color { r, g, b } = item.color;
-        common.color = match (r, g, b) {
-            // Black on white paper, and white on a black screen.
-            (0..=40, 0..=40, 0..=40) => CadColor::Index(7),
-            _ => CadColor::Rgb { r, g, b },
-        };
+        common.color = color_of(&item.layer, item.color);
+        if let Some(block) = part.and_then(|p| blocks.get(p)) {
+            common.owner_handle = *block;
+        }
         let entity = match &item.shape {
             CadShape::Line {
                 points,
@@ -225,6 +340,35 @@ pub fn write_cad(items: &[CadItem], scale: f64, format: CadFormat) -> Result<Vec
             }
         };
         doc.add_entity(entity).map_err(failed)?;
+    }
+    let at = |q: Point2| Vector3::new(q.x * scale, q.y * scale, 0.0);
+    for (dimension, block) in file.dimensions.iter().zip(&blocks) {
+        let [a, b] = dimension.line;
+        let angle = (b.y - a.y).atan2(b.x - a.x);
+        let mut made =
+            DimensionLinear::rotated(at(dimension.ends[0]), at(dimension.ends[1]), angle);
+        made.definition_point = at(b);
+        let base = &mut made.base;
+        base.common.layer = dimension.layer.clone();
+        base.common.color = color_of(&dimension.layer, dimension.color);
+        base.style_name = "Paramaxis".into();
+        base.block_name = doc
+            .block_records
+            .iter()
+            .find(|r| r.handle == *block)
+            .map(|r| r.name.clone())
+            .unwrap_or_default();
+        base.actual_measurement = dimension.length / options.unit.millimetres();
+        base.set_text_override(Some(dimension.text.replace('%', "%%%")));
+        // Above the middle of its line, as on paper.
+        let (sin, cos) = angle.sin_cos();
+        let up = dimension.height * 1.1;
+        let middle = Point2::new((a.x + b.x) / 2.0 - sin * up, (a.y + b.y) / 2.0 + cos * up);
+        base.text_middle_point = at(middle);
+        base.text_rotation = angle;
+        base.text_user_positioned = true;
+        doc.add_entity(EntityType::Dimension(Box::new(Dimension::Linear(made))))
+            .map_err(failed)?;
     }
     match format {
         CadFormat::Dwg => DwgWriter::write_to_vec(&doc),
