@@ -15457,11 +15457,15 @@ mod tests {
         ui.enter("Sun Day", "32");
         assert!(ui.0.review.sun.is_wrong());
         ui.enter("Sun Day", "20");
+        ui.enter("Sun Year", "twenty");
+        assert!(ui.0.review.sun.is_wrong());
+        ui.enter("Sun Year", "2031");
         ui.enter("Sun Time", "23:30");
         ui.enter("Sun Latitude", "-30");
         ui.act(|s| drop(s.click("OK").unwrap()));
         assert_eq!(ui.0.review.page, None);
         assert_eq!((ui.0.doc.sun().day, ui.0.doc.sun().minutes), (20, 1410));
+        assert_eq!(ui.0.doc.sun().year, Some(2031));
         assert_eq!(ui.0.doc.energy().latitude, -30.0);
         assert!(!ui.0.doc.energy().created);
         assert!(ui.0.view.sun.unwrap().direction.z < 0.0);

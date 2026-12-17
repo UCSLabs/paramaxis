@@ -21,6 +21,9 @@ pub enum GroundPlane {
 /// [`crate::EnergySettings`].
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct SunSettings {
+    /// Any year if not given, which goes by one with no 29 February.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub year: Option<i32>,
     pub month: u32,
     pub day: u32,
     /// Since midnight, by the clock.
@@ -83,6 +86,7 @@ impl Default for SunStudy {
 /// When a picture of a study is taken.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SunMoment {
+    pub year: Option<i32>,
     pub month: u32,
     pub day: u32,
     pub minutes: u32,
@@ -112,6 +116,7 @@ impl Default for SunSettings {
     /// A summer afternoon, when shadows are easy to read.
     fn default() -> Self {
         Self {
+            year: None,
             month: 6,
             day: 21,
             minutes: 15 * 60,
@@ -143,14 +148,42 @@ impl SunPosition {
 
 const DAYS: [u32; 12] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 
-/// A day of the year, 29 February too. Studies and the sun go by a year that
-/// has no such day, so it is taken as 1 March.
-fn is_date(month: u32, day: u32) -> bool {
-    if [month, day] == [2, 29] {
+fn is_leap(year: i32) -> bool {
+    (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
+}
+
+/// How many days a month has, in a year if it is given.
+fn days_in(month: u32, year: Option<i32>) -> u32 {
+    let leap = year.is_some_and(is_leap) && month == 2;
+    DAYS[month as usize - 1] + u32::from(leap)
+}
+
+fn year_length(year: Option<i32>) -> u32 {
+    365 + u32::from(year.is_some_and(is_leap))
+}
+
+/// A day of the year. In any year, 29 February is one too, but studies and
+/// the sun go by a year that has no such day, so it is taken as 1 March.
+fn is_date(month: u32, day: u32, year: Option<i32>) -> bool {
+    if year.is_none() && [month, day] == [2, 29] {
         return true;
     }
-    let days = (month.checked_sub(1)).and_then(|m| DAYS.get(m as usize));
-    days.is_some_and(|days| (1..=*days).contains(&day))
+    (1..=12).contains(&month) && (1..=days_in(month, year)).contains(&day)
+}
+
+/// The day of the week, from 0 on Sunday.
+fn weekday(year: i32, month: u32, day: u32) -> u32 {
+    // Sakamoto's way.
+    const T: [i32; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
+    let y = if month < 3 { year - 1 } else { year };
+    let d = y + y / 4 - y / 100 + y / 400 + T[month as usize - 1] + day as i32;
+    d.rem_euclid(7) as u32
+}
+
+/// The date of the last Sunday of a month.
+fn last_sunday(year: i32, month: u32) -> [u32; 2] {
+    let last = days_in(month, Some(year));
+    [month, last - weekday(year, month, last)]
 }
 
 /// When clocks go forward and back in Europe, near enough: the last Sundays
@@ -158,25 +191,33 @@ fn is_date(month: u32, day: u32) -> bool {
 pub const SUMMER: [[u32; 2]; 2] = [[3, 30], [10, 26]];
 
 /// Days since the year began.
-fn day_of_year(month: u32, day: u32) -> u32 {
-    DAYS[..month as usize - 1].iter().sum::<u32>() + day - 1
+fn day_of_year(month: u32, day: u32, year: Option<i32>) -> u32 {
+    (1..month).map(|m| days_in(m, year)).sum::<u32>() + day - 1
 }
 
-/// Month and day, so many days after the start of some year.
-fn date_of(days: u32) -> [u32; 2] {
-    let mut left = days % 365;
-    for (month, days) in (1..).zip(DAYS) {
+/// The year, month and day, so many days after the start of a year.
+fn date_of(days: u32, year: Option<i32>) -> (Option<i32>, [u32; 2]) {
+    let (mut left, mut year) = (days, year);
+    while left >= year_length(year) {
+        left -= year_length(year);
+        year = year.map(|y| y + 1);
+    }
+    for month in 1..=12 {
+        let days = days_in(month, year);
         if left < days {
-            return [month, left + 1];
+            return (year, [month, left + 1]);
         }
         left -= days;
     }
-    [12, 31]
+    (year, [12, 31])
 }
 
 impl SunStudy {
     fn problem(&self) -> Option<&'static str> {
-        if self.until.is_some_and(|[month, day]| !is_date(month, day)) {
+        if self
+            .until
+            .is_some_and(|[month, day]| !is_date(month, day, None))
+        {
             return Some("there is no such last date");
         }
         if self.from > self.to || self.to >= 24 * 60 {
@@ -193,6 +234,7 @@ impl SunSettings {
     /// The same at another time.
     pub fn on(&self, at: SunMoment) -> Self {
         Self {
+            year: at.year,
             month: at.month,
             day: at.day,
             minutes: at.minutes,
@@ -201,20 +243,38 @@ impl SunSettings {
         }
     }
 
-    /// Dates that its study goes through.
-    fn study_days(&self, study: &SunStudy) -> Vec<[u32; 2]> {
-        let first = day_of_year(self.month, self.day);
-        let last = study.until.map_or(first, |[m, d]| day_of_year(m, d));
-        let last = if last < first { last + 365 } else { last };
+    /// Dates that its study goes through, with their years if it has one.
+    fn study_days(&self, study: &SunStudy) -> Vec<(Option<i32>, [u32; 2])> {
+        let year = self.year;
+        let first = day_of_year(self.month, self.day, year);
+        let last = study.until.map_or(Some(first), |[m, d]| {
+            // In the same year, or the next.
+            let same = is_date(m, d, year).then(|| day_of_year(m, d, year));
+            match same.filter(|last| *last >= first) {
+                Some(last) => Some(last),
+                None => {
+                    let next = year.map(|y| y + 1);
+                    let after = is_date(m, d, next).then(|| day_of_year(m, d, next));
+                    after.map(|d| d + year_length(year))
+                }
+            }
+        });
+        let Some(last) = last else {
+            return vec![];
+        };
+        let date = |days| date_of(days, year);
         match study.step {
-            StudyStep::Minutes(_) => (first..=last).map(date_of).collect(),
-            StudyStep::Days(n) => (first..=last).step_by(n as usize).map(date_of).collect(),
+            StudyStep::Minutes(_) => (first..=last).map(date).collect(),
+            StudyStep::Days(n) => (first..=last).step_by(n as usize).map(date).collect(),
             StudyStep::Months => {
                 let months = (0..=12).map(|i| {
                     let month = (self.month - 1 + i) % 12 + 1;
-                    let day = self.day.min(DAYS[month as usize - 1]);
-                    let year = (self.month - 1 + i) / 12;
-                    ([month, day], day_of_year(month, day) + 365 * year)
+                    let later = ((self.month - 1 + i) / 12) as i32;
+                    let that = year.map(|y| y + later);
+                    let day = self.day.min(days_in(month, that));
+                    let at = day_of_year(month, day, that)
+                        + if later > 0 { year_length(year) } else { 0 };
+                    ((that, [month, day]), at)
                 });
                 let months = months.filter(|(_, at)| *at <= last);
                 months.map(|(date, _)| date).collect()
@@ -224,7 +284,10 @@ impl SunSettings {
 
     /// What is wrong with it, if anything.
     pub fn problem(&self) -> Option<&'static str> {
-        if !is_date(self.month, self.day) {
+        if self.year.is_some_and(|y| !(1..=9999).contains(&y)) {
+            return Some("the year is from 1 to 9999");
+        }
+        if !is_date(self.month, self.day, self.year) {
             return Some("there is no such date");
         }
         if self.minutes >= 24 * 60 {
@@ -234,7 +297,7 @@ impl SunSettings {
             return Some("clocks are at most 12 hours behind UTC and 14 ahead");
         }
         if let Some([on, off]) = self.summer
-            && (!is_date(on[0], on[1]) || !is_date(off[0], off[1]) || on == off)
+            && (!is_date(on[0], on[1], None) || !is_date(off[0], off[1], None) || on == off)
         {
             return Some("summer time starts and ends on two different dates");
         }
@@ -254,7 +317,18 @@ impl SunSettings {
         let Some([on, off]) = self.summer else {
             return self.zone;
         };
-        let [today, on, off] = [[self.month, self.day], on, off].map(|[m, d]| day_of_year(m, d));
+        // The usual dates stand for the last Sundays, which a year can find.
+        let [on, off] = match self.year {
+            Some(year) if [on, off] == SUMMER => [last_sunday(year, 3), last_sunday(year, 10)],
+            _ => [on, off],
+        };
+        let year = self.year;
+        let day = |[m, d]: [u32; 2]| match is_date(m, d, year) {
+            true => day_of_year(m, d, year),
+            // 29 February in a year without one.
+            false => day_of_year(3, 1, year),
+        };
+        let [today, on, off] = [[self.month, self.day], on, off].map(day);
         let summer = match on < off {
             true => (on..off).contains(&today),
             false => today >= on || today < off,
@@ -265,9 +339,9 @@ impl SunSettings {
     /// Where the sun is at a time on the day, by the clock. From the usual short
     /// series, within a degree, and as it looks through the air.
     fn at(&self, minutes: f64, [latitude, longitude, north]: [f64; 3]) -> SunPosition {
-        let days = f64::from(day_of_year(self.month, self.day))
+        let days = f64::from(day_of_year(self.month, self.day, self.year))
             + (minutes / 60.0 - self.ahead() - 12.0) / 24.0;
-        let g = TAU * days / 365.0;
+        let g = TAU * days / f64::from(year_length(self.year));
         // How far sundials are ahead of clocks, in minutes.
         let ahead = 229.18
             * (0.000_075 + 0.001_868 * g.cos()
@@ -356,8 +430,9 @@ impl Document {
             return vec![];
         };
         let mut all = vec![];
-        for [month, day] in sun.study_days(&study) {
+        for (year, [month, day]) in sun.study_days(&study) {
             let at = |minutes| SunMoment {
+                year,
                 month,
                 day,
                 minutes,

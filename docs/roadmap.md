@@ -336,6 +336,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 325. Balusters on railings, spaced by their type
 326. The key to a plan's colours goes in any corner
 327. Stairs that cut the floors they go up through
+328. A year for the sun: its own leap day, and summer time on its last Sundays
 
 Cloud features are excluded, as in the spec (21).
 
@@ -422,11 +423,11 @@ engineer to look at the results of the structural and energy checks.
   are moved by typing rather than dragging, and their lines cannot be snapped to or measured, so lights do not line up with tiles by themselves.
   Real patterns start from the origin of the project where things are cut. Materials have no physical or thermal properties. IFC files take their names and not how they look.
 - One sun lights every view, and a study plays in all of them at once. Its pictures are of 3D views only, ten to
-  the second, with no video. 29 February can be chosen, and is taken as 1 March; a study over several days does not stop on it. Shadows on a plan come only
+  the second, with no video. Without a year, 29 February is taken as 1 March and a study over several days does not stop on it; with one, only leap years have it. Shadows on a plan come only
   from what it shows and only as far up as it is cut, so roofs cast none, and ceiling plans have none. Glass lets all light through. Shadows are drawn from one
   map of the whole model, so they are coarser on large sites. Sun positions are good to about
-  a degree, lifted as the air bends light, and summer time starts and ends on the same dates every year, with no
-  year to find the last Sundays from.
+  a degree, lifted as the air bends light, and summer time starts and ends on the same dates every year
+  unless a year is given and they are the usual European ones, which then fall on that year's last Sundays of March and October. Other rules for summer time, such as America's second Sunday in March, are typed as dates.
   The crop of a 3D view goes by how wide it looks from the eye, while sheets show 3D views without
   perspective, so things much nearer or further off than the middle can fall on the other side of its
   edge there. Walkthroughs are cropped like other 3D views, the crop going with the camera, and pictures saved of a cropped view are only of what it keeps. The way a walkthrough goes is dragged only in plans, and its heights are changed only from where the

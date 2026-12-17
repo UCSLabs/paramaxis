@@ -68,7 +68,10 @@ impl Studying {
 /// A date and time, as people write them.
 fn written(at: SunMoment) -> String {
     let month = month_name(at.month);
-    format!("{} {month}, {}", at.day, clock(at.minutes))
+    match at.year {
+        Some(year) => format!("{} {month} {year}, {}", at.day, clock(at.minutes)),
+        None => format!("{} {month}, {}", at.day, clock(at.minutes)),
+    }
 }
 
 impl App {
@@ -202,8 +205,9 @@ impl App {
                     };
                     // The date is where the study starts, so that only moves
                     // if there is one day in it.
-                    if [sun.month, sun.day] != [at.month, at.day] {
+                    if (sun.year, sun.month, sun.day) != (at.year, at.month, at.day) {
                         let set = SunSettings {
+                            year: at.year,
                             month: at.month,
                             day: at.day,
                             study: None,
@@ -287,6 +291,7 @@ impl App {
             || {
                 let [month, day, minutes] = [sun.month, sun.day, sun.minutes];
                 let at = SunMoment {
+                    year: sun.year,
                     month,
                     day,
                     minutes,

@@ -124,10 +124,11 @@ use crate::{
 /// detail of single categories in plans, 191 types of the rails of stairs, and
 /// 192 what area schemes are for,
 /// 193 balusters of railing types,
-/// 194 the corners of plans that keys to colours are in, and
-/// 195 stairs that cut what they go up through.
+/// 194 the corners of plans that keys to colours are in,
+/// 195 stairs that cut what they go up through, and
+/// 196 years of suns.
 /// Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 195;
+pub const FORMAT_VERSION: u32 = 196;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.

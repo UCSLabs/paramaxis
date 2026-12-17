@@ -56,9 +56,11 @@ pub enum Field {
     /// Days that summer time starts and ends on.
     SummerOn,
     SummerOff,
+    /// Empty for any year.
+    Year,
 }
 
-const FIELDS: usize = 13;
+const FIELDS: usize = 14;
 
 /// What kind of sun it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -224,6 +226,7 @@ impl Draft {
                 until_day.to_string(),
                 on[1].to_string(),
                 off[1].to_string(),
+                sun.year.map(|y| y.to_string()).unwrap_or_default(),
             ],
             problem: None,
         }
@@ -269,7 +272,16 @@ impl Draft {
     }
 
     fn settings(&self) -> Result<SunSettings, String> {
+        let year = self.typed[Field::Year as usize].trim();
+        let year = match year.is_empty() {
+            true => None,
+            false => Some(
+                year.parse()
+                    .map_err(|_| format!("{year:?} is not a year"))?,
+            ),
+        };
         let sun = SunSettings {
+            year,
             month: self.month,
             day: self.day(Field::Day)?,
             minutes: self.time(Field::Time)?,
@@ -691,6 +703,7 @@ pub fn view<'a>(doc: &'a Document, draft: &'a Draft) -> Element<'a, Message> {
         row![
             typed(Field::Day, "Sun Day", 44.0),
             month_of(draft.month, Message::Month),
+            typed(Field::Year, "Sun Year", 56.0),
         ]
         .spacing(8)
         .align_y(Center)

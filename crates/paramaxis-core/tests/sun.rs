@@ -115,6 +115,68 @@ fn true_north_turns_it_and_a_fixed_sun_stays() {
 }
 
 #[test]
+fn a_year_has_its_own_leap_day_and_summer_time() {
+    let mut doc = Document::new();
+    let on = |year, month, day| SunSettings {
+        year: Some(year),
+        month,
+        day,
+        ..SunSettings::default()
+    };
+    // Only leap years have a 29 February.
+    let set = |doc: &mut Document, sun| doc.transact("Sun", |t| t.set_sun(sun));
+    assert!(set(&mut doc, on(2023, 2, 29)).is_err());
+    assert!(set(&mut doc, on(2000, 2, 29)).is_ok());
+    assert!(set(&mut doc, on(1900, 2, 29)).is_err());
+    assert!(set(&mut doc, on(2024, 2, 29)).is_ok());
+    assert!(set(&mut doc, on(0, 3, 1)).is_err());
+    // And it is not the same day as 1 March then.
+    let leap = doc.position_of(&on(2024, 2, 29));
+    let march = doc.position_of(&on(2024, 3, 1));
+    assert!((leap.altitude - march.altitude).abs() > 0.05);
+    // Clocks go forward on the last Sunday of March: 31 March in 2024, and
+    // 30 March in 2025, and back on the last of October: the 27th in 2024.
+    assert_eq!(on(2024, 3, 30).ahead(), 0.0);
+    assert_eq!(on(2024, 3, 31).ahead(), 1.0);
+    assert_eq!(on(2025, 3, 29).ahead(), 0.0);
+    assert_eq!(on(2025, 3, 30).ahead(), 1.0);
+    assert_eq!(on(2024, 10, 26).ahead(), 1.0);
+    assert_eq!(on(2024, 10, 27).ahead(), 0.0);
+    // Any year goes by the usual dates.
+    let any = SunSettings {
+        year: None,
+        ..on(2024, 3, 30)
+    };
+    assert_eq!(any.ahead(), 1.0);
+    // A study over the end of February stops on its 29th, and goes on into
+    // the next year.
+    let study = |year, until| SunSettings {
+        study: Some(SunStudy {
+            until: Some(until),
+            step: StudyStep::Days(1),
+            ..SunStudy::default()
+        }),
+        ..on(year, 2, 27)
+    };
+    let days = |sun: &SunSettings| -> Vec<_> {
+        let all = doc.study_of(sun).into_iter();
+        all.map(|m| (m.year, m.month, m.day)).collect()
+    };
+    let y = Some(2024);
+    assert_eq!(
+        days(&study(2024, [3, 1])),
+        [(y, 2, 27), (y, 2, 28), (y, 2, 29), (y, 3, 1)]
+    );
+    assert_eq!(days(&study(2023, [3, 1])).len(), 3);
+    let winter = SunSettings {
+        month: 12,
+        day: 31,
+        ..study(2024, [1, 1])
+    };
+    assert_eq!(days(&winter), [(y, 12, 31), (Some(2025), 1, 1)]);
+}
+
+#[test]
 fn ground_is_at_a_level_that_is_there() {
     let mut doc = Document::new();
     let [low, high] = doc
