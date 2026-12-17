@@ -17172,6 +17172,47 @@ mod tests {
     }
 
     #[test]
+    fn tags_that_start_inside_a_crop_are_printed_whole() {
+        use crate::drawing::Item;
+        use paramaxis_core::Point2;
+        let (mut ui, _) = room();
+        ui.named(key::Named::Escape);
+        let view = ui.0.front_plan().unwrap();
+        let wall = *ui.0.model.walls().keys().next().unwrap();
+        let anchor = ui.0.doc.anchor(wall).unwrap();
+        let at = Point2::new(anchor.x - 3000.0, anchor.y - 3000.0);
+        ui.0.change("Tag", |t| t.create_tag(view, wall, at, true).map(|_| ()));
+        let crop = [
+            Point2::new(at.x - 800.0, at.y - 800.0),
+            Point2::new(at.x + 800.0, at.y + 800.0),
+        ];
+        ui.0.change("Crop", |t| t.set_crop(view, Some(crop)));
+        let scale = f64::from(ui.0.plans[&view].scale);
+        // How near the tag's line in print comes to what it is about, on paper.
+        let reach = |ui: &Ui| {
+            let drawn = ui.0.plans[&view].drawing();
+            let tags = Category::Tags.name();
+            let all = drawn.items.iter().zip(drawn.layers());
+            let points = all.filter(|(_, l)| *l == tags).flat_map(|(i, _)| match i {
+                Item::Line { points, .. } => points.clone(),
+                _ => vec![],
+            });
+            let to = (anchor.x / scale, anchor.y / scale);
+            points
+                .map(|q| (q.x - to.0).hypot(q.y - to.1))
+                .fold(f64::MAX, f64::min)
+        };
+        assert!(reach(&ui) < 0.01, "{}", reach(&ui));
+        // One that starts outside is cut at the edge, short of the wall.
+        let outside = [
+            Point2::new(at.x + 900.0, at.y - 800.0),
+            Point2::new(at.x + 2500.0, at.y + 2000.0),
+        ];
+        ui.0.change("Crop", |t| t.set_crop(view, Some(outside)));
+        assert!(reach(&ui) > 1.0, "{}", reach(&ui));
+    }
+
+    #[test]
     fn lines_of_tags_can_end_in_arrowheads() {
         use crate::drawing::Item;
         let (mut ui, _) = room();

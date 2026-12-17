@@ -1448,10 +1448,26 @@ impl Plan {
                 d.text(at, TEXT, shown, ink, Align::Centre);
             }
         }
+        // Notes and tags that start inside a crop are kept whole, leaders and all.
+        let is_cropped = self.crop.is_some() || self.shape.is_some();
+        let starts_inside = |mark: &Mark| {
+            let at = match mark {
+                Mark::Note(n) => n.note.at,
+                Mark::Tag { at, .. } => *at,
+                _ => return false,
+            };
+            is_cropped && self.is_shown(at)
+        };
+        let mut whole = Drawing::on(Category::Tags.name());
         for (id, mark) in &self.marks {
+            let d = if starts_inside(mark) {
+                &mut whole
+            } else {
+                &mut d
+            };
             d.layer = mark.layer();
-            let ink = self.take_pen(&mut d, *id, false);
-            mark.add_to(&mut d, scale, ink);
+            let ink = self.take_pen(d, *id, false);
+            mark.add_to(d, scale, ink);
         }
         d.pen = Pen::default();
         d.layer = "Callouts";
@@ -1464,6 +1480,7 @@ impl Plan {
         if let Some(shape) = &self.shape {
             d = d.within(&path(shape));
         }
+        d.append(whole);
         d.layer = "Legend";
         if let Some((low, high)) = d.bounds().filter(|_| !self.key.fills.is_empty()) {
             let key = &self.key;
