@@ -310,6 +310,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 299. Railing types: post spacing, post width and rails under the handrail, chosen in the options bar
 300. Shafts picked from walls follow them when they move
 301. Edges of shafts follow both parts of a split wall
+302. 29 February is a date the sun can be set to
 
 Cloud features are excluded, as in the spec (21).
 
@@ -397,7 +398,7 @@ engineer to look at the results of the structural and energy checks.
   are moved by typing rather than dragging, and their lines cannot be snapped to or measured, so lights do not line up with tiles by themselves.
   Real patterns start from the origin of the project where things are cut. Materials have no physical or thermal properties. IFC files take their names and not how they look.
 - One sun lights every view, and a study plays in all of them at once. Its pictures are of 3D views only, ten to
-  the second, with no video. Leap days are left out. Shadows on a plan come only
+  the second, with no video. 29 February can be chosen, and is taken as 1 March; a study over several days does not stop on it. Shadows on a plan come only
   from what it shows and only as far up as it is cut, so roofs cast none, and ceiling plans have none. Glass lets all light through. Shadows are drawn from one
   map of the whole model, so they are coarser on large sites. Sun positions are good to about
   a degree, with no refraction, and summer time starts and ends on the same dates every year, with no

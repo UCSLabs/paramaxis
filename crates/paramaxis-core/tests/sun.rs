@@ -77,6 +77,11 @@ fn true_north_turns_it_and_a_fixed_sun_stays() {
     near(z, half, 1e-9);
     for wrong in [
         SunSettings { day: 31, ..fixed },
+        SunSettings {
+            month: 2,
+            day: 30,
+            ..fixed
+        },
         SunSettings { month: 0, ..fixed },
         SunSettings {
             minutes: 1440,
@@ -93,6 +98,20 @@ fn true_north_turns_it_and_a_fixed_sun_stays() {
     ] {
         assert!(doc.transact("Sun", |t| t.set_sun(wrong)).is_err());
     }
+    // A leap day is as the day after it.
+    let leap = SunSettings {
+        month: 2,
+        day: 29,
+        fixed: None,
+        ..fixed
+    };
+    doc.transact("Sun", |t| t.set_sun(leap)).unwrap();
+    let after = doc.position_of(&SunSettings {
+        month: 3,
+        day: 1,
+        ..leap
+    });
+    near(doc.sun_position().altitude, after.altitude, 1e-9);
 }
 
 #[test]

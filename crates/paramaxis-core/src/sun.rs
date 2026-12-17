@@ -143,7 +143,12 @@ impl SunPosition {
 
 const DAYS: [u32; 12] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 
+/// A day of the year, 29 February too. Studies and the sun go by a year that
+/// has no such day, so it is taken as 1 March.
 fn is_date(month: u32, day: u32) -> bool {
+    if [month, day] == [2, 29] {
+        return true;
+    }
     let days = (month.checked_sub(1)).and_then(|m| DAYS.get(m as usize));
     days.is_some_and(|days| (1..=*days).contains(&day))
 }
