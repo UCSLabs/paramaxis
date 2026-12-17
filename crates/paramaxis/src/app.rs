@@ -132,6 +132,8 @@ pub enum Message {
     Strip(Strip),
     Preference(Preference),
     CloseNodeMenu,
+    /// Lists tabs of a pane that there is no room for, or closes that list.
+    PaneMenu(Option<Vec<Panel>>),
     /// A linked scan was read, or could not be.
     Scan(
         String,
@@ -792,6 +794,8 @@ pub struct App {
     node_menu: Option<(Node, Point)>,
     /// The list of types open under a button, and where.
     pub type_menu: Option<(Kinds, Point)>,
+    /// Tabs of a pane that there was no room for, listed where they were asked for.
+    pub pane_menu: Option<(Vec<Panel>, Point)>,
     /// A view being dragged from the browser on to a sheet.
     dragging: Option<Panel>,
     /// Linked scans that are yet to be read, and where they are.
@@ -1008,6 +1012,7 @@ impl App {
             browser: browser::State::default(),
             node_menu: None,
             type_menu: None,
+            pane_menu: None,
             dragging: None,
             scans: vec![],
             folded: BTreeSet::new(),
@@ -1281,6 +1286,9 @@ impl App {
         match message {
             Message::File(message) => return self.update_file(message).map(Message::File),
             Message::Dock(message) => {
+                if matches!(message, dock::Message::Front(_)) {
+                    self.pane_menu = None;
+                }
                 // Let go of, wherever that was.
                 if matches!(message, dock::Message::Released) && self.dragging.take().is_some() {
                     self.notice = None;
@@ -1396,6 +1404,7 @@ impl App {
                 self.preferences.save();
             }
             Message::CloseNodeMenu => self.node_menu = None,
+            Message::PaneMenu(tabs) => self.pane_menu = tabs.map(|t| (t, pointer())),
             Message::Scan(path, read) => self.show_scan(&path, read),
             Message::Kinds(kinds) => self.type_menu = kinds.map(|k| (k, pointer())),
             Message::Start(kind) => {
@@ -8621,6 +8630,17 @@ impl App {
         let type_menu = self.type_menu.map(|(kinds, at)| {
             menu::overlay(at, move || self.types_for(kinds), Message::Kinds(None))
         });
+        let pane_menu = self.pane_menu.as_ref().map(|(tabs, at)| {
+            let items = move || {
+                let item = |panel: &Panel| Item::Action {
+                    label: panel.title(&self.doc),
+                    shortcut: String::new(),
+                    message: Some(Message::Dock(dock::Message::Front(*panel))),
+                };
+                tabs.iter().map(item).collect()
+            };
+            menu::overlay(*at, items, Message::PaneMenu(None))
+        });
         let node_menu = self.node_menu.map(|(node, at)| {
             menu::overlay(at, move || self.node_items(node), Message::CloseNodeMenu)
         });
@@ -8630,6 +8650,7 @@ impl App {
             .push(menu)
             .push(file_menu)
             .push(node_menu)
+            .push(pane_menu)
             .push(type_menu)
             .push(filter)
             .push(
@@ -8664,7 +8685,22 @@ impl App {
         let several = views.filter(|p| viewing::is_view(*p)).count() > 1;
         let working = self.active_view().filter(|_| several);
         let grid = pane_grid(&self.dock.panes, |pane, tabs, _| {
-            let labels = tabs.panels.iter().map(|&panel| {
+            // As many as there is room for, and the rest in a list.
+            let wide = |panel: &Panel| {
+                let dot = if working == Some(*panel) { 13.0 } else { 0.0 };
+                panel.title(&self.doc).chars().count() as f32 * 6.6 + 16.0 + 26.0 + dot
+            };
+            let widths: Vec<f32> = tabs.panels.iter().map(wide).collect();
+            let room = self.dock.width_of(pane).map_or(f32::MAX, |w| w - 44.0);
+            let (shown, rest) = dock::fitting(&widths, tabs.active, room);
+            let rest: Vec<Panel> = rest.into_iter().map(|i| tabs.panels[i]).collect();
+            let more = (!rest.is_empty()).then(|| {
+                button(text(format!("▾ {}", rest.len())).size(12))
+                    .padding([4, 8])
+                    .style(button::text)
+                    .on_press(Message::PaneMenu(Some(rest)))
+            });
+            let labels = shown.into_iter().map(|i| tabs.panels[i]).map(|panel| {
                 let active = panel == tabs.active();
                 let title = panel.title(&self.doc);
                 let is_working = working == Some(panel);
@@ -8686,11 +8722,11 @@ impl App {
                     .style(move |theme: &Theme| tab_style(theme, active))
                     .into()
             });
-            let bar = pane_grid::TitleBar::new(container(row(labels)).clip(true)).style(
-                |theme: &Theme| {
+            let labels = row(labels).push(more);
+            let bar =
+                pane_grid::TitleBar::new(container(labels).clip(true)).style(|theme: &Theme| {
                     container::background(theme.extended_palette().background.weak.color)
-                },
-            );
+                });
             pane_grid::Content::new(self.panel(tabs.active()))
                 .title_bar(bar)
                 .style(container::bordered_box)
@@ -16339,6 +16375,39 @@ mod tests {
         assert!(ui.0.status().contains("already"), "{}", ui.0.status());
         drag(&mut ui, Point::new(150.0, 500.0));
         assert!(placed(&ui).len() == 1 && ui.0.dragging.is_none());
+    }
+
+    #[test]
+    fn tabs_with_no_room_are_listed() {
+        let (mut ui, _) = room();
+        ui.named(key::Named::Escape);
+        let plan = ui.0.active_plan().unwrap();
+        // Many views in the pane with the plan, and the dock not so wide.
+        use paramaxis_tools::Facing;
+        for facing in [Facing::North, Facing::South, Facing::East, Facing::West] {
+            let panel = Panel::Elevation(Source::Facing(facing));
+            let _ = ui.0.update(Message::Browser(browser::Message::Open(panel)));
+        }
+        let _ =
+            ui.0.update(Message::Browser(browser::Message::Open(Panel::Plan(plan))));
+        let small = Size::new(900.0, 500.0);
+        let _ =
+            ui.0.update(Message::Dock(dock::Message::AreaChanged(small)));
+        ui.centre_of("Floor Plan: L1");
+        let left_out = (1..6).map(|n| format!("▾ {n}"));
+        let left_out: Vec<_> = left_out.collect();
+        ui.act(|s| {
+            let found = left_out
+                .iter()
+                .find_map(|label| s.click(label.as_str()).ok());
+            drop(found.expect("a list of those left out"));
+        });
+        let (listed, _) = ui.0.pane_menu.clone().expect("a list of those left out");
+        assert!(!listed.is_empty() && !listed.contains(&Panel::Plan(plan)));
+        let last = *listed.last().unwrap();
+        ui.choose(&last.title(&ui.0.doc));
+        assert!(ui.0.pane_menu.is_none());
+        assert!(ui.0.dock.is_visible(last), "{last:?} is in front");
     }
 
     #[test]

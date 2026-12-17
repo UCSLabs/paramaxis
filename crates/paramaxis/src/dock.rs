@@ -128,6 +128,8 @@ pub enum Message {
     Resized(pane_grid::ResizeEvent),
     AreaChanged(Size),
     Closed(Panel),
+    /// Brings a panel to the front of its pane.
+    Front(Panel),
 }
 
 pub struct Dock {
@@ -205,6 +207,10 @@ impl Dock {
             Message::AreaChanged(size) => self.area = size,
             Message::Closed(panel) => {
                 self.close(panel);
+                return true;
+            }
+            Message::Front(panel) => {
+                self.open(panel);
                 return true;
             }
         }
@@ -363,6 +369,14 @@ impl Dock {
         Some((*pane, region_at(*area, drag.pointer)))
     }
 
+    /// How wide a pane is, once the dock knows its own size.
+    pub fn width_of(&self, pane: Pane) -> Option<f32> {
+        let known = self.area.width > 0.0;
+        known
+            .then(|| self.regions().get(&pane).map(|r| r.width))
+            .flatten()
+    }
+
     fn regions(&self) -> std::collections::BTreeMap<Pane, Rectangle> {
         self.panes
             .layout()
@@ -511,6 +525,24 @@ impl Dock {
 }
 
 /// The outer quarter on each side docks beside the pane; the middle adds a tab.
+/// Which of some tabs, each so wide, there is room for: the one in front
+/// always, then the rest in order while they fit. The others are left over.
+pub fn fitting(widths: &[f32], front: usize, room: f32) -> (Vec<usize>, Vec<usize>) {
+    let mut left = room - widths.get(front).copied().unwrap_or_default();
+    let (mut shown, mut rest) = (vec![], vec![]);
+    for (i, wide) in widths.iter().enumerate() {
+        if i == front {
+            shown.push(i);
+        } else if rest.is_empty() && *wide <= left {
+            left -= wide;
+            shown.push(i);
+        } else {
+            rest.push(i);
+        }
+    }
+    (shown, rest)
+}
+
 fn region_at(area: Rectangle, point: Point) -> Region {
     let x = (point.x - area.x) / area.width;
     let y = (point.y - area.y) / area.height;
@@ -581,6 +613,20 @@ mod tests {
         assert!(dock.drop_preview().is_some());
         dock.update(Message::Released);
         assert!(!dock.is_pressed());
+    }
+
+    #[test]
+    fn tabs_that_do_not_fit_are_left_over() {
+        assert_eq!(
+            fitting(&[50.0, 50.0, 50.0], 0, 200.0),
+            (vec![0, 1, 2], vec![])
+        );
+        // The one in front stays, even last; once one is left out, so is the rest.
+        assert_eq!(
+            fitting(&[50.0, 90.0, 20.0, 50.0], 3, 160.0),
+            (vec![0, 3], vec![1, 2])
+        );
+        assert_eq!(fitting(&[300.0], 0, 100.0), (vec![0], vec![]));
     }
 
     #[test]
