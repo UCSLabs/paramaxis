@@ -797,6 +797,7 @@ impl Document {
             Record::Material(material) => Ok(&material.name),
             Record::Pattern(pattern) => Ok(&pattern.name),
             Record::LinePattern(pattern) => Ok(&pattern.name),
+            Record::PhaseFilter(filter) => Ok(&filter.name),
             Record::Parameter(p) => Ok(&p.def.name),
             Record::Global(g) => Ok(&g.name),
             Record::Schedule(s) => Ok(&s.name),
@@ -3222,6 +3223,7 @@ impl Document {
             Record::Combination(c) => c.factors.retain(|(id, _)| !deleted.contains(id)),
             Record::Pattern(_)
             | Record::LinePattern(_)
+            | Record::PhaseFilter(_)
             | Record::AreaScheme(_)
             | Record::Phase(_)
             | Record::OptionSet(_)

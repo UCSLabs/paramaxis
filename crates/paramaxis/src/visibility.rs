@@ -133,6 +133,7 @@ impl Target {
                     hidden: settings.hidden,
                     graphics: settings.graphics,
                     filters: settings.filters,
+                    options: settings.options,
                     ..t.upright(side)
                 };
                 t.set_upright(upright)
@@ -197,6 +198,9 @@ pub enum Message {
     ShowFilter(usize, bool),
     DrawFilter(usize, Graphics),
     RemoveFilter(usize),
+    /// The option that it shows of an option set, or `None` for the one
+    /// being edited or the primary.
+    ShowOption(ElementId, Option<ElementId>),
     EditFilter(ElementId),
     EditLines(Lines),
     /// A change to the rules of the filter being edited.
@@ -254,6 +258,54 @@ impl fmt::Display for PatternChoice {
 }
 
 /// Applies a change that concerns the settings alone.
+/// An option to show, by its name, or none for what is usual.
+#[derive(Debug, Clone, PartialEq)]
+struct OptionChoice(Option<ElementId>, String);
+
+impl fmt::Display for OptionChoice {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.1)
+    }
+}
+
+/// Which option of each set it shows, if the project has any.
+fn design_options<'a>(doc: &'a Document, settings: &ViewSettings) -> Option<Element<'a, Message>> {
+    let sets = doc.option_sets();
+    if sets.is_empty() {
+        return None;
+    }
+    let rows = sets.into_iter().map(|set| {
+        let usual = OptionChoice(None, "Automatic".into());
+        let options = doc
+            .options_in(set)
+            .into_iter()
+            .map(|o| OptionChoice(Some(o), doc.name(o).unwrap_or_default().into()));
+        let choices: Vec<_> = std::iter::once(usual).chain(options).collect();
+        let now = settings.options.get(&set).copied();
+        let shown = choices.iter().find(|c| c.0 == now).cloned();
+        row![
+            text(doc.name(set).unwrap_or_default())
+                .size(TEXT_SIZE)
+                .width(Fill),
+            pick_list(choices, shown, move |c| Message::ShowOption(set, c.0))
+                .text_size(TEXT_SIZE)
+                .padding([2, 6])
+                .width(180),
+        ]
+        .spacing(6)
+        .align_y(Center)
+        .into()
+    });
+    let column = column![
+        text("Design options").size(13).style(text::primary),
+        text("Automatic is the option being edited, or else the primary one.")
+            .size(11)
+            .style(text::secondary),
+        column(rows).spacing(6),
+    ];
+    Some(column.spacing(6).into())
+}
+
 pub fn apply(settings: &mut ViewSettings, message: &Message) {
     match message {
         Message::Show(category, true) => drop(settings.hidden.remove(category)),
@@ -262,6 +314,8 @@ pub fn apply(settings: &mut ViewSettings, message: &Message) {
         Message::ShowFilter(i, on) => settings.filters[*i].visible = *on,
         Message::DrawFilter(i, graphics) => settings.filters[*i].graphics = *graphics,
         Message::RemoveFilter(i) => drop(settings.filters.remove(*i)),
+        Message::ShowOption(set, Some(option)) => drop(settings.options.insert(*set, *option)),
+        Message::ShowOption(set, None) => drop(settings.options.remove(set)),
         _ => {}
     }
 }
@@ -476,6 +530,7 @@ impl Visibility {
                     column(filters).spacing(10),
                     add,
                 ]
+                .push(design_options(doc, &settings))
                 .spacing(8)
                 .width(Fill),
             ]

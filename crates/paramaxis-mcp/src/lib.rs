@@ -565,7 +565,11 @@ impl Server {
                         })?)
                     }
                 };
-                let moment = phase.map(|phase| Moment { phase, demolition });
+                let moment = phase.map(|phase| Moment {
+                    phase,
+                    demolition,
+                    options: Default::default(),
+                });
                 let model = BuildingModel::at(doc, moment);
                 write_ifc(doc, &model, &name, &when)
             }

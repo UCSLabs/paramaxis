@@ -268,7 +268,13 @@ fn doors_keep_to_the_life_of_their_wall() {
     });
     let door = door.unwrap();
     // A new door in an old wall: the wall was whole before.
-    let moment = |phase, demolition| Some(Moment { phase, demolition });
+    let moment = |phase, demolition| {
+        Some(Moment {
+            phase,
+            demolition,
+            options: Default::default(),
+        })
+    };
     let then = BuildingModel::at(&p.doc, moment(existing, true));
     assert!(then.walls()[&wall].openings().is_empty());
     assert_eq!(
@@ -673,4 +679,139 @@ fn elevations_and_3d_views_have_phases_too() {
         .transact("Merge", |t| t.combine_phases(existing, new))
         .unwrap();
     assert_eq!(p.doc.upright(None).phase, Some(new));
+}
+
+#[test]
+fn views_can_show_an_option_that_is_not_primary() {
+    let mut p = project();
+    room(&mut p);
+    let set = p
+        .doc
+        .transact("Set", |t| t.create_option_set("Division"))
+        .unwrap();
+    let first = p.doc.options_in(set)[0];
+    let second = p.doc.transact("Option", |t| t.create_option(set)).unwrap();
+    p.doc.set_active_option(Some(second));
+    let placement = WallPlacement {
+        line: line(3000.0, 0.0, 3000.0, 4000.0),
+        ..p.placement(WallExtent::UpToLevel(p.l2))
+    };
+    let wall = p.wall(&placement);
+    p.doc.set_active_option(None);
+    let plan = p.doc.views()[0].0;
+    // As usual, the primary.
+    assert_eq!(p.doc.moment_of(plan), None);
+    assert!(!BuildingModel::new(&p.doc).walls().contains_key(&wall));
+    let mut settings = p.doc.view_settings(plan).unwrap().into_owned();
+    settings.options.insert(set, second);
+    p.doc
+        .transact("Show", |t| t.set_view_settings(plan, settings.clone()))
+        .unwrap();
+    let moment = p.doc.moment_of(plan).expect("its own moment");
+    assert!(
+        BuildingModel::at(&p.doc, Some(moment))
+            .walls()
+            .contains_key(&wall)
+    );
+    // Choosing the one that is usual anyway changes nothing.
+    settings.options.insert(set, first);
+    p.doc
+        .transact("Show", |t| t.set_view_settings(plan, settings.clone()))
+        .unwrap();
+    assert_eq!(p.doc.moment_of(plan), None);
+    // An option is only of its own set.
+    let other = p
+        .doc
+        .transact("Set", |t| t.create_option_set("Roof"))
+        .unwrap();
+    settings.options.insert(other, second);
+    assert!(
+        p.doc
+            .transact("No", |t| t.set_view_settings(plan, settings))
+            .is_err()
+    );
+    // A set that is gone is forgotten.
+    p.doc.transact("Gone", |t| t.accept_primary(set)).unwrap();
+    assert!(p.doc.view_settings(plan).unwrap().options.is_empty());
+}
+
+#[test]
+fn phase_filters_can_be_of_ones_own() {
+    use paramaxis_core::Shown;
+    let mut p = project();
+    let walls = room(&mut p);
+    let shows = [
+        Shown::Hidden,
+        Shown::Usual,
+        Shown::Overridden,
+        Shown::Hidden,
+    ];
+    let own = p
+        .doc
+        .transact("Filter", |t| t.create_phase_filter("Old only", shows))
+        .unwrap();
+    assert!(
+        p.doc
+            .transact("No", |t| t.create_phase_filter("Show All", shows))
+            .is_err()
+    );
+    assert!(
+        p.doc
+            .transact("No", |t| t.create_phase_filter("Old only", shows))
+            .is_err()
+    );
+    let filter = PhaseFilter::Own(own);
+    assert!(
+        p.doc
+            .phase_filters()
+            .iter()
+            .any(|(f, n)| *f == filter && n == "Old only")
+    );
+    assert_eq!(p.doc.phase_graphics(filter, PhaseStatus::New), None);
+    assert_eq!(
+        p.doc.phase_graphics(filter, PhaseStatus::Existing),
+        Some(Graphics::default())
+    );
+    let red = p
+        .doc
+        .phase_graphics(filter, PhaseStatus::Demolished)
+        .unwrap();
+    assert!(red.color.is_some());
+    // The project says how what is overridden is drawn.
+    let green = Graphics {
+        color: Some(Color { r: 0, g: 150, b: 0 }),
+        ..Graphics::default()
+    };
+    p.doc
+        .transact("Green", |t| {
+            t.set_status_graphics(PhaseStatus::Demolished, Some(green))
+        })
+        .unwrap();
+    assert_eq!(
+        p.doc.phase_graphics(filter, PhaseStatus::Demolished),
+        Some(green)
+    );
+    // A plan that uses it hides what is new.
+    let plan = p.doc.views()[0].0;
+    let mut settings = p.doc.view_settings(plan).unwrap().into_owned();
+    settings.phase_filter = filter;
+    p.doc
+        .transact("Use", |t| t.set_view_settings(plan, settings))
+        .unwrap();
+    let model = BuildingModel::new(&p.doc);
+    let look = p.doc.look(plan, &model).unwrap();
+    assert_eq!(look.of(walls[0]), None);
+    drop(look);
+    // Without it, views go back to showing all.
+    p.doc
+        .transact("Rename", |t| t.rename(own, "Older"))
+        .unwrap();
+    assert_eq!(p.doc.phase_filter_name(filter), "Older");
+    p.doc
+        .transact("Delete", |t| t.delete(own).map(drop))
+        .unwrap();
+    assert_eq!(
+        p.doc.view_settings(plan).unwrap().phase_filter,
+        PhaseFilter::ShowAll
+    );
 }

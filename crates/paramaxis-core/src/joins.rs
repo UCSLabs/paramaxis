@@ -1935,7 +1935,7 @@ impl BuildingModel {
         doc: &Document,
         changed: Option<&BTreeSet<ElementId>>,
     ) -> BTreeSet<ElementId> {
-        let era = crate::phase::Era::new(doc, self.moment);
+        let era = crate::phase::Era::new(doc, self.moment.as_ref());
         let same = era == self.era;
         self.era = era;
         // Levels, types and the like can reach any wall.

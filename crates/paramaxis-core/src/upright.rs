@@ -77,6 +77,14 @@ pub struct Upright {
     /// `None` for what is usual: the building as it is at the end of the phase.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub phase_filter: Option<PhaseFilter>,
+    /// The option that it shows of each option set that it does not leave to
+    /// the one being edited or the primary.
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        with = "crate::model::id_pairs"
+    )]
+    pub options: BTreeMap<ElementId, ElementId>,
     /// Edges that it draws in its own way. No template says anything of those.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub linework: Vec<crate::ViewEdge>,
@@ -246,6 +254,7 @@ impl Upright {
             detail: like.detail,
             shadows: like.shadows,
             phase_filter: Some(like.phase_filter).filter(|f| *f != PhaseFilter::ShowComplete),
+            options: like.options.clone(),
             ..self
         }
     }
@@ -266,6 +275,7 @@ impl Upright {
             detail: self.detail.filter(|d| *d != DetailLevel::Fine),
             shadows: self.shadows,
             phase_filter: self.filter_of_phases(),
+            options: self.options.clone(),
             ..Default::default()
         }
     }
@@ -319,8 +329,13 @@ impl Upright {
             filters: std::mem::take(&mut self.filters),
             ..ViewSettings::default()
         };
-        settings.forget(gone);
+        settings.forget(&gone);
         (self.graphics, self.filters) = (settings.graphics, settings.filters);
+        self.options
+            .retain(|set, option| !gone(*set) && !gone(*option));
+        if matches!(self.phase_filter, Some(PhaseFilter::Own(id)) if gone(id)) {
+            self.phase_filter = None;
+        }
     }
 
     pub(crate) fn section(&self) -> Option<ElementId> {
@@ -432,6 +447,7 @@ impl Document {
         upright
             .phase
             .map_or(Ok(()), |p| self.phase(p).map(|_| ()))?;
+        crate::view::check_choices(self, &upright.options, upright.filter_of_phases())?;
         self.check_view_edges(&upright.linework)?;
         self.check_own_values(Category::Views, &upright.values)?;
         if let Some(saved) = &upright.saved {

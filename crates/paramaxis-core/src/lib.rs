@@ -195,7 +195,7 @@ pub use parameter::{
 pub use part::PartShape;
 pub use paste::{Clip, PasteOn};
 pub use pens::{Dashes, LineMark, LinePattern, LineWeights, OwnLinePattern, PENS, Pens};
-pub use phase::{Moment, Phase, PhaseFilter, PhaseStatus};
+pub use phase::{Moment, OwnPhaseFilter, Phase, PhaseFilter, PhaseStatus, Shown};
 pub use plane::{ModelLine, Surface, WorkPlane};
 pub use print::{Inks, NamedSetup, PrintSet, PrintSetup, Printed, Turned};
 pub use project_parameter::ProjectParameter;

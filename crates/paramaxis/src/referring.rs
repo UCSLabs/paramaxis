@@ -141,7 +141,7 @@ impl<'a> InView<'a> {
     ) -> Option<Self> {
         if let Placed::Plan(view) = view {
             let moment = doc.moment_of(view);
-            let own = moment.map(|_| BuildingModel::at(doc, moment));
+            let own = moment.clone().map(|_| BuildingModel::at(doc, moment));
             return Self::plan(doc, own.as_ref().unwrap_or(model), scene, view);
         }
         let panel = panel_of(view)?;

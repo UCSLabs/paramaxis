@@ -734,6 +734,8 @@ pub(crate) enum Record {
     Material(crate::Material),
     Pattern(crate::Pattern),
     LinePattern(crate::OwnLinePattern),
+    /// A phase filter of the project's own.
+    PhaseFilter(crate::OwnPhaseFilter),
     Style(Style),
     Schedule(crate::Schedule),
     View(View),
@@ -771,6 +773,28 @@ impl Record {
 }
 
 /// Stores a parameter table as a list of pairs, since JSON keys must be text.
+/// Maps from one element to another, as lists of pairs in files.
+pub(crate) mod id_pairs {
+    use std::collections::BTreeMap;
+
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    use super::ElementId;
+
+    pub fn serialize<S: Serializer>(
+        map: &BTreeMap<ElementId, ElementId>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(map)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<BTreeMap<ElementId, ElementId>, D::Error> {
+        Ok(Vec::deserialize(deserializer)?.into_iter().collect())
+    }
+}
+
 pub(crate) mod pairs {
     use serde::{Deserialize, Deserializer, Serializer};
 

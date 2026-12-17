@@ -1853,8 +1853,8 @@ impl App {
             if schedule.stale && self.dock.is_visible(Panel::Schedule(id)) {
                 let moment = self.doc.moment_listed(id);
                 let model = moment.map(|moment| {
-                    let made = || BuildingModel::at(&self.doc, Some(moment));
-                    &*self.moments.entry(moment).or_insert_with(made)
+                    let made = || BuildingModel::at(&self.doc, Some(moment.clone()));
+                    &*self.moments.entry(moment.clone()).or_insert_with(made)
                 });
                 schedule.refresh(&self.doc, model.unwrap_or(&self.model));
             }
@@ -1880,8 +1880,8 @@ impl App {
                 continue;
             }
             if let Some(moment) = self.doc.moment_of(view) {
-                let made = || BuildingModel::at(&self.doc, Some(moment));
-                self.moments.entry(moment).or_insert_with(made);
+                let made = || BuildingModel::at(&self.doc, Some(moment.clone()));
+                self.moments.entry(moment.clone()).or_insert_with(made);
             }
             let model = model_in(&self.doc, &self.model, &self.moments, view);
             if let Some(plan) = Plan::new(&self.doc, model, view) {
@@ -6297,7 +6297,7 @@ impl App {
                     }
                 }
                 None => {
-                    let model = BuildingModel::at(&self.doc, Some(moment));
+                    let model = BuildingModel::at(&self.doc, Some(moment.clone()));
                     self.moments.insert(moment, model);
                 }
             }
@@ -6463,7 +6463,42 @@ impl App {
                 self.change("Design Option", |t| t.assign_option(&selected, option));
             }
             M::Accept(set) => self.change("Accept Primary", |t| t.accept_primary(set)),
-            M::Delete(id) => self.change("Delete Option", |t| t.delete(id)),
+            M::Delete(id) => match self.doc.own_phase_filter(id) {
+                Ok(_) => self.change("Delete Phase Filter", |t| t.delete(id)),
+                Err(_) => self.change("Delete Option", |t| t.delete(id)),
+            },
+            M::Tab(tab) => {
+                if let Some(dialog) = &mut self.manage {
+                    dialog.tab = tab;
+                }
+            }
+            M::NewFilter => {
+                let own = self.doc.phase_filters().into_iter();
+                let own = own.filter_map(|(f, _)| match f {
+                    paramaxis_core::PhaseFilter::Own(id) => Some(id),
+                    _ => None,
+                });
+                let name = self.free_name("Phase Filter", &own.collect::<Vec<_>>());
+                let shows = paramaxis_core::PhaseFilter::ShowAll
+                    .built_in()
+                    .unwrap_or([paramaxis_core::Shown::Usual; 4]);
+                self.change("New Phase Filter", |t| t.create_phase_filter(&name, shows));
+            }
+            M::FilterShows(id, status, shown) => {
+                let Ok(mut filter) = self.doc.own_phase_filter(id).cloned() else {
+                    return;
+                };
+                let at = paramaxis_core::PhaseStatus::ALL
+                    .iter()
+                    .position(|s| *s == status);
+                filter.shows[at.unwrap_or(0)] = shown;
+                self.change("Phase Filter", |t| t.set_phase_filter(id, filter));
+            }
+            M::StatusLooks(status, graphics) => {
+                self.change("Phase Graphics", |t| {
+                    t.set_status_graphics(status, graphics)
+                });
+            }
             M::Close => self.manage = None,
         }
     }
@@ -14236,6 +14271,89 @@ mod tests {
         ui.centre_of("Modify");
         let _ = ui.0.update(Message::Preference(Preference::RemoveQuick(0)));
         assert!(ui.0.preferences.quick.is_empty());
+    }
+
+    #[test]
+    fn views_show_chosen_options_and_phase_filters_of_their_own() {
+        let (mut ui, _) = room();
+        ui.named(key::Named::Escape);
+        let plan = ui.0.active_plan().unwrap();
+        let level = ui.0.doc.levels()[0];
+        let mut made = None;
+        ui.0.change("Options", |t| {
+            let set = t.create_option_set("Division")?;
+            let second = t.create_option(set)?;
+            let line = paramaxis_core::Line2::new(
+                paramaxis_core::Point2::new(1000.0, -1000.0),
+                paramaxis_core::Point2::new(1000.0, 1000.0),
+            );
+            let wall = paramaxis_core::WallPlacement::new(
+                t.default_wall_type(),
+                level,
+                line,
+                paramaxis_core::WallExtent::Up(2000.0),
+            );
+            let wall = t.create_wall(&wall)?;
+            t.assign_option(&[wall].into(), Some(second))?;
+            made = Some((set, second));
+            Ok(())
+        });
+        let (set, second) = made.unwrap();
+        let walls = |ui: &Ui| ui.0.plans[&plan].walls.len();
+        assert_eq!(walls(&ui), 4, "{}", ui.0.status());
+        ui.type_keys("vg");
+        ui.centre_of("Design options");
+        ui.centre_of("Division");
+        let send = |ui: &mut Ui, m| drop(ui.0.update(Message::Visibility(m)));
+        send(&mut ui, visibility::Message::ShowOption(set, Some(second)));
+        assert_eq!(ui.0.doc.view_settings(plan).unwrap().options[&set], second);
+        assert_eq!(walls(&ui), 5, "{}", ui.0.status());
+        send(&mut ui, visibility::Message::ShowOption(set, None));
+        assert_eq!(walls(&ui), 4);
+        send(&mut ui, visibility::Message::Close);
+
+        // Phase filters of the project's own, and how phases are drawn.
+        let send = |ui: &mut Ui, m| drop(ui.0.update(Message::Manage(m)));
+        ui.0.run(Command::Manage(manage::Page::Phases));
+        ui.choose("Phase filters");
+        ui.centre_of("Show Previous + New");
+        ui.choose("New filter");
+        let own =
+            ui.0.doc
+                .phase_filters()
+                .into_iter()
+                .find_map(|(f, _)| match f {
+                    paramaxis_core::PhaseFilter::Own(id) => Some(id),
+                    _ => None,
+                });
+        let own = own.expect("a new filter");
+        use paramaxis_core::{PhaseStatus, Shown};
+        send(
+            &mut ui,
+            manage::Message::FilterShows(own, PhaseStatus::New, Shown::Hidden),
+        );
+        let shows = ui.0.doc.own_phase_filter(own).unwrap().shows;
+        assert_eq!(shows[0], Shown::Hidden);
+        ui.choose("Graphic overrides");
+        ui.centre_of("Demolished");
+        let blue = Graphics {
+            color: Some(paramaxis_core::Color { r: 0, g: 0, b: 200 }),
+            ..Graphics::default()
+        };
+        send(
+            &mut ui,
+            manage::Message::StatusLooks(PhaseStatus::Demolished, Some(blue)),
+        );
+        assert_eq!(ui.0.doc.status_graphics(PhaseStatus::Demolished), blue);
+        send(
+            &mut ui,
+            manage::Message::StatusLooks(PhaseStatus::Demolished, None),
+        );
+        assert!(ui.0.doc.project().phase_graphics.is_empty());
+        ui.choose("Phase filters");
+        send(&mut ui, manage::Message::Delete(own));
+        assert_eq!(ui.0.doc.phase_filters().len(), 7);
+        ui.choose("Done");
     }
 
     #[test]

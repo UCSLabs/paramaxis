@@ -270,6 +270,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 259. Plans, elevations, sections and callouts cropped to any outline of straight sides (4, 9.11)
 260. Colour schemes: chosen colours and patterns for each value or for ranges, for rooms and areas (15.40)
 261. Object styles for subcategories, such as the frames and glass of windows and parts of families, with materials by category and subcategory (15.18, 15.3)
+262. Views and templates set to a design option, phase filters of one's own, and how phases are drawn (2.6, 2.7, 15.3, 15.48)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -302,7 +303,7 @@ Views, sheets and documents:
 17. Crops that are not rectangles (done)
 18. Colour schemes with chosen colours and ranges (done)
 19. Object styles for parts of categories, line patterns of one's own, and patterns by category (done)
-20. Views set to a design option, and phase filters of one's own
+20. Views set to a design option, and phase filters of one's own (done)
 21. Dimensions, layers by choice, and elevations in DWG and DXF files
 22. Contours with heights, and ground with areas of different materials
 23. Schedules with heights of rows, and lettering for each part
@@ -614,11 +615,11 @@ engineer to look at the results of the structural and energy checks.
   driven by tests and by hand with the real app on macOS, not yet by an assistant. It writes notes, tags
   and dimensions on plans only, all in one look, and cannot make clouds, matchlines, guide
   grids or title blocks, or see a picture of what it has drawn. PDFs need the app to be open.
-- Phases have the usual seven filters and fixed colours for what they single out,
-  with no way to make others. Categories with no status of their own in
+- Phase filters of one's own and the graphic overrides of phases say nothing of cut or
+  surface patterns, nor of materials. Categories with no status of their own in
   IFC, such as furniture and services, are written without one, and a file read back has two phases whatever it came from. Separation lines, grids and annotation have no phase.
-- Every view shows the same design option: the one being edited, or the primary. A view
-  cannot be set to show another, and an element can be in only one option.
+- An element can be in only one option. Schedules list the option being edited or the
+  primary one of each set, whatever the views show.
 - What is written with a group is on one plan of its own level, and comes with every copy:
   it cannot be left off one of them. Finishing an edit rebuilds the other copies. Tags and
   dimensions of their own stay, but not locks between them and the rest of the project, and

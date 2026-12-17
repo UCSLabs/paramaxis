@@ -5,9 +5,10 @@ use std::collections::BTreeSet;
 use paramaxis_core::browse::Listed;
 use paramaxis_core::{
     BuildingModel, BuiltIn, Calculation, Category, Color, ColorRow, ColorScheme, Column, Document,
-    Draft, ElementId, Facing, Line2, MarkShape, Note, PaperSize, ParameterGroup, ParameterId, Part,
-    PasteOn, Placed, Point2, Reference, Revision, Schedule, ScheduleField, SchedulePart, Share,
-    Sheet, SheetShape, Side, Symbol, SymbolView, Transaction, ViewKind, ViewMark, Viewport,
+    Draft, ElementId, Facing, Line2, MarkShape, Note, OwnPhaseFilter, PaperSize, ParameterGroup,
+    ParameterId, Part, PasteOn, PhaseFilter, Placed, Point2, Reference, Revision, Schedule,
+    ScheduleField, SchedulePart, Share, Sheet, SheetShape, Shown, Side, Symbol, SymbolView,
+    Transaction, ViewKind, ViewMark, ViewSettings, Viewport,
 };
 use serde_json::{Map, Value as Json, json};
 
@@ -262,6 +263,46 @@ pub const OPERATIONS: &[Operation] = &[
                 Text,
                 "The name of one to colour the rooms or areas of a plan by, or \"\" for none.",
             ),
+            (
+                "phase_filter",
+                Text,
+                "Such as Show All, Show Complete or one of the project's own.",
+            ),
+            (
+                "design_options",
+                Anything,
+                "An object from the name of each option set to the option to show, or \
+                 \"Automatic\" for the one being edited or else the primary.",
+            ),
+        ],
+    },
+    Operation {
+        name: "create_design_option",
+        about: "Adds an option to an option set, making the set if it is not there yet: the \
+                first option of a set is its primary one. Views show the primary unless \
+                set_view says otherwise.",
+        required: &[("set", Text, "The name of the option set, such as Entrance.")],
+        optional: &[
+            ("name", Text, "What the option is called."),
+            (
+                "ids",
+                Ids,
+                "Elements to move into it from the main model or another option.",
+            ),
+        ],
+    },
+    Operation {
+        name: "set_phase_filter",
+        about: "Adds a phase filter of the project's own, or changes the one of that name. Each \
+                status says By category, Overridden or Not displayed. Those that come with every \
+                project cannot be changed.",
+        required: &[("name", Text, "")],
+        optional: &[
+            ("new", Text, "By category if left out when adding one."),
+            ("existing", Text, ""),
+            ("demolished", Text, ""),
+            ("temporary", Text, ""),
+            ("rename", Text, "A new name for it."),
         ],
     },
     Operation {
@@ -722,6 +763,118 @@ fn set_object_style(t: &mut Transaction<'_>, a: &Args<'_>) -> Result<ElementId, 
     Ok(id)
 }
 
+/// Sets the phase filter and design options that a view shows. False if
+/// neither was asked for.
+fn choose(t: &Transaction<'_>, a: &Args<'_>, settings: &mut ViewSettings) -> Result<bool, Problem> {
+    let mut changed = false;
+    if let Some(name) = a.optional("phase_filter")? {
+        settings.phase_filter = phase_filter(t, name)?;
+        changed = true;
+    }
+    if let Some(chosen) = a.get("design_options") {
+        let chosen = chosen
+            .as_object()
+            .ok_or("\"design_options\" takes an object, such as {\"Entrance\": \"Glazed\"}")?;
+        for (set_name, option) in chosen {
+            let sets = t.option_sets();
+            let named = |id: &ElementId, name: &str| {
+                t.name(*id)
+                    .is_ok_and(|n| n.eq_ignore_ascii_case(name.trim()))
+            };
+            let set = sets
+                .iter()
+                .find(|s| named(s, set_name))
+                .copied()
+                .ok_or_else(|| {
+                    let all: Vec<_> = sets.iter().filter_map(|s| t.name(*s).ok()).collect();
+                    format!(
+                        "there is no option set {set_name:?}. There are: {}",
+                        all.join(", ")
+                    )
+                })?;
+            let option = option.as_str().ok_or("each option is given by its name")?;
+            if option.trim().eq_ignore_ascii_case("automatic") {
+                settings.options.remove(&set);
+                continue;
+            }
+            let options = t.options_in(set);
+            let found = options
+                .iter()
+                .find(|o| named(o, option))
+                .copied()
+                .ok_or_else(|| {
+                    let all: Vec<_> = options.iter().filter_map(|o| t.name(*o).ok()).collect();
+                    format!(
+                        "{set_name:?} has no option {option:?}. It has: {}",
+                        all.join(", ")
+                    )
+                })?;
+            settings.options.insert(set, found);
+        }
+        changed = true;
+    }
+    Ok(changed)
+}
+
+fn phase_filter(doc: &Document, name: &str) -> Result<PhaseFilter, Problem> {
+    let all = doc.phase_filters();
+    let found = all
+        .iter()
+        .find(|(_, n)| n.eq_ignore_ascii_case(name.trim()));
+    let found = found.ok_or_else(|| {
+        let names: Vec<_> = all.iter().map(|(_, n)| n.as_str()).collect();
+        format!(
+            "there is no phase filter {name:?}. There are: {}",
+            names.join(", ")
+        )
+    })?;
+    Ok(found.0)
+}
+
+fn set_phase_filter(t: &mut Transaction<'_>, a: &Args<'_>) -> Result<ElementId, Problem> {
+    let name = a.text("name")?.trim();
+    let there = t
+        .phase_filters()
+        .into_iter()
+        .find(|(_, n)| n.eq_ignore_ascii_case(name));
+    let (id, mut filter) = match there {
+        Some((PhaseFilter::Own(id), _)) => (Some(id), t.own_phase_filter(id)?.clone()),
+        Some(_) => {
+            return Err(format!("{name:?} comes with every project, and cannot be changed").into());
+        }
+        None => (
+            None,
+            OwnPhaseFilter {
+                name: name.into(),
+                shows: [Shown::Usual; 4],
+            },
+        ),
+    };
+    for (i, key) in ["new", "existing", "demolished", "temporary"]
+        .into_iter()
+        .enumerate()
+    {
+        if let Some(said) = a.optional(key)? {
+            let found = Shown::ALL
+                .into_iter()
+                .find(|s| s.name().eq_ignore_ascii_case(said.trim()));
+            filter.shows[i] = found.ok_or_else(|| {
+                format!("{key} says By category, Overridden or Not displayed, not {said:?}")
+            })?;
+        }
+    }
+    if let Some(new) = a.optional("rename")? {
+        filter.name = new.trim().into();
+    }
+    match id {
+        Some(id) => {
+            t.set_phase_filter(id, filter)?;
+            Ok(id)
+        }
+        None => Ok(t.create_phase_filter(&filter.name, filter.shows)?),
+    }
+}
+
 fn color_scheme(doc: &Document, name: &str) -> Option<ElementId> {
     let is_it = |id: &ElementId| doc.name(*id).is_ok_and(|n| n.eq_ignore_ascii_case(name));
     doc.color_schemes().into_iter().find(is_it)
@@ -1115,6 +1268,13 @@ pub fn run(
                 _ => None,
             };
             if let Some(side) = side {
+                let mut upright = t.upright(Some(side));
+                let mut settings = upright.settings();
+                if choose(t, a, &mut settings)? {
+                    upright.phase_filter = Some(settings.phase_filter);
+                    upright.options = settings.options;
+                    t.set_upright(upright)?;
+                }
                 if a.get("true_north_up").is_some() {
                     return Err("only plans can have true north up the sheet".into());
                 }
@@ -1172,7 +1332,34 @@ pub fn run(
                 };
                 t.set_view_scheme(view, scheme)?;
             }
+            let mut settings = t.view_settings(view)?.into_owned();
+            if choose(t, a, &mut settings)? {
+                t.set_view_settings(view, settings)?;
+            }
             Ok(vec![])
+        }
+        "set_phase_filter" => one(set_phase_filter(t, a)?),
+        "create_design_option" => {
+            let set_name = a.text("set")?.trim();
+            let sets = t.option_sets();
+            let named = sets
+                .iter()
+                .find(|s| t.name(**s).is_ok_and(|n| n.eq_ignore_ascii_case(set_name)));
+            let option = match named.copied() {
+                Some(set) => t.create_option(set)?,
+                None => {
+                    let set = t.create_option_set(set_name)?;
+                    t.options_in(set)[0]
+                }
+            };
+            if let Some(name) = a.optional("name")? {
+                t.rename(option, name.trim())?;
+            }
+            if a.get("ids").is_some() {
+                let ids = a.ids(t, names, "ids")?;
+                t.assign_option(&ids.into_iter().collect(), Some(option))?;
+            }
+            one(option)
         }
         "set_color_scheme" => one(set_color_scheme(t, names, a)?),
         "set_object_style" => one(set_object_style(t, a)?),
@@ -1460,6 +1647,20 @@ pub fn views(project: &mut Project) -> Outcome {
         out.insert("scale".into(), json!(doc.view_scale(id).ok()));
         if let Some(scheme) = doc.view_scheme(id) {
             out.insert("color_scheme".into(), json!(name(scheme)));
+        }
+        if let Ok(settings) = doc.view_settings(id) {
+            out.insert(
+                "phase_filter".into(),
+                json!(doc.phase_filter_name(settings.phase_filter)),
+            );
+            let options = settings
+                .options
+                .iter()
+                .map(|(set, option)| (name(*set), json!(name(*option))));
+            let options: Map<_, _> = options.collect();
+            if !options.is_empty() {
+                out.insert("design_options".into(), Json::Object(options));
+            }
         }
         if let Some([low, high]) = doc.crop(id) {
             let shape = doc.crop_shape(id).cloned();

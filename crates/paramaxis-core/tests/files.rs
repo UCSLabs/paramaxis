@@ -1083,6 +1083,24 @@ fn everything() -> (Project, ElementId) {
                 material: Some(brick),
             };
             t.set_object_style(Category::Walls, None, style)?;
+            let shows = [
+                paramaxis_core::Shown::Usual,
+                paramaxis_core::Shown::Overridden,
+                paramaxis_core::Shown::Hidden,
+                paramaxis_core::Shown::Overridden,
+            ];
+            let mine = t.create_phase_filter("Mine", shows)?;
+            settings.phase_filter = PhaseFilter::Own(mine);
+            settings.options.insert(sets, other);
+            let grey = Graphics {
+                color: Some(Color {
+                    r: 90,
+                    g: 90,
+                    b: 90,
+                }),
+                ..Graphics::default()
+            };
+            t.set_status_graphics(paramaxis_core::PhaseStatus::Existing, Some(grey))?;
             t.set_view_settings(plan, settings)?;
             let template = t.create_template("Template", plan)?;
             t.set_view_template(plan, Some(template))?;
@@ -2748,12 +2766,19 @@ fn files_saved_by_format_171_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_172_still_open() {
+    let doc = Document::from_file(include_str!("data/format-172.paramaxis")).unwrap();
+    assert_eq!(doc.phase_filters().len(), 7);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_172_still_open() {
-    assert_eq!(FORMAT_VERSION, 172);
-    let text = include_str!("data/format-172.paramaxis");
+fn files_saved_by_format_173_still_open() {
+    assert_eq!(FORMAT_VERSION, 173);
+    let text = include_str!("data/format-173.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

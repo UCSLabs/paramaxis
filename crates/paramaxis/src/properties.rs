@@ -573,13 +573,14 @@ fn upright_palette<'a>(
     .width(Fill);
     let filter = upright.filter_of_phases();
     let filter: Element<'a, Message> = if doc.governs(upright.template, Setting::PhaseFilter) {
-        let name = text(filter.name()).size(TEXT_SIZE);
+        let name = text(doc.phase_filter_name(filter)).size(TEXT_SIZE);
         name.style(text::secondary).into()
     } else {
-        let filters = PhaseFilter::ALL.map(FilterChoice);
-        pick_list(filters, Some(FilterChoice(filter)), move |f| {
-            Message::UprightPhaseFilter(side, f.0)
-        })
+        pick_list(
+            phase_filters(doc),
+            Some(FilterChoice::of(doc, filter)),
+            move |f| Message::UprightPhaseFilter(side, f.0),
+        )
         .text_size(TEXT_SIZE)
         .padding([2, 6])
         .width(Fill)
@@ -717,12 +718,11 @@ fn view_palette<'a>(
     .padding([2, 6])
     .width(Fill);
     let phase_filter: Element<'a, Message> = if locked(Setting::PhaseFilter) {
-        let name = settings.phase_filter.name();
+        let name = doc.phase_filter_name(settings.phase_filter);
         text(name).size(TEXT_SIZE).style(text::secondary).into()
     } else {
-        let filters = PhaseFilter::ALL.map(FilterChoice);
-        let current = FilterChoice(settings.phase_filter);
-        pick_list(filters, Some(current), move |f| {
+        let current = FilterChoice::of(doc, settings.phase_filter);
+        pick_list(phase_filters(doc), Some(current), move |f| {
             Message::ViewPhaseFilter(view, f.0)
         })
         .text_size(TEXT_SIZE)
@@ -1350,13 +1350,26 @@ fn phases(doc: &Document, or_none: bool) -> Vec<Choice> {
 }
 
 /// A phase filter by its name.
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct FilterChoice(PhaseFilter);
+#[derive(Debug, Clone, PartialEq)]
+pub struct FilterChoice(pub PhaseFilter, String);
+
+impl FilterChoice {
+    pub fn of(doc: &Document, filter: PhaseFilter) -> Self {
+        Self(filter, doc.phase_filter_name(filter).into())
+    }
+}
 
 impl fmt::Display for FilterChoice {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.0.name())
+        f.write_str(&self.1)
     }
+}
+
+/// Every phase filter, those of the project's own last.
+pub fn phase_filters(doc: &Document) -> Vec<FilterChoice> {
+    let all = doc.phase_filters().into_iter();
+    all.map(|(filter, name)| FilterChoice(filter, name))
+        .collect()
 }
 
 /// Enough places to be exact for real buildings, without trailing noise.

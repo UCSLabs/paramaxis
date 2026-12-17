@@ -1092,7 +1092,7 @@ impl Document {
     pub fn moment_listed(&self, id: ElementId) -> Option<Moment> {
         let schedule = self.schedule(id).ok()?;
         let phase = schedule.phase.or_else(|| self.phases().last().copied())?;
-        self.moment_in(phase, schedule.phase_filter)
+        self.moment_in(phase, schedule.phase_filter, Default::default())
     }
 
     /// The model that a schedule is worked out from, given the finished one.
@@ -1129,7 +1129,7 @@ impl Document {
         let all = is_complete(&schedule.phase_filter);
         let instances = instances.filter(|(id, _)| {
             let status = || model.status_of(self, *id);
-            all || status().is_none_or(|s| schedule.phase_filter.graphics(s).is_some())
+            all || status().is_none_or(|s| self.phase_graphics(schedule.phase_filter, s).is_some())
         });
         // Only the parts that are there, of what is there.
         let parts = (schedule.category == Category::Parts).then(|| model.parts(self));

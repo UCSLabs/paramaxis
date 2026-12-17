@@ -1,6 +1,6 @@
 //! When things are built and taken down, and what views make of that.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -20,7 +20,7 @@ pub struct Phase {
 }
 
 /// How something stands in relation to a phase.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum PhaseStatus {
     New,
     Existing,
@@ -30,8 +30,24 @@ pub enum PhaseStatus {
 }
 
 impl PhaseStatus {
-    /// How things that a view overrides are drawn.
-    fn graphics(self) -> Graphics {
+    pub const ALL: [Self; 4] = [Self::New, Self::Existing, Self::Demolished, Self::Temporary];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::New => "New",
+            Self::Existing => "Existing",
+            Self::Demolished => "Demolished",
+            Self::Temporary => "Temporary",
+        }
+    }
+
+    fn index(self) -> usize {
+        self as usize
+    }
+
+    /// How things that a view overrides are drawn, unless the project says
+    /// otherwise.
+    pub fn usual_graphics(self) -> Graphics {
         let color = |r, g, b| Some(Color { r, g, b });
         match self {
             Self::New => Graphics::default(),
@@ -54,11 +70,40 @@ impl PhaseStatus {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Shown {
+/// What a phase filter does with things of one status.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Shown {
+    /// As their category is drawn.
     Usual,
+    /// As the project draws things of that status.
     Overridden,
     Hidden,
+}
+
+impl Shown {
+    pub const ALL: [Self; 3] = [Self::Usual, Self::Overridden, Self::Hidden];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Usual => "By category",
+            Self::Overridden => "Overridden",
+            Self::Hidden => "Not displayed",
+        }
+    }
+}
+
+/// A phase filter of the project's own: what it does with new, existing,
+/// demolished and temporary things, in that order.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OwnPhaseFilter {
+    pub name: String,
+    pub shows: [Shown; 4],
+}
+
+impl OwnPhaseFilter {
+    pub fn shows(&self, status: PhaseStatus) -> Shown {
+        self.shows[status.index()]
+    }
 }
 
 /// Which stages of a building's life a view shows, and how.
@@ -72,6 +117,8 @@ pub enum PhaseFilter {
     ShowPrevious,
     ShowPreviousAndDemolition,
     ShowPreviousAndNew,
+    /// One of the project's own.
+    Own(ElementId),
 }
 
 impl PhaseFilter {
@@ -94,7 +141,13 @@ impl PhaseFilter {
             Self::ShowPrevious => "Show Previous Phase",
             Self::ShowPreviousAndDemolition => "Show Previous + Demo",
             Self::ShowPreviousAndNew => "Show Previous + New",
+            Self::Own(_) => "Own",
         }
+    }
+
+    /// What one that every project has does with things of each status.
+    pub fn built_in(self) -> Option<[Shown; 4]> {
+        (!matches!(self, Self::Own(_))).then(|| PhaseStatus::ALL.map(|status| self.shown(status)))
     }
 
     fn shown(self, status: PhaseStatus) -> Shown {
@@ -107,6 +160,7 @@ impl PhaseFilter {
             Self::ShowPrevious => [Hidden, Overridden, Hidden, Hidden],
             Self::ShowPreviousAndDemolition => [Hidden, Overridden, Overridden, Hidden],
             Self::ShowPreviousAndNew => [Usual, Overridden, Hidden, Hidden],
+            Self::Own(_) => [Usual; 4],
         };
         match status {
             PhaseStatus::New => new,
@@ -115,28 +169,148 @@ impl PhaseFilter {
             PhaseStatus::Temporary => temporary,
         }
     }
+}
 
-    /// How something is drawn, or `None` if it is hidden.
-    pub fn graphics(self, status: PhaseStatus) -> Option<Graphics> {
-        match self.shown(status) {
+impl Document {
+    /// A phase filter of the project's own.
+    pub fn own_phase_filter(&self, id: ElementId) -> Result<&OwnPhaseFilter> {
+        match self.record(id)? {
+            Record::PhaseFilter(filter) => Ok(filter),
+            _ => Err(wrong_kind(id, "phase filter")),
+        }
+    }
+
+    /// Every phase filter, with its name: those of every project, then the
+    /// project's own.
+    pub fn phase_filters(&self) -> Vec<(PhaseFilter, String)> {
+        let built_in = PhaseFilter::ALL
+            .into_iter()
+            .map(|f| (f, f.name().to_string()));
+        let mut own: Vec<_> = self
+            .others()
+            .filter_map(|(id, r)| match r {
+                Record::PhaseFilter(f) => Some((PhaseFilter::Own(id), f.name.clone())),
+                _ => None,
+            })
+            .collect();
+        own.sort_by_key(|(_, name)| name.to_lowercase());
+        built_in.chain(own).collect()
+    }
+
+    pub fn phase_filter_name(&self, filter: PhaseFilter) -> &str {
+        match filter {
+            PhaseFilter::Own(id) => self.own_phase_filter(id).map_or("Show All", |f| &f.name),
+            filter => filter.name(),
+        }
+    }
+
+    /// What a phase filter does with things of each status.
+    pub fn phase_shows(&self, filter: PhaseFilter) -> [Shown; 4] {
+        match filter {
+            PhaseFilter::Own(id) => self.own_phase_filter(id).map_or(
+                PhaseFilter::ShowAll.built_in().expect("it is built in"),
+                |f| f.shows,
+            ),
+            filter => filter.built_in().expect("it is built in"),
+        }
+    }
+
+    /// How things of a status are drawn where a filter overrides them.
+    pub fn status_graphics(&self, status: PhaseStatus) -> Graphics {
+        let own = self.project().phase_graphics.get(&status).copied();
+        own.unwrap_or(status.usual_graphics())
+    }
+
+    /// How something is drawn under a phase filter, or `None` if it is hidden.
+    pub fn phase_graphics(&self, filter: PhaseFilter, status: PhaseStatus) -> Option<Graphics> {
+        match self.phase_shows(filter)[status.index()] {
             Shown::Usual => Some(Graphics::default()),
-            Shown::Overridden => Some(status.graphics()),
+            Shown::Overridden => Some(self.status_graphics(status)),
             Shown::Hidden => None,
         }
     }
 
-    fn shows_demolition(self) -> bool {
-        let shown = |s| self.shown(s) != Shown::Hidden;
+    fn shows_demolition(&self, filter: PhaseFilter) -> bool {
+        let shows = self.phase_shows(filter);
+        let shown = |s: PhaseStatus| shows[s.index()] != Shown::Hidden;
         shown(PhaseStatus::Demolished) || shown(PhaseStatus::Temporary)
+    }
+
+    /// The options that a view or template is set to show, in place of the
+    /// usual ones of their sets, as long as they are there.
+    pub(crate) fn chosen_options(
+        &self,
+        chosen: &BTreeMap<ElementId, ElementId>,
+    ) -> BTreeSet<ElementId> {
+        let there = chosen
+            .iter()
+            .filter(|(set, option)| self.design_option(**option).is_ok_and(|o| o.set == **set));
+        there.map(|(_, option)| *option).collect()
+    }
+}
+
+impl Transaction<'_> {
+    /// Adds a phase filter of the project's own.
+    pub fn create_phase_filter(&mut self, name: &str, shows: [Shown; 4]) -> Result<ElementId> {
+        let filter = OwnPhaseFilter {
+            name: name.trim().into(),
+            shows,
+        };
+        self.check_phase_filter(&filter, None)?;
+        Ok(self.add(Record::PhaseFilter(filter)))
+    }
+
+    pub fn set_phase_filter(&mut self, id: ElementId, filter: OwnPhaseFilter) -> Result<()> {
+        self.own_phase_filter(id)?;
+        let filter = OwnPhaseFilter {
+            name: filter.name.trim().into(),
+            ..filter
+        };
+        self.check_phase_filter(&filter, Some(id))?;
+        self.write(id, Some(Record::PhaseFilter(filter)));
+        Ok(())
+    }
+
+    fn check_phase_filter(&self, filter: &OwnPhaseFilter, except: Option<ElementId>) -> Result<()> {
+        check_name(&filter.name)?;
+        if PhaseFilter::ALL
+            .iter()
+            .any(|f| f.name().eq_ignore_ascii_case(&filter.name))
+        {
+            return Err(Error::DuplicateName(filter.name.clone()));
+        }
+        self.check_unique(&filter.name, except, |r| {
+            matches!(r, Record::PhaseFilter(_))
+        })
+    }
+
+    /// How things of a status are drawn where a filter overrides them, or
+    /// `None` for the usual way.
+    pub fn set_status_graphics(
+        &mut self,
+        status: PhaseStatus,
+        graphics: Option<Graphics>,
+    ) -> Result<()> {
+        if let Some(graphics) = &graphics {
+            self.check_graphics(graphics)?;
+        }
+        let mut project = self.project();
+        match graphics.filter(|g| *g != status.usual_graphics()) {
+            Some(graphics) => project.phase_graphics.insert(status, graphics),
+            None => project.phase_graphics.remove(&status),
+        };
+        self.set_project(project)
     }
 }
 
 /// A point in a building's life to work out its shape for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Moment {
     pub phase: ElementId,
     /// Include what is taken down during the phase.
     pub demolition: bool,
+    /// Options that stand in for the usual ones of their sets.
+    pub options: BTreeSet<ElementId>,
 }
 
 /// Which elements there are for a model to be made of.
@@ -154,7 +328,7 @@ pub(crate) struct Era {
 }
 
 impl Era {
-    pub fn new(doc: &Document, moment: Option<Moment>) -> Self {
+    pub fn new(doc: &Document, moment: Option<&Moment>) -> Self {
         let phases = doc.others().filter_map(|(id, r)| match r {
             Record::Phase(phase) => Some((id, phase.order)),
             _ => None,
@@ -169,7 +343,16 @@ impl Era {
             phase: phase.find(|(_, o)| Some(**o) == at).map(|(id, _)| *id),
             demolition: moment.is_some_and(|m| m.demolition),
             orders,
-            options: doc.standing_options(),
+            options: {
+                let mut standing = doc.standing_options();
+                let chosen = moment.into_iter().flat_map(|m| &m.options);
+                for option in chosen {
+                    let set = doc.design_option(*option).map(|o| o.set).ok();
+                    standing.retain(|o| doc.design_option(*o).map(|o| o.set).ok() != set);
+                    standing.insert(*option);
+                }
+                standing
+            },
             hides_masses: doc.working.hides_masses,
             closed: doc.closed.clone(),
         }
@@ -326,8 +509,9 @@ impl Document {
     /// The moment that a view shows, or `None` if it shows the building as it
     /// is when everything is done.
     pub fn moment_of(&self, view: ElementId) -> Option<Moment> {
-        let filter = self.view_settings(view).ok()?.phase_filter;
-        self.moment_in(self.phase_of(view)?, filter)
+        let settings = self.view_settings(view).ok()?;
+        let options = self.chosen_options(&settings.options);
+        self.moment_in(self.phase_of(view)?, settings.phase_filter, options)
     }
 
     /// The phase that an elevation, section or 3D view shows.
@@ -337,7 +521,8 @@ impl Document {
 
     /// The same as [`Self::moment_of`], for an elevation, section or 3D view.
     pub fn moment_on(&self, upright: &Upright) -> Option<Moment> {
-        self.moment_in(self.phase_on(upright)?, upright.filter_of_phases())
+        let options = self.chosen_options(&upright.options);
+        self.moment_in(self.phase_on(upright)?, upright.filter_of_phases(), options)
     }
 
     /// When things stand as they do in such a view, if it draws any of them
@@ -355,21 +540,35 @@ impl Document {
     pub(crate) fn era_in(&self, phase: Option<ElementId>, filter: PhaseFilter) -> Option<Era> {
         let mut phased = self.instances().filter(|(_, i)| i.created.is_some());
         let usual = |i: &Instance| i.created == phase && i.demolished.is_none();
-        let plain = filter.graphics(PhaseStatus::New).is_some() && phased.all(|(_, i)| usual(i));
+        let plain = self.phase_graphics(filter, PhaseStatus::New).is_some()
+            && phased.all(|(_, i)| usual(i));
         let phase = phase.filter(|_| !plain)?;
         let moment = Moment {
             phase,
             demolition: true,
+            options: BTreeSet::new(),
         };
-        Some(Era::new(self, Some(moment)))
+        Some(Era::new(self, Some(&moment)))
     }
 
-    pub(crate) fn moment_in(&self, phase: ElementId, filter: PhaseFilter) -> Option<Moment> {
+    pub(crate) fn moment_in(
+        &self,
+        phase: ElementId,
+        filter: PhaseFilter,
+        options: BTreeSet<ElementId>,
+    ) -> Option<Moment> {
         let mut taken = self.instances();
         let demolition =
-            filter.shows_demolition() && taken.any(|(_, i)| i.demolished == Some(phase));
+            self.shows_demolition(filter) && taken.any(|(_, i)| i.demolished == Some(phase));
         let is_last = self.phases().last() == Some(&phase);
-        (demolition || !is_last).then_some(Moment { phase, demolition })
+        // Options that are those shown anyway change nothing.
+        let mut options = options;
+        options.retain(|o| !self.standing_options().contains(o));
+        (demolition || !is_last || !options.is_empty()).then_some(Moment {
+            phase,
+            demolition,
+            options,
+        })
     }
 }
 

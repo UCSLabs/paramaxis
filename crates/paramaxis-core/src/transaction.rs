@@ -372,6 +372,11 @@ impl<'a> Transaction<'a> {
                 pattern.name = name.into();
                 return self.set_line_pattern(id, pattern);
             }
+            Record::PhaseFilter(filter) => {
+                let mut filter = filter.clone();
+                filter.name = name.into();
+                return self.set_phase_filter(id, filter);
+            }
             Record::LoadCase(case) => {
                 self.check_unique(name, Some(id), |r| matches!(r, Record::LoadCase(_)))?;
                 case.name = name.into();

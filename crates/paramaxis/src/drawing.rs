@@ -802,7 +802,7 @@ pub fn of(
         Placed::Plan(view) => {
             // As it is in the phase that the plan shows.
             let moment = doc.moment_of(view);
-            let own = moment.map(|_| BuildingModel::at(doc, moment));
+            let own = moment.clone().map(|_| BuildingModel::at(doc, moment));
             let model = own.as_ref().unwrap_or(model);
             let Some(plan) = Plan::new(doc, model, view) else {
                 return Drawing::default();

@@ -338,6 +338,14 @@ pub struct ViewSettings {
     /// Whether true north is up the sheet for a plan. No template says this.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub to_north: bool,
+    /// The option that it shows of each option set that it does not leave to
+    /// the one being edited or the primary.
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        with = "crate::model::id_pairs"
+    )]
+    pub options: BTreeMap<ElementId, ElementId>,
 }
 
 fn is_usual_filter(filter: &PhaseFilter) -> bool {
@@ -374,6 +382,7 @@ impl ViewSettings {
             made.hidden = other.hidden.clone();
             made.graphics = other.graphics.clone();
             made.filters = other.filters.clone();
+            made.options = other.options.clone();
         }
         made
     }
@@ -392,6 +401,7 @@ impl Default for ViewSettings {
             style: VisualStyle::default(),
             shadows: false,
             to_north: false,
+            options: BTreeMap::new(),
         }
     }
 }
@@ -420,12 +430,18 @@ impl ViewSettings {
             .try_for_each(|g| doc.check_graphics(g))?;
         self.filters
             .iter()
-            .try_for_each(|f| doc.filter(f.filter).map(|_| ()))
+            .try_for_each(|f| doc.filter(f.filter).map(|_| ()))?;
+        check_choices(doc, &self.options, self.phase_filter)
     }
 
     /// Stops using filters that have gone.
     pub(crate) fn forget(&mut self, gone: impl Fn(ElementId) -> bool) {
         self.filters.retain(|f| !gone(f.filter));
+        self.options
+            .retain(|set, option| !gone(*set) && !gone(*option));
+        if matches!(self.phase_filter, PhaseFilter::Own(id) if gone(id)) {
+            self.phase_filter = PhaseFilter::default();
+        }
         let used = self.filters.iter_mut().map(|f| &mut f.graphics);
         used.chain(self.graphics.values_mut())
             .for_each(|g| g.forget(&gone));
@@ -558,7 +574,9 @@ impl Look<'_> {
             // Parts are as old as what they are part of.
             && let Some(status) = era.status(self.doc, self.doc.host_of_part(id).unwrap_or(id))
         {
-            let phased = self.settings.phase_filter.graphics(status)?;
+            let phased = self
+                .doc
+                .phase_graphics(self.settings.phase_filter, status)?;
             graphics = Some(graphics.unwrap_or_default().under(phased));
         }
         for (used, filter) in self.filters.iter().rev() {
@@ -1103,5 +1121,25 @@ impl ViewFilter {
     pub(crate) fn check(&self, doc: &Document) -> Result<()> {
         check_name(&self.name)?;
         crate::schedule::check_rules(doc, &self.rules)
+    }
+}
+
+/// Checks that each option chosen is one of its set, and a phase filter of the
+/// project's own is there.
+pub(crate) fn check_choices(
+    doc: &Document,
+    options: &BTreeMap<ElementId, ElementId>,
+    phase_filter: PhaseFilter,
+) -> Result<()> {
+    for (set, option) in options {
+        if doc.design_option(*option)?.set != *set {
+            return Err(Error::InvalidValue(
+                "an option can only be shown in place of the others of its set".into(),
+            ));
+        }
+    }
+    match phase_filter {
+        PhaseFilter::Own(id) => doc.own_phase_filter(id).map(drop),
+        _ => Ok(()),
     }
 }

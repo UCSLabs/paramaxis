@@ -57,7 +57,11 @@ impl App {
         let last = self.doc.phases().last().copied();
         match phase.or(last).filter(|p| demolition || Some(*p) != last) {
             Some(phase) => {
-                let moment = Moment { phase, demolition };
+                let moment = Moment {
+                    phase,
+                    demolition,
+                    options: Default::default(),
+                };
                 let model = BuildingModel::at(&self.doc, Some(moment));
                 write_ifc(&self.doc, &model, name, &when)
             }

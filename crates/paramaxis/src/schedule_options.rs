@@ -175,15 +175,6 @@ pub fn named_phases(doc: &Document) -> Vec<PhaseName> {
     phases.map(|id| PhaseName(id, name(id))).collect()
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct FilterName(PhaseFilter);
-
-impl fmt::Display for FilterName {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.0.name())
-    }
-}
-
 fn choices(doc: &Document, schedule: &Schedule) -> Vec<Choice> {
     let columns = doc.columns_of(schedule).into_iter();
     let mut choices: Vec<_> = columns
@@ -563,13 +554,14 @@ pub fn palette<'a>(
     let phases = named_phases(doc);
     let phase = schedule.phase.or_else(|| doc.phases().last().copied());
     let phase = phases.iter().find(|p| Some(p.0) == phase).cloned();
-    let filters = PhaseFilter::ALL.map(FilterName);
+    let filters = crate::properties::phase_filters(doc);
     let pick = |name: &'static str, list: Element<'a, Message>| {
         let name = text(name).size(TEXT_SIZE).width(50);
         row![name, list].spacing(4).align_y(Center)
     };
     let phase = pick_list(phases, phase, |p| Message::Change(Change::Phase(p.0)));
-    let filter = pick_list(filters, Some(FilterName(schedule.phase_filter)), |f| {
+    let current = crate::properties::FilterChoice::of(doc, schedule.phase_filter);
+    let filter = pick_list(filters, Some(current), |f| {
         Message::Change(Change::PhaseFilter(f.0))
     });
     let phase = phase.text_size(TEXT_SIZE).padding([2, 6]).width(Fill);

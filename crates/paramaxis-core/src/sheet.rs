@@ -290,6 +290,9 @@ pub struct ProjectInfo {
     /// Ways to print them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub print_setups: Vec<crate::NamedSetup>,
+    /// How phase filters draw what they override, where that is not usual.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub phase_graphics: std::collections::BTreeMap<crate::PhaseStatus, crate::Graphics>,
 }
 
 impl ProjectInfo {

@@ -1488,3 +1488,51 @@ fn categories_and_their_parts_have_object_styles() {
         assert!(said.contains(why), "{said}");
     }
 }
+
+#[test]
+fn views_show_chosen_options_and_phase_filters() {
+    let mut server = opened();
+    let before = call(&mut server, "list_views", json!({})).unwrap();
+    let plan = before["plans"][0]["view"].clone();
+    assert_eq!(before["plans"][0]["phase_filter"], "Show All");
+    let all = json!([{"op": "create_design_option", "set": "Entrance", "name": "Plain"},
+                     {"op": "create_design_option", "set": "Entrance", "name": "Glazed"},
+                     {"op": "set_phase_filter", "name": "Old only", "new": "Not displayed",
+                      "demolished": "Overridden"},
+                     {"op": "set_view", "view": plan, "phase_filter": "old only",
+                      "design_options": {"entrance": "Glazed"}}]);
+    edit(&mut server, all).unwrap();
+    let now = call(&mut server, "list_views", json!({})).unwrap();
+    assert_eq!(now["plans"][0]["phase_filter"], "Old only");
+    assert_eq!(now["plans"][0]["design_options"]["Entrance"], "Glazed");
+    let back =
+        json!([{"op": "set_view", "view": plan, "design_options": {"Entrance": "Automatic"}}]);
+    edit(&mut server, back).unwrap();
+    let now = call(&mut server, "list_views", json!({})).unwrap();
+    assert!(now["plans"][0]["design_options"].is_null());
+    for (change, why) in [
+        (
+            json!({"op": "set_view", "view": plan, "phase_filter": "Odd"}),
+            "Show All",
+        ),
+        (
+            json!({"op": "set_view", "view": plan, "design_options": {"Roof": "A"}}),
+            "Entrance",
+        ),
+        (
+            json!({"op": "set_view", "view": plan, "design_options": {"Entrance": "Arched"}}),
+            "Glazed",
+        ),
+        (
+            json!({"op": "set_phase_filter", "name": "Show New", "new": "Overridden"}),
+            "cannot be changed",
+        ),
+        (
+            json!({"op": "set_phase_filter", "name": "Odd", "new": "Sometimes"}),
+            "Not displayed",
+        ),
+    ] {
+        let said = edit(&mut server, json!([change])).unwrap_err();
+        assert!(said.contains(why), "{said}");
+    }
+}

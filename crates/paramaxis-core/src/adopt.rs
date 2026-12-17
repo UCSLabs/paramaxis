@@ -84,6 +84,7 @@ fn comes_along(record: &Record) -> bool {
             | Record::Material(_)
             | Record::Pattern(_)
             | Record::LinePattern(_)
+            | Record::PhaseFilter(_)
             | Record::Style(_)
             | Record::AreaScheme(_)
             | Record::ColorScheme(_)

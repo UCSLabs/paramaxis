@@ -206,8 +206,9 @@ impl App {
             let scene = match self.moments.get(&moment) {
                 Some(model) => scene_of(model, &self.model, &self.scene),
                 None => {
-                    let (model, scene) = at_moment(&self.doc, moment, &self.model, &self.scene);
-                    self.moments.insert(moment, model);
+                    let at = at_moment(&self.doc, moment.clone(), &self.model, &self.scene);
+                    let (model, scene) = at;
+                    self.moments.insert(moment.clone(), model);
                     scene
                 }
             };

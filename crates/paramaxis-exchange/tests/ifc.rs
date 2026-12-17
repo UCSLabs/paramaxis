@@ -877,7 +877,11 @@ fn how_things_stand_goes_there_and_back() {
     })
     .unwrap();
     let written = |phase, demolition| {
-        let moment = Moment { phase, demolition };
+        let moment = Moment {
+            phase,
+            demolition,
+            options: Default::default(),
+        };
         write_ifc(&doc, &BuildingModel::at(&doc, Some(moment)), "House", WHEN)
     };
     let standing = |text: &str| {
@@ -888,6 +892,7 @@ fn how_things_stand_goes_there_and_back() {
         let moment = Moment {
             phase: last,
             demolition: true,
+            options: Default::default(),
         };
         let all = BuildingModel::at(&back, Some(moment));
         let mut counts = [0; 3];
