@@ -471,14 +471,24 @@ impl Transaction<'_> {
         line: Line2,
         cut: f64,
     ) -> Result<()> {
-        let follows = |s: &Slab| s.walls.iter().flatten().flatten().any(|w| w.wall == wall);
+        let follows =
+            |w: &[Vec<Option<EdgeWall>>]| w.iter().flatten().flatten().any(|w| w.wall == wall);
         let slabs = self.instances().filter_map(|(id, i)| match &i.shape {
-            Shape::Slab(slab) if follows(slab) => Some((id, slab.walls.clone())),
+            Shape::Slab(slab) if follows(&slab.walls) => Some((id, slab.walls.clone())),
+            Shape::Shaft(shaft) if follows(&shaft.walls) => Some((id, shaft.walls.clone())),
             _ => None,
         });
         let at = line.at(cut);
         for (id, mut walls) in slabs.collect::<Vec<_>>() {
-            let mut boundary = self.slab_boundary(id)?;
+            let shaft = self.shaft(id).ok();
+            let mut boundary = match shaft {
+                Some(shaft) => Boundary {
+                    loops: shaft.loops.clone(),
+                    bulges: shaft.bulges.clone(),
+                    ..Boundary::default()
+                },
+                None => self.slab_boundary(id)?,
+            };
             let mut changed = false;
             for (l, points) in boundary.loops.iter_mut().enumerate() {
                 let Some(own) = walls.get_mut(l).filter(|w| w.len() == points.len()) else {
@@ -520,7 +530,10 @@ impl Transaction<'_> {
                     changed = true;
                 }
             }
-            if changed {
+            if changed && self.shaft(id).is_ok() {
+                self.set_shaft_boundary(id, boundary)?;
+                self.update_shaft(id, |s| s.walls = walls)?;
+            } else if changed {
                 self.set_slab_boundary(id, boundary)?;
                 self.update_slab(id, |s| s.walls = walls)?;
             }

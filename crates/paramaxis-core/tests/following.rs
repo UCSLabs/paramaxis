@@ -287,6 +287,18 @@ fn a_shaft_follows_its_walls() {
     h.slide(&[h.walls[2]], 0.0, 1000.0);
     assert_eq!(corners(&h)[2], (5000 - half, 5000 - half));
     assert_eq!(corners(&h)[..2], before[..2]);
+    // A split wall is followed by both parts.
+    let wall = h.walls[0];
+    let rest =
+        h.p.doc
+            .transact("Split", |t| t.split_wall(wall, Point2::new(2000.0, 0.0)))
+            .unwrap();
+    assert_eq!(corners(&h).len(), 5);
+    assert_eq!(corners(&h)[1], (2000, half));
+    h.slide(&[rest], 0.0, -300.0);
+    assert_eq!(corners(&h)[2], (2000, half - 300), "{:?}", corners(&h));
+    h.p.doc.undo(2);
+    assert_eq!(corners(&h).len(), 4);
     // Kept in files, and forgotten when drawn again by hand.
     h.p.doc = Document::from_file(&h.p.doc.to_file()).unwrap();
     h.slide(&[h.walls[1]], 500.0, 0.0);

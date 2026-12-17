@@ -309,6 +309,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 298. Summer time for the sun, between two dates, so studies over the change keep to the clock
 299. Railing types: post spacing, post width and rails under the handrail, chosen in the options bar
 300. Shafts picked from walls follow them when they move
+301. Edges of shafts follow both parts of a split wall
 
 Cloud features are excluded, as in the spec (21).
 
@@ -423,7 +424,7 @@ engineer to look at the results of the structural and energy checks.
   a leaf opens.
 - Edges of floors, ceilings, roofs and soffits follow walls that they were picked from, but not other
   things they were picked along. If a wall leaves an edge no room, the boundary stays as it was and
-  nothing says so. Splitting a wall splits a straight edge that follows it, each part following its own wall, but not a curved one. Shafts follow walls picked for them as floors do, though splitting a wall does not split their edges; extruded roofs
+  nothing says so. Splitting a wall splits a straight edge of a floor or shaft that follows it, each part following its own wall, but not a curved one. Shafts follow walls picked for them as floors do; extruded roofs
   follow nothing, and an assistant cannot ask for it. A shaft
   that stops part way through a floor still cuts all of it, and shafts show in 3D and elevations as lines round them,
   not as solids. A roof
