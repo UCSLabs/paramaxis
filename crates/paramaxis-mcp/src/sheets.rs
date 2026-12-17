@@ -5,10 +5,10 @@ use std::collections::BTreeSet;
 use paramaxis_core::browse::Listed;
 use paramaxis_core::{
     BuildingModel, BuiltIn, Calculation, Category, Color, ColorRow, ColorScheme, Column, Document,
-    Draft, ElementId, Facing, Line2, MarkShape, Note, OwnPhaseFilter, PaperSize, ParameterGroup,
-    ParameterId, Part, PasteOn, PhaseFilter, Placed, Point2, Reference, Revision, Schedule,
-    ScheduleField, SchedulePart, Share, Sheet, SheetShape, Shown, Side, Symbol, SymbolView,
-    Transaction, ViewKind, ViewMark, ViewSettings, Viewport,
+    Draft, ElementId, Facing, Graphics, Line2, MarkShape, Note, OwnPhaseFilter, PaperSize,
+    ParameterGroup, ParameterId, Part, PasteOn, PhaseFilter, Placed, Point2, Reference, Revision,
+    Schedule, ScheduleField, SchedulePart, Share, Sheet, SheetShape, Shown, Side, Symbol,
+    SymbolView, Transaction, ViewKind, ViewMark, ViewSettings, Viewport,
 };
 use serde_json::{Map, Value as Json, json};
 
@@ -393,6 +393,35 @@ pub const OPERATIONS: &[Operation] = &[
         ],
     },
     Operation {
+        name: "set_element_graphics",
+        about: "Draws elements otherwise in one view alone, over their category and filters: \
+                in another colour, faded, with other pens or a line pattern. What is not given \
+                stays as it was; all as usual takes the override off.",
+        required: &[
+            (
+                "view",
+                Anything,
+                "A plan by name or number, an elevation such as \"South\", a section, or \"3D\".",
+            ),
+            ("ids", Ids, ""),
+        ],
+        optional: &[
+            ("color", Text, "Such as \"#A65844\", or \"\" for as usual."),
+            ("halftone", Flag, "Faded."),
+            (
+                "weight",
+                Number,
+                "The pen of its lines, from 1 to 16, or 0 for as usual.",
+            ),
+            ("cut_weight", Number, "The same where it is cut."),
+            (
+                "pattern",
+                Text,
+                "A line pattern, such as Dashed or one of the project's own, or \"\" for solid.",
+            ),
+        ],
+    },
+    Operation {
         name: "create_text",
         about: "Writes a note on a view, or on a sheet itself for what is about all of it.",
         required: &[
@@ -755,8 +784,31 @@ fn set_object_style(t: &mut Transaction<'_>, a: &Args<'_>) -> Result<ElementId, 
         .object_style_of(id)
         .map(|s| s.2.clone())
         .unwrap_or_default();
+    style.graphics = graphics(t, a, style.graphics)?;
+    if let Some(name) = a.optional("material")? {
+        style.material = match name.trim() {
+            "" => None,
+            name => {
+                let mut all = t.materials().into_iter();
+                let found = all.find(|m| t.name(*m).is_ok_and(|n| n.eq_ignore_ascii_case(name)));
+                Some(found.ok_or_else(|| format!("there is no material {name:?}"))?)
+            }
+        };
+    }
+    t.set_object_style(category, part, style)?;
+    if let Some(name) = a.optional("rename")? {
+        t.rename(id, name.trim())?;
+    }
+    Ok(id)
+}
+
+/// Graphics changed by what is given: a colour, pens, a pattern, and whether faded.
+fn graphics(t: &Document, a: &Args<'_>, mut graphics: Graphics) -> Result<Graphics, Problem> {
+    if a.get("halftone").is_some() {
+        graphics.halftone = a.flag("halftone")?;
+    }
     if let Some(typed) = a.optional("color")? {
-        style.graphics.color = match typed.trim() {
+        graphics.color = match typed.trim() {
             "" => None,
             typed => Some(
                 Color::read_hex(typed)
@@ -775,13 +827,13 @@ fn set_object_style(t: &mut Transaction<'_>, a: &Args<'_>) -> Result<ElementId, 
         Ok(Some((n > 0.0).then_some(n as u8)))
     };
     if let Some(weight) = pen("weight")? {
-        style.graphics.weight = weight;
+        graphics.weight = weight;
     }
     if let Some(weight) = pen("cut_weight")? {
-        style.graphics.cut_weight = weight;
+        graphics.cut_weight = weight;
     }
     if let Some(name) = a.optional("pattern")? {
-        style.graphics.pattern = match name.trim() {
+        graphics.pattern = match name.trim() {
             "" => None,
             name => {
                 let all = t.line_patterns();
@@ -797,21 +849,60 @@ fn set_object_style(t: &mut Transaction<'_>, a: &Args<'_>) -> Result<ElementId, 
             }
         };
     }
-    if let Some(name) = a.optional("material")? {
-        style.material = match name.trim() {
-            "" => None,
-            name => {
-                let mut all = t.materials().into_iter();
-                let found = all.find(|m| t.name(*m).is_ok_and(|n| n.eq_ignore_ascii_case(name)));
-                Some(found.ok_or_else(|| format!("there is no material {name:?}"))?)
+    Ok(graphics)
+}
+
+/// Draws elements otherwise in one view, over their category and filters.
+fn set_element_graphics(
+    t: &mut Transaction<'_>,
+    names: &Names,
+    a: &Args<'_>,
+) -> Result<(), Problem> {
+    let ids: BTreeSet<_> = a.ids(t, names, "ids")?.into_iter().collect();
+    let in_3d = a
+        .get("view")
+        .and_then(Json::as_str)
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("3D"));
+    let side = match in_3d {
+        true => Some(None),
+        false => match drawn_on(t, names, a)? {
+            Some(Side::Sheet(_)) => {
+                return Err("a sheet draws what is on it as its views do".into());
             }
-        };
+            Some(side) => Some(Some(side)),
+            None => None,
+        },
+    };
+    match side {
+        Some(side) => {
+            let mut upright = t.upright(side);
+            for id in &ids {
+                let own = upright
+                    .element_graphics
+                    .get(id)
+                    .copied()
+                    .unwrap_or_default();
+                match graphics(t, a, own)? {
+                    g if g.is_usual() => drop(upright.element_graphics.remove(id)),
+                    g => drop(upright.element_graphics.insert(*id, g)),
+                }
+            }
+            t.set_upright(upright)?;
+        }
+        None => {
+            let view = plan(t, names, a)?;
+            for id in &ids {
+                let own = t
+                    .element_graphics_in(view)?
+                    .get(id)
+                    .copied()
+                    .unwrap_or_default();
+                let changed = graphics(t, a, own)?;
+                t.set_element_graphics(view, &BTreeSet::from([*id]), changed)?;
+            }
+        }
     }
-    t.set_object_style(category, part, style)?;
-    if let Some(name) = a.optional("rename")? {
-        t.rename(id, name.trim())?;
-    }
-    Ok(id)
+    Ok(())
 }
 
 /// Sets the phase filter and design options that a view shows. False if
@@ -1517,6 +1608,10 @@ pub fn run(
         }
         "set_color_scheme" => one(set_color_scheme(t, names, a)?),
         "set_object_style" => one(set_object_style(t, a)?),
+        "set_element_graphics" => {
+            set_element_graphics(t, names, a)?;
+            Ok(vec![])
+        }
         "create_text" => {
             let mut note = Note::new(a.point("at")?, a.text("text")?.trim());
             if a.get("width").is_some() {

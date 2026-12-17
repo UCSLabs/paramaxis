@@ -1464,6 +1464,67 @@ fn plans_are_coloured_by_schemes() {
 }
 
 #[test]
+fn elements_are_drawn_otherwise_in_one_view() {
+    let mut server = opened();
+    let made = edit(
+        &mut server,
+        json!([{"op": "create_walls", "level": "L1",
+        "points": [[0, 0], [5000, 0], [5000, 4000]]}]),
+    )
+    .unwrap();
+    let ids = made["results"][0]["ids"].clone();
+    let first = ids[0].clone();
+    let set = |server: &mut Server, given: Json| {
+        let mut op = json!({"op": "set_element_graphics", "ids": [first]});
+        op.as_object_mut()
+            .unwrap()
+            .extend(given.as_object().unwrap().clone());
+        edit(server, json!([op]))
+    };
+    set(
+        &mut server,
+        json!({"view": "L1", "color": "#C80000", "weight": 8}),
+    )
+    .unwrap();
+    // What is not given stays.
+    set(&mut server, json!({"view": "L1", "halftone": true})).unwrap();
+    set(&mut server, json!({"view": "3D", "pattern": "Dashed"})).unwrap();
+    set(&mut server, json!({"view": "South", "color": "#00C800"})).unwrap();
+    let file = std::env::temp_dir().join(format!(
+        "paramaxis-graphics-{}.paramaxis",
+        std::process::id()
+    ));
+    call(
+        &mut server,
+        "save_project",
+        json!({"path": file, "overwrite": true}),
+    )
+    .unwrap();
+    let saved = std::fs::read_to_string(&file).unwrap();
+    std::fs::remove_file(&file).unwrap();
+    let id = first.as_u64().unwrap();
+    for wanted in [
+        format!(
+            "\"{id}\":{{\"color\":{{\"r\":200,\"g\":0,\"b\":0}},\"halftone\":true,\"weight\":8}}"
+        ),
+        format!("\"{id}\":{{\"pattern\":\"Dashed\"}}"),
+        format!("\"{id}\":{{\"color\":{{\"r\":0,\"g\":200,\"b\":0}}}}"),
+    ] {
+        assert!(saved.contains(&wanted), "{wanted} in {saved}");
+    }
+    // All as usual takes it off.
+    set(&mut server, json!({"view": "3D", "pattern": ""})).unwrap();
+    for (given, why) in [
+        (json!({"view": "L1", "weight": 30}), "1 to 16"),
+        (json!({"view": "L1", "halftone": "yes"}), "true or false"),
+        (json!({"view": "Nowhere"}), ""),
+    ] {
+        let problem = set(&mut server, given.clone()).unwrap_err();
+        assert!(problem.contains(why), "{given}: {problem}");
+    }
+}
+
+#[test]
 fn categories_and_their_parts_have_object_styles() {
     let mut server = opened();
     let all = json!([{"op": "set_object_style", "category": "Windows", "subcategory": "Glass",
