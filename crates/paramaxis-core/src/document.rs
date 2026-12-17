@@ -2328,6 +2328,7 @@ impl Document {
                 LengthPrefix,
                 LengthSuffix,
                 AlternateUnits,
+                AlternateBelow,
                 TypeMark,
                 TypeComments,
                 Keynote,
@@ -2481,6 +2482,7 @@ impl Document {
                 LengthPrefix,
                 LengthSuffix,
                 AlternateUnits,
+                AlternateBelow,
                 TypeMark,
                 TypeComments,
                 Keynote,
@@ -2947,6 +2949,7 @@ impl Document {
             | B::LengthPrefix
             | B::LengthSuffix
             | B::AlternateUnits
+            | B::AlternateBelow
             | B::WitnessGap
             | B::WitnessExtension
             | B::LineExtension

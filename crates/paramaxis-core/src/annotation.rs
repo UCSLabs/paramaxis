@@ -58,6 +58,14 @@ impl DimensionShape {
             false => self.style.says(length),
         }
     }
+
+    /// What is written over one of its lengths, and under it.
+    pub fn text_apart(&self, length: f64) -> (String, Option<String>) {
+        match self.says_equal {
+            true => ("EQ".into(), None),
+            false => self.style.says_apart(length),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

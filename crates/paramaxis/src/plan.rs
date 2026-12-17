@@ -1754,15 +1754,23 @@ impl Mark {
                         (pair[0].x + pair[1].x) / 2.0 - y * above,
                         (pair[0].y + pair[1].y) / 2.0 + x * above,
                     );
-                    d.push(Item::Text {
-                        at: middle,
-                        angle: y.atan2(x),
-                        height: style.height,
-                        text: shape.text(*length),
-                        color,
-                        align: Align::Centre,
-                        look: Lettering::default(),
-                    });
+                    let (over, under) = shape.text_apart(*length);
+                    let below = p(
+                        (pair[0].x + pair[1].x) / 2.0 + y * above,
+                        (pair[0].y + pair[1].y) / 2.0 - x * above,
+                    );
+                    let written = std::iter::once((middle, over)).chain(under.map(|u| (below, u)));
+                    for (at, text) in written {
+                        d.push(Item::Text {
+                            at,
+                            angle: y.atan2(x),
+                            height: style.height,
+                            text,
+                            color,
+                            align: Align::Centre,
+                            look: Lettering::default(),
+                        });
+                    }
                 }
                 d.part = was;
             }
@@ -2334,15 +2342,11 @@ fn draw_dimensions(
     for (pair, length) in points.windows(2).zip(&d.lengths) {
         let middle = mid(pair[0], pair[1]);
         let above = iced::Vector::new(along.y, -along.x) * (height * 1.1);
-        write(
-            frame,
-            &d.text(*length),
-            middle + above,
-            angle,
-            height,
-            color,
-            true,
-        );
+        let (over, under) = d.text_apart(*length);
+        write(frame, &over, middle + above, angle, height, color, true);
+        if let Some(under) = under {
+            write(frame, &under, middle - above, angle, height, color, true);
+        }
     }
 }
 

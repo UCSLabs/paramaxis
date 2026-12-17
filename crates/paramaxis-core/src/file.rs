@@ -128,10 +128,11 @@ use crate::{
 /// 195 stairs that cut what they go up through,
 /// 196 years of suns,
 /// 197 walls that stand on the ground,
-/// 198 plans that show where walls meet, and
-/// 199 arrowheads on the lines of tags.
+/// 198 plans that show where walls meet,
+/// 199 arrowheads on the lines of tags, and
+/// 200 second units under the line of dimensions.
 /// Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 199;
+pub const FORMAT_VERSION: u32 = 200;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.

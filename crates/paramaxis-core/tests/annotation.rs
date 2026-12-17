@@ -634,6 +634,27 @@ fn types_of_dimension_say_how_they_look() {
         t.set_parameter(metres, BuiltIn::AlternateUnits, feet)
     });
     assert_eq!(says(&h, free), "1.50 m [4' - 11 1/16\"]");
+    // Or under the line, by themselves.
+    let apart = |h: &Plan| match h.annotation(plain) {
+        Some(Annotation::Dimension(d)) => d.text_apart(d.lengths[0]),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(apart(&h).1, None);
+    h.edit(|t| t.set_parameter(metres, BuiltIn::AlternateBelow, Value::YesNo(true)));
+    let (over, under) = apart(&h);
+    assert_eq!(format!("{over} {}", under.unwrap()), says(&h, plain));
+    assert_eq!(
+        h.p.value(metres, BuiltIn::AlternateBelow),
+        Value::YesNo(true)
+    );
+    let again = Document::from_file(&h.p.doc.to_file()).unwrap();
+    assert_eq!(
+        again
+            .parameter(metres, BuiltIn::AlternateBelow)
+            .unwrap()
+            .value,
+        Some(Value::YesNo(true))
+    );
 
     // An arrow at each end, pointing out, or in from outside if it is short.
     let Some(Annotation::Dimension(shape)) = h.annotation(plain) else {

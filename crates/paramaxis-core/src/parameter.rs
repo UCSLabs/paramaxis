@@ -318,6 +318,7 @@ built_ins! {
     LengthPrefix, "Prefix", Text, Dimensions, Type;
     LengthSuffix, "Suffix", Text, Dimensions, Type;
     AlternateUnits, "Alternate Units", Choice, Dimensions, Type;
+    AlternateBelow, "Alternate Units Below", YesNo, Dimensions, Type;
     WitnessGap, "Gap to Element", Length, Graphics, Type;
     WitnessExtension, "Witness Line Extension", Length, Graphics, Type;
     LineExtension, "Dimension Line Extension", Length, Graphics, Type;

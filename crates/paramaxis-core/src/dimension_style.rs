@@ -127,6 +127,9 @@ pub struct DimensionStyle {
     /// What lengths are said in as well, in brackets.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub also: Option<LengthUnit>,
+    /// Whether those go under the line of dimensions, rather than after.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub under: bool,
     /// How far the lines from what is measured to stay off it.
     pub gap: f64,
     /// How far those go on past the line of dimensions.
@@ -145,6 +148,7 @@ impl Default for DimensionStyle {
             prefix: String::new(),
             suffix: String::new(),
             also: None,
+            under: false,
             gap: 1.5,
             past: 2.0,
             beyond: 2.0,
@@ -156,6 +160,17 @@ impl Default for DimensionStyle {
 const ARROW: (f64, f64) = (3.0, 1.0);
 
 impl DimensionStyle {
+    /// What is written over the line for a length, and under it.
+    pub fn says_apart(&self, length: f64) -> (String, Option<String>) {
+        let Some(unit) = self.also.filter(|_| self.under) else {
+            return (self.says(length), None);
+        };
+        let (prefix, suffix) = (&self.prefix, &self.suffix);
+        let says = self.unit.says(length, self.places);
+        let also = unit.says(length, unit.usual_places());
+        (format!("{prefix}{says}{suffix}"), Some(format!("[{also}]")))
+    }
+
     /// What is written for a length.
     pub fn says(&self, length: f64) -> String {
         let says = self.unit.says(length, self.places);
@@ -302,6 +317,7 @@ impl Document {
             BuiltIn::AlternateUnits => {
                 Value::Choice(style.also.map_or(NONE, LengthUnit::name).into())
             }
+            BuiltIn::AlternateBelow => Value::YesNo(style.under),
             BuiltIn::WitnessGap => Value::Length(style.gap),
             BuiltIn::WitnessExtension => Value::Length(style.past),
             BuiltIn::LineExtension => Value::Length(style.beyond),
@@ -365,6 +381,7 @@ impl Transaction<'_> {
                     name => Some(unit(name)?),
                 };
             }
+            (BuiltIn::AlternateBelow, Value::YesNo(v)) => style.under = *v,
             (BuiltIn::WitnessGap, Value::Length(v)) => style.gap = *v,
             (BuiltIn::WitnessExtension, Value::Length(v)) => style.past = *v,
             (BuiltIn::LineExtension, Value::Length(v)) => style.beyond = *v,
