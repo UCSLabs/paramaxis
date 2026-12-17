@@ -332,6 +332,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 321. Area schemes say what they are for
 322. Notes and tags that start inside a crop are whole on screen too
 323. Rows of detail items spaced as typed in Properties
+324. Spot slopes read stairs
 
 Cloud features are excluded, as in the spec (21).
 
@@ -569,7 +570,7 @@ engineer to look at the results of the structural and energy checks.
   the sheet is turned on sheets, in print and in PDFs, but not on screen or in the plan's own DWG and DXF, and
   writing turns with it; with true north more than a right angle from up the plan, level writing
   comes out upside down. The survey point has no mark of its own on plans, coordinates cannot be
-  written into a linked file, and nothing turns or mirrors the whole project but selecting it all. Spot slopes read ramps, floors, roofs and the ground, but not stairs. Heights on elevations and sections read the top or the underside
+  written into a linked file, and nothing turns or mirrors the whole project but selecting it all. Spot slopes read ramps, floors, roofs, the ground and the line of the nosings of straight stairs, in their first storey and only as far up as a plan is cut; not spiral stairs, nor landings. Heights on elevations and sections read the top or the underside
   of a whole thing, a level, a place along an edge, or a place that stays as it is. Elevations and sections have dimensions
   and tags that follow the model, but those dimensions are not locked or spaced equally, go to
   how far a thing reaches and not to a sloping edge or a layer, and stay at the same place

@@ -678,6 +678,31 @@ impl Document {
         })
     }
 
+    /// How high the line of the nosings of a straight stair is over a point on
+    /// one of its runs in the first storey, and how much it rises for each unit
+    /// east and north there.
+    pub(crate) fn stair_pitch_at(&self, id: ElementId, at: Point2) -> Option<(f64, (f64, f64))> {
+        let stair = self.stair(id).ok()?;
+        let rules = self.stair_rules(self.type_of(id).ok()?).ok()?;
+        if rules.is_ramp() || stair.sweep.is_some() {
+            return None;
+        }
+        let (base, height) = *self.flights(id).ok()?.first()?;
+        let climbs = stair.climbs(&rules, height);
+        stair.runs.iter().zip(climbs).find_map(|(run, (from, to))| {
+            let frame = Frame::new(*run);
+            let length = run.length();
+            let strip = frame.strip(0.0, length, stair.width / 2.0);
+            if length < MIN_SIZE || !crate::slab::contains(&strip, at) {
+                return None;
+            }
+            let (dx, dy) = frame.along;
+            let along = (at.x - run.start.x) * dx + (at.y - run.start.y) * dy;
+            let pitch = (to - from) / length;
+            Some((base + from + pitch * along, (dx * pitch, dy * pitch)))
+        })
+    }
+
     /// The base of each storey that a stair climbs, and how high that is.
     pub(crate) fn flights(&self, id: ElementId) -> Result<Vec<(f64, f64)>> {
         let mut flights = vec![(self.elevation(id)?, self.top_of(id)?.1)];

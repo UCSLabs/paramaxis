@@ -268,6 +268,28 @@ fn slopes_say_which_way_is_down() {
     assert_eq!(says(&p, on_ramp), "1:12");
     let arrow = shown(&p, on_ramp).unwrap().lines[0].0.clone();
     assert!(arrow[1].y < arrow[0].y, "down the ramp");
+
+    // A stair going west, as steep as the line of its nosings.
+    let kind = p.doc.types_in(Category::Stairs)[0];
+    let run = line(50_000.0, 0.0, 44_000.0, 0.0);
+    p.doc
+        .transact("Stair", |t| {
+            t.create_stair(kind, l1, top, 1000.0, vec![run])
+        })
+        .unwrap();
+    let on_stair = draw(
+        &mut p,
+        Draft::Spot {
+            at: at(49_000.0, 0.0),
+            says: SpotSays::Slope,
+        },
+    );
+    let on_stair = on_stair.unwrap();
+    let rise = p.doc.elevation(l2).unwrap() - p.doc.elevation(l1).unwrap();
+    let steep = (rise / 6000.0).atan().to_degrees();
+    assert_eq!(says(&p, on_stair), format!("{steep:.1}°"));
+    let arrow = shown(&p, on_stair).unwrap().lines[0].0.clone();
+    assert!(arrow[1].x > arrow[0].x, "down the stair, to the east");
 }
 
 #[test]

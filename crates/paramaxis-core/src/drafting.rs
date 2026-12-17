@@ -1272,6 +1272,12 @@ impl Document {
         let parts = parts.filter(|p| p.tilt != (0.0, 0.0) && crate::slab::contains(&p.outline, at));
         let tops = parts.map(|p| (p.high + p.rise_at(at), p.tilt));
         over.extend(tops.filter(|(top, _)| *top <= most));
+        // And the line of the nosings of stairs.
+        let stairs = model.components().values();
+        let stairs =
+            stairs.filter(|c| c.category == Category::Stairs && model.includes(self, c.id));
+        let pitches = stairs.filter_map(|c| self.stair_pitch_at(c.id, at));
+        over.extend(pitches.filter(|(top, _)| *top <= most));
         let highest = |among: &mut dyn Iterator<Item = &(f64, (f64, f64))>| {
             among.max_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, r)| *r)
         };
