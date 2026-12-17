@@ -253,16 +253,29 @@ impl Document {
                             }
                         }
                     }
-                    let solid = solid.max(0.0);
+                    let mut solid = solid.max(0.0);
                     if shape.curtain.is_some() {
-                        // Nearly all glass.
-                        load.windows += solid;
-                        leak += solid * u(wall, climate.window);
-                        load.sun += solid * sun * climate.solar_share;
-                    } else {
-                        load.walls += solid;
-                        leak += solid * u(wall, climate.wall);
+                        // The panes of glass here, as much of them as is beside the room.
+                        let middle = shape.geometry.centerline;
+                        let built = model.components().get(&wall).into_iter();
+                        let panes = built.flat_map(|c| &c.prisms);
+                        let panes = panes.filter(|p| p.color == crate::Color::GLASS);
+                        let panes = panes.filter(|pane| {
+                            let s = pane.outline.iter().map(|p| middle.distance_along(*p));
+                            let (from, to) =
+                                s.fold((f64::MAX, f64::MIN), |(a, b), s| (a.min(s), b.max(s)));
+                            (from..=to).contains(&along)
+                        });
+                        let high =
+                            panes.map(|p| (p.high.min(room.top) - p.low.max(room.bottom)).max(0.0));
+                        let glass = (high.sum::<f64>() * width / 1e6).min(solid);
+                        solid -= glass;
+                        load.windows += glass;
+                        leak += glass * u(wall, climate.window);
+                        load.sun += glass * sun * climate.solar_share;
                     }
+                    load.walls += solid;
+                    leak += solid * u(wall, climate.wall);
                 }
             }
             let [over, under] = self.exposed(space, base, &heights, &within);

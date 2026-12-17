@@ -766,16 +766,30 @@ impl Document {
             let [s0, s1] = [line.start, line.end].map(|p| middle.distance_along(p));
             // Runs the other way to the wall, or the same.
             let place = |s: f64| (s - s0) / (s1 - s0) * length;
-            if shape.curtain.is_some() && length > 100.0 && high - low > 100.0 {
-                // Nearly all glass, though a hole cannot be all of a wall.
-                let (dw, dh) = (length * 0.01, (high - low) * 0.01);
-                openings.push(EnergyOpening {
-                    element: wall,
-                    is_door: false,
-                    corners: face(dw, length - dw, low + dh, high - dh),
-                    area: (length - 2.0 * dw) * (high - low - 2.0 * dh) / 1e6,
-                    u: self.u_value(wall, climate.window),
-                });
+            if shape.curtain.is_some() && (s1 - s0).abs() >= 1.0 {
+                // Each pane of glass, as much of it as is beside the room.
+                let built = model.components().get(&wall).into_iter();
+                let panes = built.flat_map(|c| &c.prisms);
+                let panes = panes.filter(|p| p.color == crate::Color::GLASS);
+                for pane in panes {
+                    let along = pane.outline.iter().map(|p| middle.distance_along(*p));
+                    let (from, to) =
+                        along.fold((f64::MAX, f64::MIN), |(a, b), s| (a.min(s), b.max(s)));
+                    let (from, to) = (from.max(s0.min(s1)), to.min(s0.max(s1)));
+                    let (bottom, top) = (pane.low.max(low), pane.high.min(high));
+                    if to - from < 10.0 || top - bottom < 10.0 {
+                        continue;
+                    }
+                    let (a, b) = (place(from), place(to));
+                    let (a, b) = (a.min(b), a.max(b));
+                    openings.push(EnergyOpening {
+                        element: wall,
+                        is_door: false,
+                        corners: face(a, b, bottom, top),
+                        area: (b - a) * (top - bottom) / 1e6,
+                        u: self.u_value(wall, climate.window),
+                    });
+                }
             }
             let holes = match shape.curtain.is_some() || (s1 - s0).abs() < 1.0 {
                 true => &[][..],

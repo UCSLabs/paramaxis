@@ -264,3 +264,51 @@ fn settings_are_saved_and_checked() {
     p.doc.undo(1);
     assert!(!p.doc.energy().created);
 }
+
+#[test]
+fn only_the_glass_of_curtain_walls_lets_heat_and_sun_through() {
+    let (mut p, [lower, _], _) = building();
+    let grid = CurtainGrid {
+        width: 1500.0,
+        height: 1500.0,
+        mullion: 50.0,
+    };
+    // The north wall of the lower storey is glazed.
+    let built = BuildingModel::new(&p.doc);
+    let walls = built.walls().iter();
+    let mut walls = walls.filter(|(_, w)| {
+        let g = &w.geometry;
+        g.base_elevation < 1.0 && (g.centerline.start.y - 5100.0).abs() < 1.0
+    });
+    let north = *walls.next().expect("the north wall").0;
+    p.doc
+        .transact("Curtain", |t| {
+            let kind = t.duplicate_type(t.default_wall_type(), "Curtain")?;
+            t.set_curtain_grid(kind, Some(grid))?;
+            t.change_type(north, kind)
+        })
+        .unwrap();
+    let glass = |p: &Project| {
+        let (_, model) = made(p);
+        let all = model.surfaces.iter().filter(|s| s.space == lower);
+        let all = all.flat_map(|s| &s.openings).filter(|o| o.element == north);
+        all.map(|o| o.area).sum::<f64>()
+    };
+    let all = glass(&p);
+    // Less the mullions, which are 50 mm wide.
+    assert!(all > 10.2 * 3.0 * 0.9 && all < 10.2 * 3.0 * 0.98, "{all}");
+    // A solid panel is wall.
+    p.doc
+        .transact("Solid", |t| {
+            t.edit_glazing(north, |g, size| {
+                let at = Point2::new(size.x / 2.0, 750.0);
+                g.set_panel(size, at, Panel::Solid)
+            })
+        })
+        .unwrap();
+    let less = glass(&p);
+    assert!(
+        less < all - 1.4 * 1.4 && less > all - 1.6 * 1.6,
+        "{all} {less}"
+    );
+}

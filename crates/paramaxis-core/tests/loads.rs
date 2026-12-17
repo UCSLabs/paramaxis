@@ -130,3 +130,51 @@ fn senseless_climates_are_refused() {
     };
     assert!(negative.problem().is_some());
 }
+
+#[test]
+fn only_the_glass_of_curtain_walls_counts_as_windows() {
+    let (mut p, [lower, _], _) = building();
+    let built = BuildingModel::new(&p.doc);
+    let walls = built.walls().iter();
+    let mut walls = walls.filter(|(_, w)| {
+        let g = &w.geometry;
+        g.base_elevation < 1.0 && (g.centerline.start.y - 5100.0).abs() < 1.0
+    });
+    let north = *walls.next().expect("the north wall").0;
+    let grid = CurtainGrid {
+        width: 1500.0,
+        height: 1500.0,
+        mullion: 50.0,
+    };
+    p.doc
+        .transact("Curtain", |t| {
+            let kind = t.duplicate_type(t.default_wall_type(), "Curtain")?;
+            t.set_curtain_grid(kind, Some(grid))?;
+            t.change_type(north, kind)
+        })
+        .unwrap();
+    let load = |p: &Project| {
+        let model = BuildingModel::new(&p.doc);
+        let loads = p.doc.room_loads(&model, &Climate::default());
+        loads.into_iter().find(|l| l.room == Some(lower)).unwrap()
+    };
+    let glazed = load(&p);
+    // The window in the south wall, and the north wall less its mullions.
+    let north_glass = glazed.windows - 2.0;
+    assert!(
+        north_glass > 30.0 * 0.9 && north_glass < 30.0 * 0.98,
+        "{glazed:?}"
+    );
+    assert!(near(glazed.walls + glazed.windows, 90.0), "{glazed:?}");
+    p.doc
+        .transact("Solid", |t| {
+            t.edit_glazing(north, |g, size| {
+                let at = Point2::new(size.x / 2.0, 750.0);
+                g.set_panel(size, at, Panel::Solid)
+            })
+        })
+        .unwrap();
+    let solid = load(&p);
+    let less = glazed.windows - solid.windows;
+    assert!(less > 1.4 * 1.4 && less < 1.6 * 1.6, "{less}");
+}

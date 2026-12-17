@@ -321,6 +321,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 310. Tooltips of buttons say what they do
 311. Detail level of one category in a plan, in Visibility
 312. Field of view of a 3D view typed in degrees
+313. Energy models and loads count only the glass of curtain walls
 
 Cloud features are excluded, as in the spec (21).
 
@@ -503,7 +504,7 @@ engineer to look at the results of the structural and energy checks.
   only, not in 3D, and not on curved ones. Once changed they no longer follow the sizes of their type. Mullions are all of
   one size, and those round the edge cannot be taken off. Panels are glass, solid, empty or like a wall type, but
   none of them, nor the mullions, can be selected or scheduled by itself. Those like a wall type are drawn as one
-  solid, without their layers where they are cut. The energy model takes every panel as glass.
+  solid, without their layers where they are cut. The energy model and heating and cooling loads count only glass panels as glass, and every other panel as wall of the curtain wall's type.
 - Reference planes that slope do so one way only, along the elevation or section that they are drawn in, and
   show only in views that look at them edge on. They cannot be turned or drawn on, and are measured to only if
   level. There is no subcategory while drawing, and none are printed. Work planes are
