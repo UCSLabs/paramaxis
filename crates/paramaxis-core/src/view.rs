@@ -518,6 +518,8 @@ pub struct Look<'a> {
     /// Whether any line has a style of its own.
     styled_lines: bool,
     hidden: &'a BTreeSet<ElementId>,
+    /// Elements drawn otherwise one by one, which has the last word.
+    own: &'a BTreeMap<ElementId, Graphics>,
     filters: Vec<(FilterUse, &'a ViewFilter)>,
     /// `None` if everything is new, and so drawn as usual.
     era: Option<Era>,
@@ -587,12 +589,21 @@ impl Look<'_> {
                 graphics = Some(graphics.unwrap_or_default().under(used.graphics));
             }
         }
+        // Parts are drawn as what they are part of is.
+        let one = self.own.get(&id).or_else(|| {
+            let host = self.doc.host_of_part(id).ok()?;
+            self.own.get(&host)
+        });
+        if let Some(one) = one {
+            graphics = Some(graphics.unwrap_or_default().under(*one));
+        }
         Some(graphics.unwrap_or_default())
     }
 
     /// Whether everything is shown in the usual way.
     pub fn is_plain(&self) -> bool {
         self.hidden.is_empty()
+            && self.own.is_empty()
             && self.era.is_none()
             && self.only.is_none()
             && self.filters.is_empty()
@@ -773,6 +784,11 @@ impl Document {
         Ok(&self.view(view)?.hidden_elements)
     }
 
+    /// Elements drawn otherwise in a plan, one by one.
+    pub fn element_graphics_in(&self, view: ElementId) -> Result<&BTreeMap<ElementId, Graphics>> {
+        Ok(&self.view(view)?.element_graphics)
+    }
+
     /// How an elevation, section or 3D view shows things.
     pub fn upright_look<'a>(
         &'a self,
@@ -786,6 +802,7 @@ impl Document {
             only: None,
             doc: self,
             hidden: &upright.elements,
+            own: &upright.element_graphics,
             filters: filters.collect::<Result<_>>()?,
             settings: Cow::Owned(upright.settings()),
             styled_lines: self.has_styled_lines(),
@@ -812,6 +829,7 @@ impl Document {
             styles: self.restyled(),
             parts: self.restyled_parts(),
             hidden: self.hidden_in(view)?,
+            own: &self.view(view)?.element_graphics,
             filters: filters
                 .map(|used| self.filter(used.filter).map(|f| (used, f)))
                 .collect::<Result<_>>()?,
@@ -982,6 +1000,28 @@ impl Transaction<'_> {
                 v.hidden_elements.extend(ids);
             } else {
                 v.hidden_elements.retain(|id| !ids.contains(id));
+            }
+        })
+    }
+
+    /// Draws elements otherwise in one plan, or as usual again if the
+    /// graphics are usual.
+    pub fn set_element_graphics(
+        &mut self,
+        view: ElementId,
+        ids: &BTreeSet<ElementId>,
+        graphics: Graphics,
+    ) -> Result<()> {
+        for id in ids {
+            self.instance(*id)?;
+        }
+        self.check_graphics(&graphics)?;
+        self.update_view(view, |v| {
+            for id in ids {
+                match graphics.is_usual() {
+                    true => drop(v.element_graphics.remove(id)),
+                    false => drop(v.element_graphics.insert(*id, graphics)),
+                }
             }
         })
     }

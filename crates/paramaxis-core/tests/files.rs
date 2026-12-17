@@ -438,6 +438,15 @@ fn everything() -> (Project, ElementId) {
             t.set_hidden_on(None, [Category::Roofs, Category::Ceilings].into())?;
             t.set_upright(Upright {
                 elements: [wall].into(),
+                element_graphics: [(
+                    wall,
+                    Graphics {
+                        weight: Some(7),
+                        halftone: true,
+                        ..Graphics::default()
+                    },
+                )]
+                .into(),
                 graphics: [(
                     Category::Floors,
                     Graphics {
@@ -1137,6 +1146,12 @@ fn everything() -> (Project, ElementId) {
             let template = t.create_template("Template", plan)?;
             t.set_view_template(plan, Some(template))?;
             t.set_hidden(plan, &[wall].into(), true)?;
+            let red = Graphics {
+                color: Some(Color { r: 200, g: 1, b: 2 }),
+                pattern: Some(LinePattern::Dashed),
+                ..Graphics::default()
+            };
+            t.set_element_graphics(plan, &[wall].into(), red)?;
             t.set_view_color(plan, Some(BuiltIn::Number.into()))?;
             let own = Pattern::plain("Scheme", 20.0, 0.1 + 0.2, None);
             let mut row = ColorRow::new(None, Color::nth(3));
@@ -2843,12 +2858,19 @@ fn files_saved_by_format_176_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_177_still_open() {
+    let doc = Document::from_file(include_str!("data/format-177.paramaxis")).unwrap();
+    assert!(doc.levels().len() >= 2);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_177_still_open() {
-    assert_eq!(FORMAT_VERSION, 177);
-    let text = include_str!("data/format-177.paramaxis");
+fn files_saved_by_format_178_still_open() {
+    assert_eq!(FORMAT_VERSION, 178);
+    let text = include_str!("data/format-178.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

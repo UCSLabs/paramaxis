@@ -4756,6 +4756,11 @@ impl App {
             items.push(action("Delete", Command::Delete, deletes));
             items.push(Item::Rule);
         }
+        items.push(action(
+            "Override graphics in view…",
+            Command::Review(review::Page::ElementGraphics),
+            self.can_draw_otherwise(),
+        ));
         let find = self.node_in_hand(menu.panel).is_some();
         items.push(action("Find in Project Browser", Command::Find, find));
         items.push(action(
@@ -11541,6 +11546,68 @@ mod tests {
         // There is nothing to space equally in one length.
         let _ = ui.0.update(Message::Plan(plan, P::Equal(dimension, true)));
         assert!(ui.0.status().contains("two lengths"));
+    }
+
+    #[test]
+    fn one_element_is_drawn_otherwise_in_one_view() {
+        use crate::element_graphics::Message as G;
+        let (mut ui, [a, b]) = room();
+        let set = |ui: &mut Ui, message| {
+            let _ =
+                ui.0.update(Message::Review(review::Message::ElementGraphics(message)));
+        };
+        ui.right_click(Point::new((a.x + b.x) / 2.0, a.y));
+        let wall = *ui.0.view.selected.first().unwrap();
+        ui.choose("Override graphics in view…");
+        assert_eq!(ui.0.review.page, Some(review::Page::ElementGraphics));
+        ui.act(|s| drop(s.find("Override Graphics").unwrap()));
+        let red = paramaxis_core::Color {
+            r: 220,
+            g: 40,
+            b: 40,
+        };
+        set(&mut ui, G::Color(Some(red)));
+        set(&mut ui, G::Faded(true));
+        set(&mut ui, G::Weight(Some(8)));
+        ui.act(|s| drop(s.click("OK").unwrap()));
+        assert!(ui.0.review.page.is_none(), "{}", ui.0.status());
+        let view = ui.0.front_plan().unwrap();
+        let own = ui.0.doc.element_graphics_in(view).unwrap()[&wall];
+        assert_eq!(
+            (own.color, own.halftone, own.weight),
+            (Some(red), true, Some(8))
+        );
+        let look = ui.0.doc.look(view, &ui.0.model).unwrap();
+        assert_eq!(look.of(wall).unwrap().color, Some(red));
+        // The others, and other views, are as they were.
+        let others = ui.0.model.walls().keys().filter(|w| **w != wall);
+        assert!(
+            others
+                .into_iter()
+                .all(|w| look.of(*w) == Some(Default::default()))
+        );
+        assert!(ui.0.doc.upright(None).element_graphics.is_empty());
+        // It opens with what it has, and goes back to usual.
+        ui.0.run(Command::Review(review::Page::ElementGraphics));
+        assert_eq!(ui.0.review.element_graphics.graphics, own);
+        ui.act(|s| drop(s.click("As usual").unwrap()));
+        ui.act(|s| drop(s.click("OK").unwrap()));
+        assert!(ui.0.doc.element_graphics_in(view).unwrap().is_empty());
+        ui.0.travel(history::Message::Undo(1));
+        assert_eq!(ui.0.doc.element_graphics_in(view).unwrap().len(), 1);
+
+        // In 3D, too.
+        ui.0.set_selection([wall].into());
+        ui.right_click(VIEW_3D);
+        ui.0.set_selection([wall].into());
+        ui.choose("Override graphics in view…");
+        set(&mut ui, G::Color(Some(red)));
+        ui.act(|s| drop(s.click("OK").unwrap()));
+        let painted = ui.0.doc.painted_solid(&ui.0.doc.upright(None), &ui.0.model);
+        assert_eq!(painted.paints[&wall].color, Some(red));
+        // With nothing selected, there is nothing to draw otherwise.
+        ui.0.set_selection(BTreeSet::new());
+        assert!(!ui.0.can_draw_otherwise());
     }
 
     #[test]

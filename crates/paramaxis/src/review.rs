@@ -79,6 +79,8 @@ pub enum Page {
     Styles,
     LinePatterns,
     LineWeights,
+    /// What is selected, drawn otherwise in one view.
+    ElementGraphics,
     Revisions,
     /// Choosing one, and the file that they are from.
     Keynotes,
@@ -140,6 +142,7 @@ pub struct Review {
     pub styles: crate::object_styles::Draft,
     pub line_patterns: crate::line_patterns::Draft,
     pub line_weights: crate::line_weights::Draft,
+    pub element_graphics: crate::element_graphics::Draft,
     pub revisions: crate::revisions::Draft,
     pub keynotes: crate::keynotes::Draft,
     pub print: crate::print::Draft,
@@ -167,6 +170,7 @@ pub enum Message {
     Styles(crate::object_styles::Message),
     LinePatterns(crate::line_patterns::Message),
     LineWeights(crate::line_weights::Message),
+    ElementGraphics(crate::element_graphics::Message),
     Revisions(crate::revisions::Message),
     Keynotes(crate::keynotes::Message),
     Print(crate::print::Message),
@@ -1155,6 +1159,7 @@ impl Review {
             styles: Default::default(),
             line_patterns: Default::default(),
             line_weights: Default::default(),
+            element_graphics: Default::default(),
             underlay: Default::default(),
             ifc: Default::default(),
             page: None,
@@ -1245,6 +1250,17 @@ impl Review {
             Page::LineWeights => {
                 crate::line_weights::view(&self.line_weights).map(Message::LineWeights)
             }
+            Page::ElementGraphics => column![
+                dialog::title(
+                    "Override Graphics",
+                    Some(Message::Close),
+                    Some(Message::Help)
+                ),
+                crate::element_graphics::view(&self.element_graphics, doc)
+                    .map(Message::ElementGraphics),
+            ]
+            .spacing(12)
+            .into(),
             Page::ModelText => crate::model_text::view(doc, &self.text).map(Message::ModelText),
             Page::Note => crate::notes::view(doc, &self.note).map(Message::Note),
             Page::Referring => crate::referring::view(doc, &self.referring).map(Message::Referring),
@@ -1280,6 +1296,7 @@ impl Review {
             Page::Styles => (980.0, 640.0),
             Page::LinePatterns => (720.0, 480.0),
             Page::LineWeights => (720.0, 640.0),
+            Page::ElementGraphics => (560.0, 330.0),
             Page::Revisions => (980.0, 460.0),
             Page::Keynotes => (680.0, 600.0),
             Page::Print => (860.0, 560.0),

@@ -21,6 +21,7 @@ mod detail_levels;
 mod dialog;
 mod dock;
 mod drawing;
+mod element_graphics;
 mod elevation;
 mod exchange;
 mod family;

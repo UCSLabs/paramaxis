@@ -3165,6 +3165,10 @@ impl Document {
                 view.color_by = view.color_by.filter(|p| !gone(p));
                 view.color_scheme = view.color_scheme.filter(|s| !deleted.contains(s));
                 view.hidden_elements.retain(|id| !deleted.contains(id));
+                view.element_graphics.retain(|id, _| !deleted.contains(id));
+                for graphics in view.element_graphics.values_mut() {
+                    graphics.forget(|id| deleted.contains(&id));
+                }
                 crate::linework::forget(&mut view.linework, |id| deleted.contains(id));
                 // It goes on as a view in its own right.
                 view.callout_of = view.callout_of.filter(|id| !deleted.contains(id));
@@ -3212,6 +3216,10 @@ impl Document {
             }
             Record::Upright(u) => {
                 u.elements.retain(|id| !deleted.contains(id));
+                u.element_graphics.retain(|id, _| !deleted.contains(id));
+                for graphics in u.element_graphics.values_mut() {
+                    graphics.forget(|id| deleted.contains(&id));
+                }
                 crate::linework::forget(&mut u.linework, |id| deleted.contains(id));
                 u.forget_graphics(|id| deleted.contains(&id));
                 if let Some(template) = u.template.filter(|t| deleted.contains(t)) {

@@ -326,6 +326,9 @@ pub(crate) struct View {
     pub template: Option<ElementId>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub hidden_elements: BTreeSet<ElementId>,
+    /// Elements drawn otherwise in it alone, over their category and filters.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub element_graphics: BTreeMap<ElementId, crate::Graphics>,
     /// The phase it shows, or the last.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub phase: Option<ElementId>,
@@ -373,6 +376,7 @@ impl View {
             color_scheme: None,
             template: None,
             hidden_elements: BTreeSet::new(),
+            element_graphics: BTreeMap::new(),
             phase: None,
             only: None,
             crop: None,

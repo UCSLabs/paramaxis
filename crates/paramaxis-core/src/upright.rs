@@ -42,6 +42,9 @@ pub struct Upright {
     /// Hidden one by one.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub elements: BTreeSet<ElementId>,
+    /// Elements drawn otherwise in it alone, over their category and filters.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub element_graphics: BTreeMap<ElementId, Graphics>,
     /// `None` for what is usual: shaded in 3D, and hidden lines elsewhere.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub style: Option<VisualStyle>,
@@ -319,7 +322,7 @@ impl Upright {
     /// Whether it draws anything other than as usual, or may leave it out by
     /// a filter.
     fn paints(&self) -> bool {
-        !self.graphics.is_empty() || !self.filters.is_empty()
+        !self.graphics.is_empty() || !self.filters.is_empty() || !self.element_graphics.is_empty()
     }
 
     /// Stops using filters and patterns that have gone.
@@ -450,6 +453,10 @@ impl Document {
         crate::view::check_choices(self, &upright.options, upright.filter_of_phases())?;
         self.check_view_edges(&upright.linework)?;
         self.check_own_values(Category::Views, &upright.values)?;
+        for (id, graphics) in &upright.element_graphics {
+            self.instance(*id)?;
+            self.check_graphics(graphics)?;
+        }
         if let Some(saved) = &upright.saved {
             let [x, y, z] = saved.target;
             let all = [x, y, z, saved.distance, saved.yaw, saved.pitch];

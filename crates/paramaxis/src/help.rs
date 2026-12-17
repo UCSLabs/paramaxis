@@ -505,6 +505,7 @@ impl App {
                 Page::CadSetups => "DWG and DXF",
                 Page::Styles => "Object styles",
                 Page::LinePatterns | Page::LineWeights => "Line weights and patterns",
+                Page::ElementGraphics => "What views show",
                 Page::ModelText => "Model text",
                 Page::Note | Page::Tags => "Tags, text",
                 Page::Keynotes => "Keynotes",

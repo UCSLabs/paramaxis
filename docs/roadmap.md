@@ -284,6 +284,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 273. A long run on four projects of different sizes, from the starter house to a 20-floor tower of 10,240 walls: every question an assistant can ask, IFC out and in again, and hundreds of random changes, undone, saved and opened again. It found the energy model taking 12 s on the tower, now 0.5 s with the same answers, and room loads 1 s, now 0.2 s
 274. Assistants see what they have made: a picture of the 3D view, from the person's camera and in their style, up to 1920 pixels wide, given to them as a PNG
 275. A table of a property line's sides: distances, bearings from north or south toward east or west in degrees, minutes and seconds, and arcs with their radius and way of turning; a side added to close it, rows inserted, deleted and moved, whether it closes, and the same table for one already there
+276. Elements drawn otherwise in one view: a colour, faded, thicknesses seen and cut through, and a line pattern for what is selected, from the right-click menu, in plans, elevations, sections and 3D views, over its category and filters
 
 Cloud features are excluded, as in the spec (21).
 

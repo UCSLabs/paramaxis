@@ -123,6 +123,76 @@ fn filters_go_over_categories_and_each_other() {
 }
 
 #[test]
+fn elements_are_drawn_otherwise_in_one_view_over_everything_else() {
+    let mut h = plan();
+    let [plain, marked] = h.walls;
+    let filter = h.marked("B");
+    let b = h.edit(|t| t.create_filter(filter));
+    h.set(|s| s.set_graphics(Category::Walls, colored(RED)));
+    h.set(|s| {
+        s.filters = vec![FilterUse {
+            filter: b,
+            visible: true,
+            graphics: colored(BLUE),
+        }]
+    });
+    let (view, both) = (h.view, BTreeSet::from([plain, marked]));
+    let heavy = Graphics {
+        halftone: true,
+        weight: Some(9),
+        ..Graphics::default()
+    };
+    h.edit(|t| t.set_element_graphics(view, &BTreeSet::from([marked]), heavy));
+    // Its own colour is kept, as the override says nothing of it.
+    let marked_look = Graphics {
+        color: Some(BLUE),
+        ..heavy
+    };
+    assert_eq!(h.looks(), [Some(colored(RED)), Some(marked_look)]);
+    // Only in that view.
+    let other =
+        h.p.doc
+            .view_of(ViewKind::FloorPlan { level: h.p.l2 })
+            .unwrap();
+    let model = BuildingModel::new(&h.p.doc);
+    assert_eq!(
+        h.p.doc.look(other, &model).unwrap().of(marked),
+        Some(Graphics::default())
+    );
+    // Pens that there are not are refused.
+    let wrong = Graphics {
+        weight: Some(17),
+        ..Graphics::default()
+    };
+    assert!(
+        h.p.doc
+            .transact("Wrong", |t| t.set_element_graphics(view, &both, wrong))
+            .is_err()
+    );
+    // Usual again.
+    h.edit(|t| t.set_element_graphics(view, &both, Graphics::default()));
+    assert_eq!(h.looks(), [Some(colored(RED)), Some(colored(BLUE))]);
+
+    // Elevations, sections and 3D views have them too.
+    let south = Some(Side::Facing(Facing::South));
+    let upright = Upright {
+        element_graphics: [(plain, colored(BLUE))].into(),
+        ..h.p.doc.upright(south)
+    };
+    h.edit(|t| t.set_upright(upright));
+    let model = BuildingModel::new(&h.p.doc);
+    let painted = h.p.doc.painted(&h.p.doc.upright(south), &model);
+    assert_eq!(painted.paints.get(&plain), Some(&colored(BLUE)));
+
+    // An element that goes is forgotten.
+    h.edit(|t| t.set_element_graphics(view, &BTreeSet::from([plain]), heavy));
+    h.edit(|t| t.delete(plain));
+    assert!(h.p.doc.upright(south).element_graphics.is_empty());
+    let saved = Document::from_file(&h.p.doc.to_file()).unwrap();
+    assert!(saved.same_contents(&h.p.doc));
+}
+
+#[test]
 fn templates_are_shared_until_they_go() {
     let mut h = plan();
     let view = h.view;
