@@ -139,11 +139,36 @@ impl App {
                 "the person is in the middle of something that this would spoil: try again \
                  in a moment",
             ),
-            _ => {
-                let answer = self.serve(&call.line);
-                call.answer(answer);
-            }
+            _ => match paramaxis_mcp::picture(&call.line) {
+                Some(width) => {
+                    let answer = match width.and_then(|w| self.picture_of_3d(w)) {
+                        Ok((png, said)) => paramaxis_mcp::with_picture(&call.line, &png, &said),
+                        Err(why) => result_of(&call.line, Err(why)),
+                    };
+                    call.answer(answer);
+                }
+                None => {
+                    let answer = self.serve(&call.line);
+                    call.answer(answer);
+                }
+            },
         }
+    }
+
+    /// The 3D view as a PNG, as wide as is asked, and what is said of it.
+    fn picture_of_3d(&mut self, width: u32) -> Result<(Vec<u8>, serde_json::Value), String> {
+        self.apply_drafts();
+        let mut shot = self.shot();
+        shot.size = (width, (width * 9 / 16).max(1));
+        let pixels = shot
+            .take()
+            .ok_or("there is no graphics processor to draw it")?;
+        let mut png = vec![];
+        crate::walk::encode(&mut png, shot.size, &pixels).map_err(|e| e.to_string())?;
+        let view = self.panel_3d().title(&self.doc);
+        let said = json!({"view": view, "width": shot.size.0, "height": shot.size.1,
+            "style": format!("{:?}", shot.style)});
+        Ok((png, said))
     }
 
     /// Whether a sketch or a question is open, which a change could pull the

@@ -7,6 +7,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+base64 = "0.22"
 getrandom = "0.4"
 hmac = "0.12"
 paramaxis-core.workspace = true

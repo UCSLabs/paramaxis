@@ -29,4 +29,5 @@ ttf-parser = "0.25.1"
 objc2 = "0.6"
 
 [dev-dependencies]
+base64 = "0.22"
 iced_test = "=0.14.0"

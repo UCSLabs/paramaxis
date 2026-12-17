@@ -14146,6 +14146,30 @@ mod tests {
                 false => Ok(serde_json::from_str(text).unwrap()),
             }
         };
+        // It can see what it has made, as the person's 3D view shows it.
+        let answer = ask(&mut ui, "get_picture", json!({"width": 640}));
+        let answer: Json = serde_json::from_str(&answer.try_recv().unwrap().unwrap()).unwrap();
+        let content = &answer["result"]["content"];
+        match answer["result"]["isError"] == true {
+            // Only where the tests have no graphics processor.
+            true => assert!(content[0]["text"].as_str().unwrap().contains("graphics")),
+            false => {
+                use base64::Engine;
+                assert_eq!(content[0]["mimeType"], "image/png");
+                let data = content[0]["data"].as_str().unwrap();
+                let png = base64::engine::general_purpose::STANDARD
+                    .decode(data)
+                    .unwrap();
+                let picture = image::load_from_memory(&png).unwrap();
+                assert_eq!((picture.width(), picture.height()), (640, 360));
+                let said: Json =
+                    serde_json::from_str(content[1]["text"].as_str().unwrap()).unwrap();
+                assert_eq!(said["width"], 640);
+            }
+        }
+        let wrong = read(ask(&mut ui, "get_picture", json!({"width": 5000}))).unwrap_err();
+        assert!(wrong.contains("200 to 1920"), "{wrong}");
+
         let first = *ui.0.model.walls().keys().next().unwrap();
         ui.0.set_selection([first].into());
         let picked = read(ask(&mut ui, "get_selection", json!({}))).unwrap();

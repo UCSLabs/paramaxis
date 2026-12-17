@@ -147,16 +147,25 @@ pub fn camera_at(scene: &Scene, from: &Orientation) -> Camera {
 }
 
 /// Writes one picture. Nothing in it is seen through, so only colours are kept.
-fn write(path: &Path, (width, height): (u32, u32), pixels: &[u8]) -> Result<(), String> {
+fn write(path: &Path, size: (u32, u32), pixels: &[u8]) -> Result<(), String> {
     let problem = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
     let file = fs::File::create(path).map_err(|e| problem(&e))?;
-    let mut to = png::Encoder::new(std::io::BufWriter::new(file), width, height);
+    encode(std::io::BufWriter::new(file), size, pixels).map_err(|e| problem(&e))
+}
+
+/// A picture as PNG. Nothing in it is seen through, so only colours are kept.
+pub fn encode(
+    to: impl std::io::Write,
+    (width, height): (u32, u32),
+    pixels: &[u8],
+) -> Result<(), png::EncodingError> {
+    let mut to = png::Encoder::new(to, width, height);
     to.set_color(png::ColorType::Rgb);
     let (each, _) = pixels.as_chunks::<4>();
     let colors: Vec<u8> = each.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
-    let mut writer = to.write_header().map_err(|e| problem(&e))?;
-    writer.write_image_data(&colors).map_err(|e| problem(&e))?;
-    writer.finish().map_err(|e| problem(&e))
+    let mut writer = to.write_header()?;
+    writer.write_image_data(&colors)?;
+    writer.finish()
 }
 
 /// A name that any computer takes for a file.

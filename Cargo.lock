@@ -2673,6 +2673,7 @@ dependencies = [
 name = "paramaxis"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "getrandom",
  "glam 0.30.10",
  "iced",
@@ -2719,6 +2720,7 @@ dependencies = [
 name = "paramaxis-mcp"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "getrandom",
  "hmac",
  "paramaxis-core",

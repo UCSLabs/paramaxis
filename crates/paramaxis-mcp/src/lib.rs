@@ -47,7 +47,12 @@ last change. Saving and exporting ask the person first.";
 /// Tools that are for when nobody is at the app, who would choose files there.
 const ALONE: [&str; 3] = ["new_project", "open_project", "insert_views"];
 /// And those that need them to be there.
-const TOGETHER: [&str; 3] = ["get_selection", "select_elements", "export_pdf"];
+const TOGETHER: [&str; 4] = [
+    "get_selection",
+    "select_elements",
+    "export_pdf",
+    "get_picture",
+];
 
 type Outcome = Result<Json, String>;
 
@@ -139,6 +144,39 @@ pub fn wants(line: &str) -> Wants {
         }
         _ => Wants::Read,
     }
+}
+
+/// How wide a picture is asked for, if a message is for one.
+pub fn picture(line: &str) -> Option<Result<u32, String>> {
+    let message: Json = serde_json::from_str(line).ok()?;
+    if message["params"]["name"] != "get_picture" {
+        return None;
+    }
+    let read = || {
+        let given = message["params"]["arguments"].as_object();
+        let empty = serde_json::Map::new();
+        let args = Args::new(given.unwrap_or(&empty));
+        args.check(|key| key == "width")?;
+        let width = args.number_or("width", 1280.0)?;
+        if !(200.0..=1920.0).contains(&width) || width.fract() != 0.0 {
+            return Err("width must be a whole number from 200 to 1920".to_string());
+        }
+        Ok(width as u32)
+    };
+    Some(read())
+}
+
+/// The answer to a call for a picture: the PNG itself, with what is said of it.
+pub fn with_picture(line: &str, png: &[u8], said: &Json) -> Option<String> {
+    use base64::Engine;
+    let message: Json = serde_json::from_str(line).ok()?;
+    let data = base64::engine::general_purpose::STANDARD.encode(png);
+    let content = json!([
+        {"type": "image", "data": data, "mimeType": "image/png"},
+        {"type": "text", "text": said.to_string()},
+    ]);
+    let result = json!({"content": content, "isError": false});
+    Some(json!({"jsonrpc": "2.0", "id": message.get("id")?, "result": result}).to_string())
 }
 
 /// Sheets for the app to write as a PDF.
@@ -382,6 +420,7 @@ impl Server {
             "export_ifc" | "export_gbxml" => self.export(&args, name == "export_gbxml"),
             // Only the app can draw.
             "export_pdf" => Err("open the project in the app to make PDFs".into()),
+            "get_picture" => Err("open the project in the app to see pictures of it".into()),
             "overview" => read::overview(self.project()?),
             "list_views" => sheets::views(self.project()?),
             "list_elements" => read::list(self.project()?, &args),
@@ -836,6 +875,15 @@ fn tools() -> Vec<Json> {
                 "dry_run": flag("Only check that it would work, and change nothing."),
             }),
             &["name", "operations"],
+        ),
+        tool(
+            "get_picture",
+            "A picture of the project in 3D, as the person's 3D view shows it, to see what \
+             has been made. It is drawn from where their camera is, in their visual style.",
+            true,
+            json!({"width": {"type": "integer", "minimum": 200, "maximum": 1920,
+                "description": "How wide, in pixels: 1280 if left out. It is 16 by 9."}}),
+            &[],
         ),
         tool(
             "get_selection",

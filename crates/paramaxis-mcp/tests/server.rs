@@ -1124,7 +1124,12 @@ fn a_set_of_drawings_can_be_made() {
     }
     // Only the app draws, so there is no tool for it here.
     let list = server.handle(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#);
-    assert!(!list.unwrap().contains("export_pdf"));
+    let list = list.unwrap();
+    assert!(!list.contains("export_pdf"));
+    assert!(
+        !list.contains("get_picture"),
+        "pictures are drawn by the app"
+    );
 }
 
 #[test]

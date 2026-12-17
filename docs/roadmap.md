@@ -282,6 +282,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 271. Windows and Linux: printers found and printed to on Windows, an installer for it with the file type, a package for Linux with its menu entry and file type, and a build of all three on GitHub
 272. Signing and notarising: the Mac disk image signed, notarised and stapled when there is a Developer ID, Windows signed when there is a certificate, and docs/releasing.md for each version
 273. A long run on four projects of different sizes, from the starter house to a 20-floor tower of 10,240 walls: every question an assistant can ask, IFC out and in again, and hundreds of random changes, undone, saved and opened again. It found the energy model taking 12 s on the tower, now 0.5 s with the same answers, and room loads 1 s, now 0.2 s
+274. Assistants see what they have made: a picture of the 3D view, from the person's camera and in their style, up to 1920 pixels wide, given to them as a PNG
 
 Cloud features are excluded, as in the spec (21).
 
@@ -625,13 +626,14 @@ engineer to look at the results of the structural and energy checks.
   (MIT), but comments in its source also cite the format notes of LibreDWG, which
   is GPL. Worth a look by whoever decides on licensing before anything ships. Only
   `cad.rs` in `paramaxis-exchange` uses it.
-- Assistants cannot see pictures of what they made, sketch families, or edit sheets, views,
-  schedules and annotations. They export IFC but not drawings, and neither does the command
-  line, as drawings are made by the app. With several windows open to assistants, they reach
-  the one opened last. Undo does not tell an assistant's changes from the person's. It has been
-  driven by tests and by hand with the real app on macOS, not yet by an assistant. It writes notes, tags
-  and dimensions on plans only, all in one look, and cannot make clouds, matchlines, guide
-  grids or title blocks, or see a picture of what it has drawn. PDFs need the app to be open.
+- Assistants see pictures of the project only as the person's 3D view shows it, from their
+  camera: not plans, sections or sheets. They cannot sketch families. Drawings are made by the
+  app, so with it open they write sheets as PDFs when the person allows it; by themselves, and
+  on the command line, they export IFC only. With several windows open to assistants, they
+  reach the one opened last. Undo does not tell an assistant's changes from the person's. It
+  has been driven by tests and by hand with the real app on macOS, not yet by an assistant. It
+  writes notes, tags and dimensions on plans only, all in one look, and cannot make clouds,
+  matchlines, guide grids or title blocks.
 - Phase filters of one's own and the graphic overrides of phases say nothing of cut or
   surface patterns, nor of materials. Categories with no status of their own in
   IFC, such as furniture and services, are written without one, and a file read back has two phases whatever it came from. Separation lines, grids and annotation have no phase.
