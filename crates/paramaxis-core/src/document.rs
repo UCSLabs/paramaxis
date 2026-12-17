@@ -2546,6 +2546,9 @@ impl Document {
                     BuiltIn::FirstNumber,
                     BuiltIn::Comments,
                 ],
+                Shape::Drafting(ref d) if matches!(d.kind, crate::Draft::Row { .. }) => {
+                    &[BuiltIn::RowSpacing, BuiltIn::Comments]
+                }
                 Shape::Drafting(_) if i.shape.is_drawn_line() => {
                     &[BuiltIn::LineStyle, BuiltIn::Comments]
                 }
@@ -2825,6 +2828,13 @@ impl Document {
                 }
                 Some(crate::Draft::Steps { first, .. }) => Value::Integer(*first),
                 _ => return Err(wrong_kind(target, "numbers of steps")),
+            },
+            B::RowSpacing => match self.draft(target) {
+                Some(crate::Draft::Row { spacing, kind, .. }) => {
+                    let usual = || self.item_width(*kind).unwrap_or(0.0);
+                    Value::Length(spacing.unwrap_or_else(usual))
+                }
+                _ => return Err(wrong_kind(target, "row")),
             },
             B::EqualityDisplay => Value::YesNo(self.dimension(target)?.says_equal),
             B::Leader => Value::YesNo(self.tag_has_leader(target)?),

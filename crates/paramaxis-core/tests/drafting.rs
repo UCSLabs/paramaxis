@@ -456,6 +456,25 @@ fn detail_items_are_placed_and_repeated() {
     assert_eq!(bounds(&drawn.fills[0].0), [0.0, 215.0, 0.0, 65.0]);
     assert_eq!(bounds(&drawn.fills[3].0), [645.0, 860.0, 0.0, 65.0]);
 
+    // Spaced as typed: one every 300 mm, the first in the middle of where the row starts.
+    let spacing = BuiltIn::RowSpacing;
+    assert_eq!(p.value(row, spacing), Value::Length(215.0));
+    let set = |p: &mut Project, v: f64| {
+        p.doc.transact("Spacing", |t| {
+            t.set_parameter(row, spacing, Value::Length(v))
+        })
+    };
+    set(&mut p, 300.0).unwrap();
+    assert_eq!(p.value(row, spacing), Value::Length(300.0));
+    let spaced = p.doc.drawn_on(Side::Facing(Facing::North), 100.0);
+    assert_eq!(spaced[0].2.fills.len(), 4);
+    assert_eq!(bounds(&spaced[0].2.fills[1].0), [193.0, 408.0, 0.0, 65.0]);
+    assert!(set(&mut p, 0.0).is_err() && set(&mut p, -5.0).is_err());
+    let others = p.doc.parameters(one).unwrap();
+    assert!(others.iter().all(|k| k.id != ParameterId::BuiltIn(spacing)));
+    p.doc.undo(1);
+    let side = p.doc.drawn_on(Side::Facing(Facing::North), 100.0);
+
     // Another type, and then moved.
     p.doc
         .transact("Header", |t| t.change_type(one, header))

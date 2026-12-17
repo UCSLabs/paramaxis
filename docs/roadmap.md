@@ -331,6 +331,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 320. Project parameters that hold materials
 321. Area schemes say what they are for
 322. Notes and tags that start inside a crop are whole on screen too
+323. Rows of detail items spaced as typed in Properties
 
 Cloud features are excluded, as in the spec (21).
 
@@ -583,7 +584,7 @@ engineer to look at the results of the structural and energy checks.
   out what the thing tagged does not have. Lines of tags start from the middle of the tag, have one corner at most and no arrowheads. A tag is about things of one kind only, and says `<varies>` if they do not all say the same. Merged lines that are dragged apart by their corner are no longer merged. Those that end anywhere stay there when what they are about moves. Tags that run along something sloping in an elevation or a section stay level, and a circle round one is not turned. Tag all and Arrange tags keep tags off writing, not off walls, doors or the lines of other tags, and no further than 50 mm on paper from where they were. They go by about how long words are. Tags put in one at a time, or left behind when something moves, stay where they are until they are arranged. Tag all leaves out what is in linked projects, and beams are not given their heights. A new tag is of the same type as the last one about the same kind of thing. The lines of text notes are in lists only once edited, not as they are first typed. In CAD files each part of a line that looks different is a text of its own, and bold and italic words in drawings brought in are plain. A note moved along with other things takes its arrow tips with it, and they do not follow a thing that is moved without it. Spelling is not checked while typing. Check Spelling and Find/Replace look only in text notes, not in keynotes, solid text, schedules or names. Keynotes and tags
   about a material keep to it, even if the type it was in has another instead. On elevations they take that of the outer layer facing you, and not of a painted face or a layer seen past the edge of another. Tags of materials say only the description or the name, on one line. A keynote file is looked for where it was, then beside the project. Numbers on sheets follow the order of the keys, so a new one can change others. The list on a sheet has the keys used on that sheet, in any part of a view that is not cropped away. The north arrow is the only symbol, and turns nothing else. Detail items are parts of a family seen from above, so they have no
   patterns, and white parts cover what is under them. Insulation and rows are redrawn rather
-  than stretched, and rows have no typed spacing in the app.
+  than stretched.
 - Area boundaries and room lines follow the walls that they run along or end on when they are
   drawn or moved, so those from files saved before that was so follow none until they are moved. They cannot be told not to, other than by a pin, nor go from one side of a wall to another by what the areas are for. Colour
   schemes are for rooms and areas only: ducts and pipes have the colours of their systems. Rooms in

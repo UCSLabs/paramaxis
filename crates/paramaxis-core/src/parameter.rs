@@ -256,6 +256,7 @@ built_ins! {
     EqualityDisplay, "Show EQ When Equally Spaced", YesNo, Graphics, Instance;
     NumberRisers, "Number the Risers", YesNo, Graphics, Instance;
     FirstNumber, "First Number", Integer, Graphics, Instance;
+    RowSpacing, "Spacing", Length, Graphics, Instance;
     Leader, "Leader Line", YesNo, Graphics, Instance;
     FreeEnd, "Leader Ends Anywhere", YesNo, Graphics, Instance;
     TagOrientation, "Orientation", Choice, Graphics, Instance;

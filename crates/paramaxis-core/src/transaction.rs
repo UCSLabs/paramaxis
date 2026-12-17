@@ -1923,6 +1923,20 @@ impl<'a> Transaction<'a> {
                     }
                 })
             }
+            (B::RowSpacing, Value::Length(v)) => {
+                if !matches!(self.draft(target), Some(crate::Draft::Row { .. })) {
+                    return Err(not_applicable(b.name()));
+                }
+                self.update_instance(target, |i| {
+                    if let Shape::Drafting(d) = &mut i.shape
+                        && let crate::Draft::Row { spacing, .. } = &mut d.kind
+                    {
+                        *spacing = Some(v);
+                    }
+                })?;
+                let draft = self.draft(target).cloned();
+                draft.map_or(Ok(()), |d| d.check())
+            }
             (B::EqualityDisplay, Value::YesNo(on)) => self.update_instance(target, |i| {
                 if let Shape::Dimension(d) = &mut i.shape {
                     d.says_equal = on;
