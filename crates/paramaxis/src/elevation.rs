@@ -1145,6 +1145,13 @@ impl Elevation {
     }
 
     /// Its parts as the renderer has them, about a place across.
+    /// How far across the view each part of a section that jogs meets the
+    /// next. None if it is straight.
+    pub fn joins(&self) -> Vec<f64> {
+        let steps = self.steps.iter().skip(1);
+        steps.map(|s| s.from).collect()
+    }
+
     fn steps_round(&self, centre: f64) -> [[f32; 3]; paramaxis_core::MOST_STEPS] {
         let mut steps = paramaxis_view::NO_STEPS;
         if self.steps.len() > 1 {
@@ -2188,6 +2195,12 @@ impl canvas::Program<Message> for Overlay<'_> {
                     }
                 }
             }
+        }
+        // Where one part of a section that jogs meets the next.
+        for across in self.elevation.joins() {
+            let x = screen(across, 0.0).x;
+            let line = Path::line(Point::new(x, 0.0), Point::new(x, size.height));
+            frame.stroke(&line, dashed(FAINT));
         }
         if let Some(work) = &self.elevation.work {
             let within = self.elevation.built();

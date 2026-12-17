@@ -304,6 +304,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 293. A cut height typed in a template for plans
 294. Edges of floors and roofs follow both parts of a wall that is split
 295. Shafts shown in 3D and elevations, as lines round them
+296. Where the parts of a section that jogs meet is marked in its view
 
 Cloud features are excluded, as in the spec (21).
 
@@ -453,7 +454,7 @@ engineer to look at the results of the structural and energy checks.
   walls that lean have neither. IFC files have reveals as part of the shape of their wall.
 - The marks of elevations are hidden and shown along with sections, and have one look. An elevation in a room
   goes by the room as it was when it was placed. There are no elevations of frames that follow a grid. Sections jog in up to eight
-  parts, all looking the same way, with nothing in the view to show where one part meets the next. Their parts are dragged and not typed.
+  parts, all looking the same way; the view marks where one part meets the next with a dashed line right up it. Their parts are dragged and not typed.
 - What is dragged in an elevation or a section is shown on the way as a box, not as itself.
   A distance is typed there only while dragging, and not for levels, whose heights are typed in
   Properties. A box there can miss things of which hardly anything shows. Pipes, ducts and

@@ -11723,6 +11723,10 @@ mod tests {
         ui.0.sync_views();
         ui.move_to(PLAN);
         assert!(ui.0.elevations.contains_key(&source));
+        // Where the parts meet is marked there.
+        let joins = ui.0.elevations[&source].joins();
+        let steps = ui.0.doc.section_steps(id).unwrap();
+        assert_eq!(joins, [steps[1].from]);
     }
 
     #[test]
