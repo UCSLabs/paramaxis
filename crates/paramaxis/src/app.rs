@@ -6156,6 +6156,13 @@ impl App {
             M::ViewScale(view, scale) => {
                 self.change("View Scale", |t| t.set_view_scale(view, scale));
             }
+            M::ViewJoins(view, shown) => {
+                let Ok(mut settings) = self.doc.view_settings(view).map(|s| s.into_owned()) else {
+                    return;
+                };
+                settings.joins_shown = shown;
+                self.change("Wall Joins", |t| t.set_view_settings(view, settings));
+            }
             M::ViewNorth(view, to_north) => {
                 let Ok(mut settings) = self.doc.view_settings(view).map(|s| s.into_owned()) else {
                     return;
@@ -17162,6 +17169,42 @@ mod tests {
         let groups = ui.0.doc.color_groups(view, &ui.0.model);
         assert_eq!(groups.len(), 1);
         assert_eq!(groups[0].0, Some(Value::Text("Area".into())));
+    }
+
+    #[test]
+    fn plans_can_show_where_walls_meet() {
+        use crate::drawing::Item;
+        let (mut ui, _) = room();
+        ui.named(key::Named::Escape);
+        let view = ui.0.front_plan().unwrap();
+        // Where the outlines of walls are, and their fills, in print.
+        let order = |ui: &Ui| {
+            let drawn = ui.0.plans[&view].drawing();
+            let walls = Category::Walls.name();
+            let all = drawn.items.iter().zip(drawn.layers());
+            let all: Vec<_> = all.filter(|(_, l)| *l == walls).map(|(i, _)| i).collect();
+            let fill = all
+                .iter()
+                .position(|i| matches!(i, Item::Fill { .. }))
+                .unwrap();
+            let line = all
+                .iter()
+                .rposition(|i| matches!(i, Item::Line { .. }))
+                .unwrap();
+            line > fill
+        };
+        assert!(!order(&ui), "under the fills, so walls read as one");
+        ui.0.select(None);
+        ui.centre_of("Wall joins");
+        let _ =
+            ui.0.update(Message::Properties(properties::Message::ViewJoins(
+                view, true,
+            )));
+        assert!(ui.0.doc.view_settings(view).unwrap().joins_shown);
+        assert!(order(&ui), "over them, so each wall has its own outline");
+        ui.0.doc.undo(1);
+        ui.0.model_changed();
+        assert!(!order(&ui));
     }
 
     #[test]

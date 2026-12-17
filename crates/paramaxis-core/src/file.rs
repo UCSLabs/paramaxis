@@ -126,10 +126,11 @@ use crate::{
 /// 193 balusters of railing types,
 /// 194 the corners of plans that keys to colours are in,
 /// 195 stairs that cut what they go up through,
-/// 196 years of suns, and
-/// 197 walls that stand on the ground.
+/// 196 years of suns,
+/// 197 walls that stand on the ground, and
+/// 198 plans that show where walls meet.
 /// Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 197;
+pub const FORMAT_VERSION: u32 = 198;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.

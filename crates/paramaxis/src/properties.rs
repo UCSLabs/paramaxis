@@ -87,6 +87,7 @@ pub enum Message {
     ViewScale(ElementId, u32),
     /// Whether true north is up the sheet for a plan.
     ViewNorth(ElementId, bool),
+    ViewJoins(ElementId, bool),
     /// The same for an elevation or section.
     SideScale(Side, u32),
     ViewNamed(String),
@@ -165,6 +166,16 @@ struct LooksUp(bool);
 impl fmt::Display for LooksUp {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(if self.0 { "Up, at ceilings" } else { "Down" })
+    }
+}
+
+/// Whether walls that meet in a plan keep a line between them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Joins(bool);
+
+impl fmt::Display for Joins {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(if self.0 { "Shown" } else { "Clean" })
     }
 }
 
@@ -824,6 +835,13 @@ fn view_palette<'a>(
     .text_size(TEXT_SIZE)
     .padding([2, 6])
     .width(Fill);
+    let joins = [Joins(false), Joins(true)];
+    let joins = pick_list(joins, Some(Joins(settings.joins_shown)), move |j| {
+        Message::ViewJoins(view, j.0)
+    })
+    .text_size(TEXT_SIZE)
+    .padding([2, 6])
+    .width(Fill);
     let title = crate::dock::Panel::Plan(view).title(doc);
     let rows = column![
         text(title).size(TEXT_SIZE).style(text::secondary),
@@ -837,6 +855,7 @@ fn view_palette<'a>(
         field("Scale", scale),
         field("Cut height", cut),
         field("Up the sheet", way_up.into()),
+        field("Wall joins", joins.into()),
         field("Underlay", underlay.into()),
         looking,
         field("Phase", phase.into()),

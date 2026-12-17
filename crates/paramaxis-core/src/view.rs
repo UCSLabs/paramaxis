@@ -362,6 +362,10 @@ pub struct ViewSettings {
     /// Whether true north is up the sheet for a plan. No template says this.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub to_north: bool,
+    /// Whether walls drawn alike that meet keep a line between them, rather
+    /// than reading as one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub joins_shown: bool,
     /// The option that it shows of each option set that it does not leave to
     /// the one being edited or the primary.
     #[serde(
@@ -427,6 +431,7 @@ impl Default for ViewSettings {
             style: VisualStyle::default(),
             shadows: false,
             to_north: false,
+            joins_shown: false,
             options: BTreeMap::new(),
         }
     }

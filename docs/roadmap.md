@@ -338,6 +338,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 327. Stairs that cut the floors they go up through
 328. A year for the sun: its own leap day, and summer time on its last Sundays
 329. Walls that stand on the ground
+330. Plans that show where walls meet
 
 Cloud features are excluded, as in the spec (21).
 
@@ -437,8 +438,8 @@ engineer to look at the results of the structural and energy checks.
 - Two crossing walls still overlap, with no choice of which runs through, if either curves,
   leans or is a curtain wall, if a door or window of the one that stops is there, if a third wall
   passes through the same place, or if they are under different roofs. Where walls of different heights
-  meet, the taller makes the corner unless another is chosen, and what is above a lower one that does is left with a square end short of it. Plans always draw joined walls
-  clean, and cannot be told not to.
+  meet, the taller makes the corner unless another is chosen, and what is above a lower one that does is left with a square end short of it. Plans draw joined walls
+  clean unless Wall joins, in their Properties, says Shown; that goes for the whole plan, not one join at a time.
 - A building of 30,000 elements on 20 floors opens in a fifth of a second and follows most edits in
   under 20 ms. With 90,000, edits take about 60 ms and moving a level 200 ms or, many times over, more.
   Those are of a made-up building on one fast Mac; a real one has more varied parts.
@@ -514,7 +515,7 @@ engineer to look at the results of the structural and energy checks.
   sketched, but its risers are always straight, square to it and evenly spaced, and it is as wide as the stair where steps go round. Posts of rails start at the line of the nosings, so some stand a little over the tread. Winders are always three steps at turns of about a right angle and six where a stair turns right back, and narrow to a point at
   the inner side. Building rules usually want some width there, and nothing checks for it.
   A landing that was sketched stays as it is when the width of the stair changes, and goes when the stair is drawn again. There are none at the very top, and none of them can be where steps go round.
-  Strings and beams are the same all the way up a stair, and none is changed or left out by itself. Round winders there is always a string on the outside, even on a stair on beams. Ramps are always solid. Stairs cut the floors,
+  Strings and beams are the same all the way up a stair, and none is changed or left out by itself. Round winders there is always a string on the outside, even on a stair on beams. Ramps are slabs of their thickness under the slope, never solid down to the floor. Stairs cut the floors,
   ceilings and roofs they go up through only when Cuts Floors Above is ticked, and then as large as they are seen from above, with no room round them for headroom. Drawing one again starts from its first run. A stair that goes on up has the same steps in every storey, taller where the storey is, stops at every level on the way, and gives its risers for the first storey only.
   Railings on their own are level, or go along one thing: a path that goes on from a stair to a floor takes two. Corners of rails are always mitred, with no other way to join them, and on a spiral of more than one turn they are right for the first turn only. Openings in a floor make no difference to them. Grids of curtain walls are changed by hand in elevations and sections
   only, not in 3D, and not on curved ones. Once changed they no longer follow the sizes of their type. Mullions are all of

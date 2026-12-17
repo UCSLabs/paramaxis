@@ -354,6 +354,8 @@ pub struct Plan {
     /// Colours of what is built, if the view shows them.
     shades: HashMap<ElementId, Color>,
     style: VisualStyle,
+    /// Whether walls that meet keep a line between them.
+    joins_shown: bool,
     /// The middles of pipes and conduits that are shown as no more than a line.
     thin: HashMap<ElementId, Line2>,
     pub detail: DetailLevel,
@@ -429,6 +431,7 @@ impl Plan {
             under: None,
             shades: HashMap::new(),
             style: VisualStyle::default(),
+            joins_shown: false,
             thin: HashMap::new(),
             detail: DetailLevel::Coarse,
             cast: None,
@@ -738,6 +741,7 @@ impl Plan {
         );
         let detail = details.usual;
         self.detail = detail;
+        self.joins_shown = settings.as_ref().is_some_and(|s| s.joins_shown);
         self.style = settings.map_or(VisualStyle::default(), |s| s.style);
         self.thin.clear();
         let thin = doc.thin_runs(level).into_iter();
@@ -1285,28 +1289,37 @@ impl Plan {
         for (cut, fill, width) in [(false, SHEET, MEDIUM), (true, CUT_FILL, THICK * 1.5)] {
             let solid = self.walls.iter().filter(|w| !w.is_curtain);
             let walls = || solid.clone().filter(move |w| w.is_cut == cut);
-            // Outlines go under all the fills, so walls that meet read as one.
-            for wall in walls() {
-                for outline in &wall.outlines {
-                    let ink = self.take_pen(&mut d, wall.id, cut);
-                    if self.wall_fill(cut, fill).is_some() {
-                        d.pen = d.pen.covered();
-                    }
-                    if !self.linework.is_on(wall.id) {
-                        d.outline(path(outline), width, ink);
-                        continue;
-                    }
-                    for (own, run) in self.linework.runs(wall.id, &closed(outline)) {
-                        if own.is_none() {
-                            d.line(path(&run), width, ink);
+            // Outlines go under all the fills, so walls that meet read as one,
+            // unless the plan shows where they meet.
+            let outlines = |d: &mut Drawing| {
+                for wall in walls() {
+                    for outline in &wall.outlines {
+                        let ink = self.take_pen(d, wall.id, cut);
+                        if self.wall_fill(cut, fill).is_some() && !self.joins_shown {
+                            d.pen = d.pen.covered();
+                        }
+                        if !self.linework.is_on(wall.id) {
+                            d.outline(path(outline), width, ink);
+                            continue;
+                        }
+                        for (own, run) in self.linework.runs(wall.id, &closed(outline)) {
+                            if own.is_none() {
+                                d.line(path(&run), width, ink);
+                            }
                         }
                     }
                 }
+            };
+            if !self.joins_shown {
+                outlines(&mut d);
             }
             for wall in walls() {
                 if let Some(fill) = self.wall_fill(cut, fill) {
                     d.fill(wall.outlines.iter().map(|o| path(o)).collect(), fill);
                 }
+            }
+            if self.joins_shown {
+                outlines(&mut d);
             }
             for wall in walls() {
                 for (own, run) in self.own_edges(wall) {
@@ -4838,10 +4851,16 @@ fn draw_walls(frame: &mut Frame, plan: &Plan, view: Transform) {
             }
         });
         let fill = plan.wall_fill(cut, fill);
-        // With no fill, the whole width of the line is seen.
+        // With no fill, the whole width of the line is seen, as it is when the
+        // fill goes under it to show where walls meet.
         let mut line = ink.stroke(width / 2.0);
-        if fill.is_some() {
+        if fill.is_some() && !plan.joins_shown {
             line.width *= 2.0;
+        }
+        if plan.joins_shown
+            && let Some(fill) = fill
+        {
+            frame.fill(&path, plan.shade(fill));
         }
         let restyled = |w: &&PlanWall| plan.linework.is_on(w.id);
         match walls.iter().filter(alike).any(|w| restyled(&w)) {
@@ -4861,7 +4880,7 @@ fn draw_walls(frame: &mut Frame, plan: &Plan, view: Transform) {
                 frame.stroke(&usual, line);
             }
         }
-        if let Some(fill) = fill {
+        if let Some(fill) = fill.filter(|_| !plan.joins_shown) {
             frame.fill(&path, plan.shade(fill));
         }
         for wall in walls.iter().filter(alike).filter(restyled) {
