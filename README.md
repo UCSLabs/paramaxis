@@ -43,7 +43,8 @@ the development files of xkbcommon and Wayland:
 
 It packs the program in `target/linux` with `install.sh`, which puts it in `~/.local` with a menu
 entry and the `.paramaxis` file type. `.github/workflows/build.yml` builds and tests all three on
-GitHub, and keeps what each installs from.
+GitHub, and keeps what each installs from. `docs/releasing.md` says how to sign, notarise and
+check each version.
 
 | | |
 |---|---|

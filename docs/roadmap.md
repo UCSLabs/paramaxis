@@ -280,6 +280,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 269. A starter house to look round and change, and a guide to the first hour in Help and docs/first-hour.md
 270. Pictures in Help of the starter house, for the first hour, walls, doors and windows, rooms, site, schedules, elevations and sheets, which the app makes of itself
 271. Windows and Linux: printers found and printed to on Windows, an installer for it with the file type, a package for Linux with its menu entry and file type, and a build of all three on GitHub
+272. Signing and notarising: the Mac disk image signed, notarised and stapled when there is a Developer ID, Windows signed when there is a certificate, and docs/releasing.md for each version
 
 Cloud features are excluded, as in the spec (21).
 
@@ -326,7 +327,7 @@ Release:
 28. Help with pictures (done)
 29. A Windows build, its installer and a printing window there (written; not yet built)
 30. A Linux build (written; not yet built)
-31. Signed and notarised installers
+31. Signed and notarised installers (ready; waits on the Apple and Windows accounts)
 32. A week of use on varied, large projects, and what that turns up
 
 Those need other people: developer accounts with Apple and for Windows, which also needs a
