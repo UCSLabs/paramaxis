@@ -286,6 +286,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 275. A table of a property line's sides: distances, bearings from north or south toward east or west in degrees, minutes and seconds, and arcs with their radius and way of turning; a side added to close it, rows inserted, deleted and moved, whether it closes, and the same table for one already there
 276. Elements drawn otherwise in one view: a colour, faded, thicknesses seen and cut through, and a line pattern for what is selected, from the right-click menu, in plans, elevations, sections and 3D views, over its category and filters
 277. Assistants draw elements otherwise in one view too: a colour, faded, pens and a line pattern, in a plan, an elevation, a section or 3D, and read back where each element is drawn otherwise
+278. Purge unused: families, types, materials, fill and line patterns, view templates, filters, phase filters, colour schemes and group types that nothing uses, listed by kind and checked to take out, with what that frees found again
 
 Cloud features are excluded, as in the spec (21).
 

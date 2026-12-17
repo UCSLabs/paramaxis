@@ -256,6 +256,7 @@ impl App {
             Message::LinePatterns(message) => self.update_line_patterns(message),
             Message::LineWeights(message) => self.update_line_weights(message),
             Message::ElementGraphics(message) => self.update_element_graphics(message),
+            Message::Purge(message) => self.update_purge(message),
             Message::ModelText(message) => self.update_model_text(message),
             Message::Note(message) => self.update_note(message),
             Message::Referring(message) => self.update_referring(message),
@@ -507,6 +508,7 @@ impl App {
                 self.review.line_patterns = crate::line_patterns::Draft::new(&self.doc);
             }
             Page::ElementGraphics => self.open_element_graphics(),
+            Page::Purge => self.open_purge(),
             Page::LineWeights => {
                 let weights = self.doc.line_weights();
                 self.review.line_weights = crate::line_weights::Draft::new(weights);

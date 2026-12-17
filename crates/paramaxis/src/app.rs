@@ -7547,7 +7547,10 @@ impl App {
                 vec![
                     P::new(
                         "Settings",
-                        vec![open(i::MATERIALS, "Materials…", review::Page::Materials)],
+                        vec![
+                            open(i::MATERIALS, "Materials…", review::Page::Materials),
+                            open(i::PURGE, "Purge…", review::Page::Purge),
+                        ],
                         vec![
                             open(i::PATTERNS, "Patterns…", review::Page::Patterns),
                             open(i::EYE, "Object styles…", review::Page::Styles),
@@ -7567,22 +7570,16 @@ impl App {
                         ],
                     ),
                     P::new(
-                        "Phasing",
-                        vec![run(
-                            i::PHASES,
-                            "Phases…",
-                            Command::Manage(manage::Page::Phases),
-                        )],
+                        "Phasing and Options",
+                        vec![
+                            run(i::PHASES, "Phases…", Command::Manage(manage::Page::Phases)),
+                            run(
+                                i::OPTIONS,
+                                "Design options…",
+                                Command::Manage(manage::Page::Options),
+                            ),
+                        ],
                         vec![on_selection(i::DEMOLISH, "Demolish", Command::Demolish)],
-                    ),
-                    P::new(
-                        "Design Options",
-                        vec![run(
-                            i::OPTIONS,
-                            "Design options…",
-                            Command::Manage(manage::Page::Options),
-                        )],
-                        vec![],
                     ),
                     groups,
                     P::new(
@@ -11546,6 +11543,56 @@ mod tests {
         // There is nothing to space equally in one length.
         let _ = ui.0.update(Message::Plan(plan, P::Equal(dimension, true)));
         assert!(ui.0.status().contains("two lengths"));
+    }
+
+    #[test]
+    fn what_nothing_uses_is_purged() {
+        use crate::purge::Message as P;
+        let (mut ui, _) = room();
+        let used = *ui.0.doc.types_in(Category::Walls).first().unwrap();
+        let spare =
+            ui.0.doc
+                .transact("Spare", |t| t.duplicate_type(used, "Spare"))
+                .unwrap();
+        ui.0.model_changed();
+        ui.act(|s| drop(s.click("Manage").unwrap()));
+        ui.act(|s| drop(s.click("Purge…").unwrap()));
+        assert_eq!(ui.0.review.page, Some(review::Page::Purge));
+        let found = ui.0.review.purge.found.clone();
+        assert!(found.contains(&(spare, "Types")), "{found:?}");
+        assert!(!found.iter().any(|(id, _)| *id == used));
+        // Everything starts checked; none leaves nothing to purge.
+        ui.act(|s| drop(s.click("Check none").unwrap()));
+        ui.act(|s| drop(s.find("Number of items checked: 0").unwrap()));
+        let _ = ui.0.update(Message::Review(review::Message::Purge(P::Check(
+            spare, true,
+        ))));
+        ui.act(|s| drop(s.click("Purge").unwrap()));
+        assert!(ui.0.review.page.is_none());
+        assert!(ui.0.status().starts_with("Purged 1."), "{}", ui.0.status());
+        assert!(ui.0.doc.name(spare).is_err());
+        ui.0.travel(history::Message::Undo(1));
+        assert!(ui.0.doc.name(spare).is_ok());
+        // Then everything that is unused.
+        ui.0.run(Command::Review(review::Page::Purge));
+        let all = ui.0.review.purge.found.len();
+        ui.act(|s| drop(s.click("Purge").unwrap()));
+        assert!(ui.0.status().starts_with("Purged"), "{}", ui.0.status());
+        assert!(ui.0.doc.unused().len() < all);
+        // The room is as it was, and everything can still be placed.
+        assert_eq!(ui.0.model.walls().len(), 4);
+        for (keys, _) in SHORTCUTS {
+            ui.named(key::Named::Escape);
+            ui.named(key::Named::Escape);
+            ui.type_keys(keys);
+        }
+        ui.0.tool = None;
+        ui.0.review.page = None;
+        for command in [Command::Wall, Command::Opening(Category::Doors)] {
+            ui.0.tool = None;
+            ui.0.run(command);
+            assert!(ui.0.tool.is_some(), "{}", ui.0.status());
+        }
     }
 
     #[test]
