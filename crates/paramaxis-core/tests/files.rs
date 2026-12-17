@@ -1015,6 +1015,15 @@ fn everything() -> (Project, ElementId) {
             let land = [(0.0, 0.0), (9000.0, 0.1 + 0.2), (9000.0, 9000.0)];
             let land = land.map(|(x, y)| corner(x, y - 90_000.0)).to_vec();
             t.create_property_line(l1, land.clone())?;
+            let bowed = Course {
+                arc: Some(Bend {
+                    radius: 7000.0,
+                    left: false,
+                }),
+                ..Course::line(9000.0, 1.0 / 3.0)
+            };
+            let sides = vec![Course::line(9000.0, 0.1 + 0.2), bowed];
+            t.create_property_line_from(l1, corner(0.0, -120_000.0), sides)?;
             t.create_travel(l1, land.clone())?;
             let spots = vec![(corner(5000.0, -88_000.0), 1.0 / 3.0)];
             let ground = t.create_terrain(l1, land, spots)?;
@@ -2827,12 +2836,19 @@ fn files_saved_by_format_175_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_176_still_open() {
+    let doc = Document::from_file(include_str!("data/format-176.paramaxis")).unwrap();
+    assert!(doc.levels().len() >= 2);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_176_still_open() {
-    assert_eq!(FORMAT_VERSION, 176);
-    let text = include_str!("data/format-176.paramaxis");
+fn files_saved_by_format_177_still_open() {
+    assert_eq!(FORMAT_VERSION, 177);
+    let text = include_str!("data/format-177.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

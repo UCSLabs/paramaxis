@@ -220,7 +220,9 @@ pub use sheet::{
 };
 pub use side_edge::{NearEdge, SeenCurve, SeenEdge, SeenEdges, SideEdge, angle_between};
 pub use side_note::{Edge, SideReference};
-pub use site::{boundary_from_bearings, outline_round, read_bearings, read_survey};
+pub use site::{
+    Bend, Course, boundary_from_bearings, boundary_of, outline_round, read_bearings, read_survey,
+};
 pub use slab::{Boundary, Loop, Region, SlabShape, is_inside};
 pub use stair::{CurtainGrid, StairDrawn, StairRules, risers_in};
 pub use stair_build::{StairParts, StairSupport};

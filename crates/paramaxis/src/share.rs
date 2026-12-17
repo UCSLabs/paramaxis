@@ -8,8 +8,7 @@ use std::time::{Duration, SystemTime};
 use iced::Task;
 use paramaxis_core::browse::Shelf;
 use paramaxis_core::{
-    BuiltIn, Document, ElementId, Load, Merge, Point2, Setting, Value, boundary_from_bearings,
-    outline_round, read_bearings, read_survey,
+    BuiltIn, Document, ElementId, Load, Merge, Point2, Setting, Value, outline_round, read_survey,
 };
 use paramaxis_exchange::{find_clouds, read_links, timestamp, write_gbxml};
 use paramaxis_view::Camera;
@@ -379,7 +378,7 @@ impl App {
             Message::Comment(typed) => self.review.comment = typed,
             Message::User(typed) => self.review.user = typed,
             Message::Workset(typed) => self.review.workset = typed,
-            Message::Bearings(typed) => self.review.bearings = typed,
+            Message::Bearings(message) => self.review.bearings.update(message),
             Message::DrawBearings => self.draw_bearings(),
             Message::AddWorkset => {
                 let name = self.review.workset.trim().to_string();
@@ -544,7 +543,15 @@ impl App {
             }
             // What was found may not be there any more.
             Page::Clashes => self.review.clashes = None,
-            Page::Panels | Page::Worksets | Page::Bearings | Page::Backups => {}
+            Page::Bearings => {
+                let selected: Vec<_> = self.view.selected.iter().copied().collect();
+                let one = match selected[..] {
+                    [one] => self.doc.property_sides(one).is_ok().then_some(one),
+                    _ => None,
+                };
+                self.review.bearings = crate::bearings::Draft::new(&self.doc, one);
+            }
+            Page::Panels | Page::Worksets | Page::Backups => {}
         }
         self.review.page = Some(page);
     }
@@ -782,19 +789,37 @@ impl App {
     }
 
     fn draw_bearings(&mut self) {
-        let plan = self.front_plan().and_then(|v| self.plans.get(&v));
-        let level = plan.map_or_else(|| self.doc.levels()[0], |p| p.level());
-        let sides = read_bearings(&self.review.bearings, 1000.0);
-        let drawn = sides.and_then(|s| boundary_from_bearings(Point2::new(0.0, 0.0), &s));
-        match drawn {
-            Ok((outline, gap)) => {
-                self.change("Property Line", |t| t.create_property_line(level, outline));
-                if self.notice.is_none() {
-                    self.notice = Some(format!("The sides close to within {gap:.0} mm."));
-                    self.review.page = None;
-                }
+        let sides = match self.review.bearings.read() {
+            Ok(sides) => sides,
+            Err(why) => {
+                self.notice = Some(format!("Not drawn: {why}"));
+                return;
             }
-            Err(error) => self.notice = Some(format!("Not drawn: {error}")),
+        };
+        self.notice = None;
+        let mut gap = 0.0;
+        match self.review.bearings.editing {
+            Some(id) => self.change("Property Line Sides", |t| {
+                gap = t.set_property_sides(id, sides)?;
+                Ok(())
+            }),
+            None => {
+                let plan = self.front_plan().and_then(|v| self.plans.get(&v));
+                let level = plan.map_or_else(|| self.doc.levels()[0], |p| p.level());
+                let from = Point2::new(0.0, 0.0);
+                self.change("Property Line", |t| {
+                    let (id, short) = t.create_property_line_from(level, from, sides)?;
+                    gap = short;
+                    Ok(id)
+                });
+            }
+        }
+        match self.notice.take() {
+            Some(problem) => self.notice = Some(format!("Not drawn: {problem}")),
+            None => {
+                self.notice = Some(format!("The sides close to within {gap:.0} mm."));
+                self.review.page = None;
+            }
         }
     }
 

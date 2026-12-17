@@ -283,6 +283,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 272. Signing and notarising: the Mac disk image signed, notarised and stapled when there is a Developer ID, Windows signed when there is a certificate, and docs/releasing.md for each version
 273. A long run on four projects of different sizes, from the starter house to a 20-floor tower of 10,240 walls: every question an assistant can ask, IFC out and in again, and hundreds of random changes, undone, saved and opened again. It found the energy model taking 12 s on the tower, now 0.5 s with the same answers, and room loads 1 s, now 0.2 s
 274. Assistants see what they have made: a picture of the 3D view, from the person's camera and in their style, up to 1920 pixels wide, given to them as a PNG
+275. A table of a property line's sides: distances, bearings from north or south toward east or west in degrees, minutes and seconds, and arcs with their radius and way of turning; a side added to close it, rows inserted, deleted and moved, whether it closes, and the same table for one already there
 
 Cloud features are excluded, as in the spec (21).
 
@@ -720,7 +721,9 @@ engineer to look at the results of the structural and energy checks.
 - Masses have one outline, which can taper evenly to the top, with no curves, other shapes
   or mass families. What
   is made from one covers all its floors, sides or top, and does not follow it afterwards.
-- Property lines have no table of bearings once drawn.
+- Property lines typed in the table start where the plan's axes cross, not where one clicks.
+  One that is turned, reshaped or drawn opens in the table as straight sides, so arcs it was
+  given are then sides of many short lines.
 - Of the analysis tools there are clash checks, checks of runs and circuits, and paths of
   travel. There are no spaces or zones apart from rooms.
 - The energy model has one space for each enclosed room, all in one zone, and follows the

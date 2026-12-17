@@ -151,6 +151,87 @@ fn land_is_drawn_from_its_deeds() {
 }
 
 #[test]
+fn land_from_a_table_of_its_sides_can_be_opened_in_it_again() {
+    use std::f64::consts::{FRAC_PI_2, PI};
+    let mut p = project();
+    let level = p.l1;
+    // A plot 30 m by 20 m whose north side bows out as an arc of 25 m radius.
+    let arc = Course {
+        arc: Some(Bend {
+            radius: 25_000.0,
+            left: true,
+        }),
+        ..Course::line(30_000.0, 3.0 * FRAC_PI_2)
+    };
+    let sides = vec![
+        Course::line(30_000.0, FRAC_PI_2),
+        Course::line(20_000.0, 0.0),
+        arc,
+    ];
+    let (line, gap) = p
+        .doc
+        .transact("Land", |t| {
+            t.create_property_line_from(level, at(0.0, 0.0), sides.clone())
+        })
+        .unwrap();
+    // The last side is closed for it.
+    assert!((gap - 20_000.0).abs() < 1e-6, "{gap}");
+    assert_eq!(p.doc.property_sides(line).unwrap(), sides);
+    // Going west and turning left, it bows out to the north: more than 30 by 20.
+    let area = match p.value(line, BuiltIn::Area) {
+        Value::Area(area) => area,
+        other => panic!("{other:?}"),
+    };
+    assert!(area > 6.5e8 && area < 7.5e8, "{area}");
+    let lines = p.doc.site_lines(level);
+    let north = lines
+        .iter()
+        .map(|(_, _, l)| l.start.y.max(l.end.y))
+        .fold(0.0, f64::max);
+    assert!((north - 24_967.0).abs() < 50.0, "{north}");
+
+    // Changed in the table, it keeps its start.
+    let square = vec![
+        Course::line(10_000.0, FRAC_PI_2),
+        Course::line(10_000.0, 0.0),
+        Course::line(10_000.0, 3.0 * FRAC_PI_2),
+        Course::line(10_000.0, PI),
+    ];
+    let gap = p
+        .doc
+        .transact("Table", |t| t.set_property_sides(line, square.clone()))
+        .unwrap();
+    assert!(gap < 1e-6);
+    assert_eq!(p.doc.property_sides(line).unwrap(), square);
+    // An arc too tight for its ends is refused.
+    let tight = Course {
+        arc: Some(Bend {
+            radius: 1000.0,
+            left: false,
+        }),
+        ..Course::line(10_000.0, 0.0)
+    };
+    let refused = p
+        .doc
+        .transact("Tight", |t| t.set_property_sides(line, vec![tight]));
+    assert!(refused.is_err());
+
+    // Turned a quarter, the table follows what is there, a side at a time.
+    let ids = BTreeSet::from([line]);
+    let turn = Transform::rotation(at(0.0, 0.0), FRAC_PI_2);
+    p.doc
+        .transact("Turn", |t| t.transform(&ids, &turn))
+        .unwrap();
+    let turned = p.doc.property_sides(line).unwrap();
+    assert_eq!(turned.len(), 4);
+    assert!((turned[0].length - 10_000.0).abs() < 1e-6);
+    // East turned anticlockwise is north.
+    assert!(turned[0].bearing.abs() < 1e-9 || (turned[0].bearing - 2.0 * PI).abs() < 1e-9);
+    // Not a property line.
+    assert!(p.doc.property_sides(level).is_err());
+}
+
+#[test]
 fn the_way_goes_through_the_door() {
     let mut p = project();
     let l1 = p.l1;

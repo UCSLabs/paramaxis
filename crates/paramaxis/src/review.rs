@@ -111,7 +111,7 @@ pub struct Review {
     pub user: String,
     pub workset: String,
     pub backups: Vec<std::path::PathBuf>,
-    pub bearings: String,
+    pub bearings: crate::bearings::Draft,
     /// The imported drawing whose layers are being chosen.
     pub drawing: Option<ElementId>,
     pub browsing: crate::browsing::Draft,
@@ -220,7 +220,7 @@ pub enum Message {
     Comment(String),
     User(String),
     Workset(String),
-    Bearings(String),
+    Bearings(crate::bearings::Message),
     DrawBearings,
     AddWorkset,
     /// Gives the active workset the name typed.
@@ -1172,7 +1172,7 @@ impl Review {
             user: user.into_iter().flatten().next().unwrap_or_default(),
             workset: String::new(),
             backups: vec![],
-            bearings: String::new(),
+            bearings: Default::default(),
             drawing: None,
             browsing: Default::default(),
             revisions: Default::default(),
@@ -1263,7 +1263,7 @@ impl Review {
         };
         // As large as what is in it needs.
         let (width, height) = match self.page? {
-            Page::Bearings => (560.0, 230.0),
+            Page::Bearings => (720.0, 420.0),
             Page::WorkPlane => (560.0, 290.0),
             Page::Sun => (640.0, 500.0),
             Page::Materials => (760.0, 560.0),
@@ -2020,31 +2020,27 @@ impl Review {
     }
 
     fn bearings(&self) -> Element<'_, Message> {
-        column![
-            dialog::title(
-                "Property Line from Bearings",
-                Some(Message::Close),
-                Some(Message::Help)
+        let (about, done) = match self.bearings.editing {
+            Some(_) => ("Its sides, from where it starts.", "OK"),
+            None => (
+                "A new one starts where the plan's axes cross. If the sides do not meet, the \
+                 gap is closed straight.",
+                "Draw it",
             ),
+        };
+        column![
+            dialog::title("Property Lines", Some(Message::Close), Some(Message::Help)),
             text(
-                "Type each side as its length in metres, @ and its bearing in degrees clockwise \
-                 from north. Put ; between sides."
+                "Each side's distance in metres, and its bearing from north or south \
+                  toward east or west, such as N 45°30'00\" E."
             )
             .size(TEXT_SIZE),
-            text_input("30 @ 90; 20 @ 180; 30 @ 270; 20 @ 0", &self.bearings)
-                .id("bearings")
-                .size(TEXT_SIZE)
-                .on_input(Message::Bearings)
-                .on_submit(Message::DrawBearings),
-            faint(
-                "It starts where the plan's axes cross. If the sides do not meet, the gap is \
-                 closed and its length reported."
-            ),
-            space().height(Fill),
+            crate::bearings::view(&self.bearings).map(Message::Bearings),
+            faint(about),
             row![
                 space().width(Fill),
                 dialog::cancel("Cancel", Message::Close),
-                dialog::main("Draw it", Some(Message::DrawBearings)),
+                dialog::main(done, Some(Message::DrawBearings)),
             ]
             .spacing(6),
         ]

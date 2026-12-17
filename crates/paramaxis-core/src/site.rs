@@ -86,6 +86,9 @@ pub(crate) enum Site {
     Property {
         level: ElementId,
         outline: Loop,
+        /// The sides it was made from, if it was made from a table of them.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        sides: Vec<Course>,
     },
     /// The shortest way to walk between two places.
     Travel {
@@ -595,6 +598,30 @@ impl Document {
             _ => None,
         });
         all.max_by(|a, b| a.1.total_cmp(&b.1)).map(|(id, _)| id)
+    }
+
+    /// The sides of a property line, as made from a table of them; or, if it
+    /// was drawn or has been changed since, the straight sides round it.
+    pub fn property_sides(&self, id: ElementId) -> Result<Vec<Course>> {
+        let Site::Property { outline, sides, .. } = self.site(id)? else {
+            return Err(wrong_kind(id, "property line"));
+        };
+        let made = boundary_of(outline[0], sides).ok().map(|(made, _)| made);
+        let same = made.is_some_and(|made| {
+            made.len() == outline.len()
+                && made
+                    .iter()
+                    .zip(outline)
+                    .all(|(a, b)| Line2::new(*a, *b).length() < 1.0)
+        });
+        if same && !sides.is_empty() {
+            return Ok(sides.clone());
+        }
+        let straight = edges(outline).map(|e| {
+            let (dx, dy) = (e.end.x - e.start.x, e.end.y - e.start.y);
+            Course::line(e.length(), dx.atan2(dy).rem_euclid(std::f64::consts::TAU))
+        });
+        Ok(straight.collect())
     }
 
     /// The outline of some ground.
@@ -1225,7 +1252,42 @@ impl Transaction<'_> {
     }
 
     pub fn create_property_line(&mut self, level: ElementId, outline: Loop) -> Result<ElementId> {
-        self.add_site(Site::Property { level, outline })
+        self.add_site(Site::Property {
+            level,
+            outline,
+            sides: vec![],
+        })
+    }
+
+    /// A property line that goes along each side in turn from a place, and
+    /// how far short of its start it ends; that gap is closed straight.
+    pub fn create_property_line_from(
+        &mut self,
+        level: ElementId,
+        from: Point2,
+        sides: Vec<Course>,
+    ) -> Result<(ElementId, f64)> {
+        let (outline, gap) = boundary_of(from, &sides)?;
+        let id = self.add_site(Site::Property {
+            level,
+            outline,
+            sides,
+        })?;
+        Ok((id, gap))
+    }
+
+    /// Makes a property line go along these sides instead, from where it
+    /// starts, and says how far short of its start it ends.
+    pub fn set_property_sides(&mut self, id: ElementId, new: Vec<Course>) -> Result<f64> {
+        let mut site = self.site(id)?.clone();
+        let Site::Property { outline, sides, .. } = &mut site else {
+            return Err(wrong_kind(id, "property line"));
+        };
+        let (made, gap) = boundary_of(outline[0], &new)?;
+        (*outline, *sides) = (made, new);
+        site.check()?;
+        self.update_instance(id, |i| i.shape = Shape::Site(site))?;
+        Ok(gap)
     }
 
     /// Part of some ground, of the material given, if any.
@@ -1360,14 +1422,97 @@ pub fn read_bearings(text: &str, scale: f64) -> Result<Vec<(f64, f64)>> {
 /// The boundary that goes along each side in turn, and how far its end is from
 /// its start. What is left over is closed with a straight line.
 pub fn boundary_from_bearings(from: Point2, sides: &[(f64, f64)]) -> Result<(Loop, f64)> {
+    let sides = sides
+        .iter()
+        .map(|&(length, bearing)| Course::line(length, bearing));
+    let sides: Vec<_> = sides.collect();
+    boundary_of(from, &sides)
+}
+
+/// One side of a property line: how long it is and which way it goes, in
+/// radians clockwise from north. An arc goes from end to end of that.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Course {
+    pub length: f64,
+    pub bearing: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arc: Option<Bend>,
+}
+
+/// How an arc bends: its radius, and whether it turns to the left as it goes.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Bend {
+    pub radius: f64,
+    pub left: bool,
+}
+
+impl Course {
+    pub fn line(length: f64, bearing: f64) -> Self {
+        Self {
+            length,
+            bearing,
+            arc: None,
+        }
+    }
+
+    /// The points after `from` along it, as far as its end.
+    fn points(&self, from: Point2) -> Vec<Point2> {
+        let (sin, cos) = self.bearing.sin_cos();
+        let to = Point2::new(from.x + sin * self.length, from.y + cos * self.length);
+        let Some(bend) = self.arc else {
+            return vec![to];
+        };
+        let half = self.length / 2.0;
+        let inward = (bend.radius * bend.radius - half * half).max(0.0).sqrt();
+        // To the left of the way it goes is (-cos, sin).
+        let side = if bend.left { 1.0 } else { -1.0 };
+        let middle = Point2::new((from.x + to.x) / 2.0, (from.y + to.y) / 2.0);
+        let centre = Point2::new(
+            middle.x - cos * inward * side,
+            middle.y + sin * inward * side,
+        );
+        let angle = |p: Point2| (p.y - centre.y).atan2(p.x - centre.x);
+        let start = angle(from);
+        let sweep = 2.0 * (half / bend.radius).clamp(-1.0, 1.0).asin() * side;
+        let steps = (sweep.abs() / 5f64.to_radians()).ceil().max(1.0) as usize;
+        let mut points: Vec<_> = (1..steps)
+            .map(|i| {
+                let a = start + sweep * i as f64 / steps as f64;
+                Point2::new(
+                    centre.x + bend.radius * a.cos(),
+                    centre.y + bend.radius * a.sin(),
+                )
+            })
+            .collect();
+        points.push(to);
+        points
+    }
+
+    fn check(&self) -> Result<()> {
+        let wrong = |why: &str| Err(Error::InvalidValue(why.into()));
+        if !(self.length.is_finite() && self.length >= MIN_SIZE && self.bearing.is_finite()) {
+            return wrong("each side needs a length and a bearing");
+        }
+        match self.arc {
+            Some(b) if !(b.radius.is_finite() && b.radius * 2.0 >= self.length - 1e-6) => {
+                wrong("an arc's radius must be at least half the distance between its ends")
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+/// The boundary that goes along each side in turn, and how far its end is from
+/// its start. What is left over is closed with a straight line.
+pub fn boundary_of(from: Point2, sides: &[Course]) -> Result<(Loop, f64)> {
     let mut outline = vec![from];
-    for (length, bearing) in sides {
+    for side in sides {
+        side.check()?;
         let last = outline[outline.len() - 1];
-        let (sin, cos) = bearing.sin_cos();
-        outline.push(Point2::new(last.x + sin * length, last.y + cos * length));
+        outline.extend(side.points(last));
     }
     let gap = Line2::new(outline[outline.len() - 1], from).length();
-    let around: f64 = sides.iter().map(|(length, _)| length).sum();
+    let around: f64 = sides.iter().map(|side| side.length).sum();
     // The sides rounded to the nearest millimetre or so never meet exactly.
     if gap < (around / 1000.0).max(10.0) {
         outline.pop();

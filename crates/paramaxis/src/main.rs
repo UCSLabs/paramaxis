@@ -5,6 +5,7 @@
 
 mod app;
 mod assistant;
+mod bearings;
 mod bench;
 mod box_size;
 mod bring;

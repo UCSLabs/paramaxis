@@ -7749,6 +7749,10 @@ impl App {
                 let edit = about(properties::Message::RedrawStair(*first));
                 own.push(B::new(i::EDIT, "Redraw", edit));
             }
+            if self.doc.property_sides(*first).is_ok() {
+                let table = Command::Review(review::Page::Bearings);
+                own.push(press(i::BEARINGS, "Distances and bearings…", table));
+            }
             if self.doc.model_text(*first).is_ok() {
                 let edit = Command::Review(review::Page::ModelText);
                 own.push(press(i::EDIT, "Edit text…", edit));
@@ -16692,11 +16696,72 @@ mod tests {
         let mut ui = Ui::with(sample::empty().unwrap());
         ui.act(|s| drop(s.click("Massing & Site").unwrap()));
         ui.act(|s| drop(s.click("From bearings…").unwrap()));
-        ui.enter("bearings", "30 @ 90; nonsense");
-        assert!(ui.0.status().contains("nonsense"), "{}", ui.0.status());
-        ui.enter("bearings", "30 @ 90; 20 @ 180; 30 @ 270; 19.5 @ 0");
-        assert!(ui.0.status().contains("500 mm"), "{}", ui.0.status());
+        use crate::bearings::Message as B;
+        let table = |ui: &mut Ui, message| {
+            let _ =
+                ui.0.update(Message::Review(review::Message::Bearings(message)));
+        };
+        // East 30 m, south 20 m, then west 30 m: the last side is added to close it.
+        ui.enter("distance 1", "30");
+        ui.enter("bearing 1", "90");
+        let rows = [
+            (1, "distance 2", "20", "bearing 2", "0", false, true),
+            (2, "distance 3", "30", "bearing 3", "90", true, false),
+        ];
+        for (row, distance_id, distance, bearing_id, bearing, north, east) in rows {
+            table(&mut ui, B::Insert);
+            ui.enter(distance_id, distance);
+            ui.enter(bearing_id, bearing);
+            table(&mut ui, B::North(row, north));
+            table(&mut ui, B::East(row, east));
+        }
+        assert!(ui.0.review.bearings.closure().ends_with("20 m"));
+        ui.act(|s| drop(s.click("Add line to close").unwrap()));
+        ui.act(|s| drop(s.find("From last to first point: Closed").unwrap()));
+        // A row that makes no sense is named.
+        table(&mut ui, B::Insert);
+        ui.enter("distance 5", "nonsense");
+        ui.act(|s| drop(s.click("Draw it").unwrap()));
+        assert!(ui.0.status().contains("row 5"), "{}", ui.0.status());
+        table(&mut ui, B::Delete);
+        ui.act(|s| drop(s.click("Draw it").unwrap()));
+        assert!(ui.0.status().contains("within 0 mm"), "{}", ui.0.status());
         assert!(ui.0.review.page.is_none());
+        let of = |ui: &Ui, category| -> Vec<ElementId> {
+            let kinds = ui.0.doc.types_in(category).into_iter();
+            kinds.flat_map(|t| ui.0.doc.instances_of(t)).collect()
+        };
+        let line = *of(&ui, Category::PropertyLines).last().unwrap();
+        let area = |ui: &Ui| match ui.0.doc.parameter(line, BuiltIn::Area).unwrap().value {
+            Some(Value::Area(area)) => area,
+            other => panic!("{other:?}"),
+        };
+        assert!((area(&ui) - 6e8).abs() < 1.0);
+
+        // Selected, it opens in the table again, and its first side becomes an arc.
+        ui.0.set_selection([line].into());
+        ui.act(|s| drop(s.click("Modify | Property Lines").unwrap()));
+        ui.act(|s| drop(s.click("Distances and bearings…").unwrap()));
+        assert_eq!(ui.0.review.bearings.rows.len(), 4);
+        assert_eq!(ui.0.review.bearings.rows[1].angle, "0°00'00\"");
+        table(&mut ui, B::Arc(0, true));
+        ui.enter("radius 1", "20");
+        table(&mut ui, B::Left(0, true));
+        ui.act(|s| drop(s.click("OK").unwrap()));
+        assert!(ui.0.review.page.is_none(), "{}", ui.0.status());
+        assert_eq!(of(&ui, Category::PropertyLines).len(), 1, "the same one");
+        // Turning left as it goes east along the north side, it bows in, by a
+        // segment of 141 m²; turning right, it bows out by as much.
+        assert!((area(&ui) - 4.592e8).abs() < 2e6, "{}", area(&ui));
+        ui.0.set_selection([line].into());
+        ui.act(|s| drop(s.click("Distances and bearings…").unwrap()));
+        assert!(ui.0.review.bearings.rows[0].arc && ui.0.review.bearings.rows[0].left);
+        table(&mut ui, B::Left(0, false));
+        ui.act(|s| drop(s.click("OK").unwrap()));
+        assert!((area(&ui) - 7.408e8).abs() < 2e6, "{}", area(&ui));
+        ui.0.travel(history::Message::Undo(1));
+        ui.0.travel(history::Message::Undo(1));
+        assert!((area(&ui) - 6e8).abs() < 1.0);
     }
 
     #[test]
