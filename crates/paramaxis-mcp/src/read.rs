@@ -599,6 +599,16 @@ pub fn get(project: &mut Project, args: &Args<'_>) -> Outcome {
             about
         });
         out["parameters"] = parameters.collect();
+        // Some lines that are drawn by hand say more than their category.
+        match doc.draft(id) {
+            Some(paramaxis_core::Draft::Cloud { revision, .. }) => {
+                out["drawn"] = json!({"as": "revision cloud", "revision": revision});
+            }
+            Some(paramaxis_core::Draft::Matchline { everywhere, .. }) => {
+                out["drawn"] = json!({"as": "matchline", "on_every_plan": everywhere});
+            }
+            _ => {}
+        }
         if is_element {
             out["geometry"] = geometry(model, doc, id);
             let otherwise = doc.drawn_otherwise(id);

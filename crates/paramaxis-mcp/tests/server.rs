@@ -1246,6 +1246,34 @@ fn views_come_from_other_projects() {
 }
 
 #[test]
+fn clouds_and_matchlines_are_drawn() {
+    let mut server = opened();
+    let made = edit(
+        &mut server,
+        json!([
+            {"op": "create_revision", "description": "Stair moved"},
+            {"op": "create_revision_cloud", "view": "L1",
+             "points": [[0, 0], [2000, 0], [2000, 1000], [0, 1000]], "as": "cloud"},
+            {"op": "create_matchline", "view": "L1", "points": [[5000, -3000], [5000, 9000]],
+             "everywhere": true},
+        ]),
+    )
+    .unwrap();
+    let cloud = made["results"][1]["ids"][0].clone();
+    let line = made["results"][2]["ids"][0].clone();
+    let got = call(&mut server, "get_elements", json!({"ids": [cloud, line]})).unwrap();
+    let drawn = |i: usize| got["elements"][i]["drawn"].clone();
+    assert_eq!(drawn(0), json!({"as": "revision cloud", "revision": 1}));
+    assert_eq!(drawn(1), json!({"as": "matchline", "on_every_plan": true}));
+    let mut wrong = |op: Json| edit(&mut server, json!([op])).unwrap_err();
+    let two = json!({"op": "create_revision_cloud", "view": "L1", "points": [[0, 0], [1, 1]]});
+    assert!(wrong(two).contains("three"));
+    let none = json!({"op": "create_revision_cloud", "view": "L1", "revision": 9,
+                      "points": [[0, 0], [1000, 0], [0, 1000]]});
+    assert!(wrong(none).contains("no revision 9"));
+}
+
+#[test]
 fn standards_come_from_other_projects() {
     let folder = std::env::temp_dir().join(format!("paramaxis-standards-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();

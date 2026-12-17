@@ -173,6 +173,37 @@ pub const OPERATIONS: &[Operation] = &[
         ],
     },
     Operation {
+        name: "create_revision_cloud",
+        about: "Draws a cloud round what a revision changed, on one view or sheet.",
+        required: &[
+            (
+                "view",
+                Id,
+                "A plan, elevation, section or drafting view, or the number of a sheet.",
+            ),
+            (
+                "points",
+                Points,
+                "Three or more corners, which the cloud goes round.",
+            ),
+        ],
+        optional: &[(
+            "revision",
+            Number,
+            "The id that create_revision or list_views gave. The latest if left out.",
+        )],
+    },
+    Operation {
+        name: "create_matchline",
+        about: "Draws a matchline on a plan, where one part of a large building meets another.",
+        required: &[("view", Id, "A plan."), ("points", Points, "Two or more.")],
+        optional: &[(
+            "everywhere",
+            Flag,
+            "Show it on every plan, not only this one.",
+        )],
+    },
+    Operation {
         name: "create_view_reference",
         about: "Points from one view to another that there is already, such as from a section to \
                 the drafting view of a detail in it. It says what that is called and where it is \
@@ -1377,6 +1408,41 @@ pub fn run(
                 t.create_symbol(legend, symbol)
             });
             Ok(made.collect::<Result<_, _>>()?)
+        }
+        "create_revision_cloud" => {
+            let outline = a.points("points")?;
+            if outline.len() < 3 {
+                return Err("a cloud needs three or more points".into());
+            }
+            let all = t.revisions();
+            let revision = match a.get("revision") {
+                None => all.all.iter().map(|r| r.id).max(),
+                Some(_) => {
+                    let id = a.number("revision")?;
+                    let found = all.all.iter().find(|r| f64::from(r.id) == id);
+                    Some(found.ok_or(format!("there is no revision {id}"))?.id)
+                }
+            };
+            let cloud = Draft::Cloud {
+                outline,
+                revision,
+                number_at: None,
+            };
+            one(match drawn_on(t, names, a)? {
+                Some(side) => t.create_draft_on(side, cloud)?,
+                None => {
+                    let view = plan(t, names, a)?;
+                    t.create_draft(view, cloud)?
+                }
+            })
+        }
+        "create_matchline" => {
+            let line = Draft::Matchline {
+                points: a.points("points")?,
+                everywhere: a.flag("everywhere")?,
+            };
+            let view = plan(t, names, a)?;
+            one(t.create_draft(view, line)?)
         }
         "create_detail_lines" => {
             let mut points = a.points("points")?;

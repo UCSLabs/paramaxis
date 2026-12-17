@@ -352,6 +352,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 341. Railings with panes of glass
 342. Assistants change how rooms are measured
 343. Assistants copy project standards
+344. Assistants draw revision clouds and matchlines
 
 Cloud features are excluded, as in the spec (21).
 
@@ -699,8 +700,8 @@ engineer to look at the results of the structural and energy checks.
   on the command line, they export IFC only. With several windows open to assistants, they
   reach the one opened last. Undo does not tell an assistant's changes from the person's. It
   has been driven by tests and by hand with the real app on macOS, not yet by an assistant. It
-  writes notes, tags and dimensions on plans only, all in one look, and cannot make clouds,
-  matchlines, guide grids or title blocks.
+  writes notes, tags and dimensions on plans only, all in one look, and cannot make guide
+  grids or title blocks.
 - Phase filters of one's own and the graphic overrides of phases say nothing of cut or
   surface patterns, nor of materials. Categories with no status of their own in
   IFC, such as furniture and services, are written without one, and a file read back has two phases whatever it came from. Separation lines, grids and annotation have no phase.
