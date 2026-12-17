@@ -89,8 +89,8 @@ fn round(view: &View) -> CropFrame {
 impl App {
     pub fn set_crop_3d(&mut self, what: Cropping) {
         let mut upright = self.doc.upright(self.shown_3d());
-        // It is only a part of the view from somewhere.
-        if upright.saved.is_none() {
+        // It is only a part of the view from somewhere, unless that moves.
+        if upright.saved.is_none() && upright.walk.is_none() {
             upright.saved = Some(self.orientation());
         }
         self.set_crop_upright(upright, what, round(&self.view));

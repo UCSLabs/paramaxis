@@ -252,11 +252,13 @@ impl App {
 
     fn save_study(&mut self, within: PathBuf) -> Task<AppMessage> {
         let (shot, places) = self.film_of_study();
+        let crop = self.doc.upright(self.shown_3d()).cropped_to();
+        let part = crate::walk::kept(crop, &self.view.camera, shot.size);
         let stop = Arc::new(AtomicBool::new(false));
         self.studying.saving = Some((0, places.len(), stop.clone()));
         let (tell, told) = mpsc::unbounded();
         std::thread::spawn(move || {
-            let done = save_all(shot, places, (&within, "Sun study"), &stop, |count| {
+            let done = save_all(shot, places, (&within, "Sun study"), &stop, part, |count| {
                 let _ = tell.unbounded_send(Message::Saved(count));
             });
             let _ = tell.unbounded_send(Message::Done(done));

@@ -8965,11 +8965,8 @@ impl App {
                 }
                 if solid.is_some() {
                     let crop = upright.cropped_to();
-                    // Each picture of a walkthrough is whole.
-                    if upright.walk.is_none() {
-                        let toggle = run(Command::Crop3d(Cropping::Toggle));
-                        bar = bar.push(press(i::CROP, "Crop view", toggle, crop.is_some()));
-                    }
+                    let toggle = run(Command::Crop3d(Cropping::Toggle));
+                    bar = bar.push(press(i::CROP, "Crop view", toggle, crop.is_some()));
                     if let Some(crop) = crop {
                         let edges = run(Command::Crop3d(Cropping::Edges));
                         let label = "Show crop edges";
@@ -15814,6 +15811,14 @@ mod tests {
         let short = ui.0.open_walk().unwrap().1;
         assert_eq!(short.frames, 4, "{}", ui.0.status());
 
+        // It can be cropped, which goes with the camera.
+        let (id, _) = ui.0.open_walk().unwrap();
+        let side = Some(paramaxis_core::Side::Model(id));
+        let before = eye(&ui);
+        ui.0.run(Command::Crop3d(Cropping::Toggle));
+        assert!(ui.0.doc.upright(side).cropped_to().is_some());
+        assert!(near(eye(&ui), before));
+
         // Each picture is a file in a folder of its own.
         let (mut shot, places) = ui.0.film_of(&short);
         assert_eq!(places.len(), 4);
@@ -15823,7 +15828,8 @@ mod tests {
         let stop = std::sync::atomic::AtomicBool::new(false);
         let mut told = vec![];
         let to = (&*within, "Way: in?");
-        let saved = walk::save_all(shot, places, to, &stop, |n| told.push(n));
+        let part = [0, 0, 64, 36];
+        let saved = walk::save_all(shot, places, to, &stop, part, |n| told.push(n));
         match saved {
             Err(problem) => assert!(problem.contains("graphics"), "{problem}"),
             Ok(folder) => {

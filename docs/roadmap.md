@@ -322,6 +322,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 311. Detail level of one category in a plan, in Visibility
 312. Field of view of a 3D view typed in degrees
 313. Energy models and loads count only the glass of curtain walls
+314. Walkthroughs cropped, and saved pictures cut to the crop
 
 Cloud features are excluded, as in the spec (21).
 
@@ -415,7 +416,7 @@ engineer to look at the results of the structural and energy checks.
   year to find the last Sundays from.
   The crop of a 3D view goes by how wide it looks from the eye, while sheets show 3D views without
   perspective, so things much nearer or further off than the middle can fall on the other side of its
-  edge there. Walkthroughs cannot be cropped. The way a walkthrough goes is dragged only in plans, and its heights are changed only from where the
+  edge there. Walkthroughs are cropped like other 3D views, the crop going with the camera, and pictures saved of a cropped view are only of what it keeps. The way a walkthrough goes is dragged only in plans, and its heights are changed only from where the
   camera is. It is saved as pictures and not as a video, all of one size. Doors stay shut
   as it goes through them.
 - Two crossing walls still overlap, with no choice of which runs through, if either curves,

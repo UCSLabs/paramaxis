@@ -153,6 +153,40 @@ fn write(path: &Path, size: (u32, u32), pixels: &[u8]) -> Result<(), String> {
     encode(std::io::BufWriter::new(file), size, pixels).map_err(|e| problem(&e))
 }
 
+/// The part of a picture of `size` that a crop of a 3D view keeps, as its
+/// left, top, width and height in pixels, for a camera seeing so far round.
+pub fn kept(
+    crop: Option<paramaxis_core::CropFrame>,
+    camera: &paramaxis_view::Camera,
+    (width, height): (u32, u32),
+) -> [u32; 4] {
+    let whole = [0, 0, width, height];
+    let Some(crop) = crop else {
+        return whole;
+    };
+    let spread = camera.spread(width as f32 / height as f32).as_dvec2();
+    let across = |v: f64, i: usize, size: u32| {
+        let share = (v + spread[i]) / (2.0 * spread[i]);
+        (share.clamp(0.0, 1.0) * f64::from(size)).round() as u32
+    };
+    let [left, right] = [crop.low[0], crop.high[0]].map(|v| across(v, 0, width));
+    // Pictures go down from the top.
+    let [top, bottom] = [crop.high[1], crop.low[1]].map(|v| height - across(v, 1, height));
+    if right <= left || bottom <= top {
+        return whole;
+    }
+    [left, top, right - left, bottom - top]
+}
+
+/// Only the part of a picture that `[left, top, width, height]` says.
+pub fn cut_out(pixels: &[u8], width: u32, [left, top, w, h]: [u32; 4]) -> Vec<u8> {
+    let row = |y: u32| {
+        let start = ((y * width + left) * 4) as usize;
+        &pixels[start..start + (w * 4) as usize]
+    };
+    (top..top + h).flat_map(row).copied().collect()
+}
+
 /// A picture as PNG. Nothing in it is seen through, so only colours are kept.
 pub fn encode(
     to: impl std::io::Write,
@@ -200,15 +234,18 @@ pub fn save_all(
     from: Vec<Place>,
     (within, name): (&Path, &str),
     stop: &AtomicBool,
+    part: [u32; 4],
     mut tell: impl FnMut(u32),
 ) -> Result<PathBuf, String> {
     let folder = fresh_folder(within, &plain(name))?;
     let (size, mut count) = (shot.size, 0);
+    let [_, _, w, h] = part;
     let mut problem = None;
     let drew = shot.film(from, |pixels| {
         count += 1;
         let path = folder.join(format!("{count:05}.png"));
-        problem = write(&path, size, &pixels).err();
+        let pixels = cut_out(&pixels, size.0, part);
+        problem = write(&path, (w, h), &pixels).err();
         tell(count);
         problem.is_none() && !stop.load(Ordering::Relaxed)
     });
@@ -471,11 +508,20 @@ impl App {
     fn save_walk(&mut self, id: ElementId, walk: &Walk, within: PathBuf) -> Task<AppMessage> {
         let name = self.doc.name(id).unwrap_or_default().to_string();
         let (shot, places) = self.film_of(walk);
+        let crop = self
+            .doc
+            .upright(Some(paramaxis_core::Side::Model(id)))
+            .cropped_to();
+        let first = places.first().map(|(view, _)| view);
+        let part = match first {
+            Some(Projection::Perspective(camera)) => kept(crop, camera, shot.size),
+            _ => [0, 0, shot.size.0, shot.size.1],
+        };
         let stop = Arc::new(AtomicBool::new(false));
         self.walking.saving = Some((0, walk.frames, stop.clone()));
         let (tell, told) = mpsc::unbounded();
         std::thread::spawn(move || {
-            let done = save_all(shot, places, (&within, &name), &stop, |count| {
+            let done = save_all(shot, places, (&within, &name), &stop, part, |count| {
                 let _ = tell.unbounded_send(Message::Saved(count));
             });
             let _ = tell.unbounded_send(Message::Done(done));
@@ -485,6 +531,8 @@ impl App {
 
     fn save_picture(&mut self) -> Task<AppMessage> {
         let shot = self.shot();
+        let crop = self.doc.upright(self.shown_3d()).cropped_to();
+        let part = kept(crop, &self.view.camera, shot.size);
         let name = self.panel_3d().title(&self.doc);
         let dialog = rfd::AsyncFileDialog::new()
             .add_filter("PNG picture", &["png"])
@@ -496,7 +544,9 @@ impl App {
             let path = file.path().to_path_buf();
             let pixels = shot.take();
             let pixels = pixels.ok_or("there is no graphics processor to draw it".to_string());
-            let saved = pixels.and_then(|pixels| write(&path, shot.size, &pixels));
+            let pixels = pixels.map(|p| cut_out(&p, shot.size.0, part));
+            let [_, _, w, h] = part;
+            let saved = pixels.and_then(|pixels| write(&path, (w, h), &pixels));
             AppMessage::Exported(saved.map(|()| Some(path)))
         })
     }
@@ -606,5 +656,34 @@ impl App {
             bar.map(AppMessage::Walk)
                 .map(move |m| AppMessage::In3d(Some(id), Box::new(m))),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pictures_are_cut_to_the_crop() {
+        let camera = Camera::fit(glam::Vec3::ZERO, 1000.0);
+        let size = (200, 100);
+        assert_eq!(kept(None, &camera, size), [0, 0, 200, 100]);
+        // The right half, and the top half of that.
+        let spread = camera.spread(2.0).as_dvec2();
+        let crop = paramaxis_core::CropFrame {
+            low: [0.0, 0.0],
+            high: [spread.x, spread.y],
+            off: false,
+            unseen: false,
+        };
+        let part = kept(Some(crop), &camera, size);
+        assert_eq!(part, [100, 0, 100, 50]);
+        let pixels: Vec<u8> = (0..200 * 100)
+            .flat_map(|i: u32| [(i % 200) as u8, (i / 200) as u8, 0, 255])
+            .collect();
+        let cut = cut_out(&pixels, 200, part);
+        assert_eq!(cut.len(), 100 * 50 * 4);
+        assert_eq!(&cut[..2], &[100, 0]);
+        assert_eq!(&cut[cut.len() - 4..cut.len() - 2], &[199, 49]);
     }
 }
