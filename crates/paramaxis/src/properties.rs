@@ -95,6 +95,8 @@ pub enum Message {
     SaveTemplate(ElementId),
     /// Sets the phase that a view shows, or the last of them.
     ViewPhase(ElementId, ElementId),
+    /// The scope box a plan is cropped to, or none.
+    ViewScopeBox(ElementId, Option<ElementId>),
     ViewPhaseFilter(ElementId, PhaseFilter),
     /// Shows another level under that of a plan, or none.
     ViewUnderlay(ElementId, Option<Underlay>),
@@ -765,6 +767,20 @@ fn view_palette<'a>(
             way.text_size(TEXT_SIZE).padding([2, 6]).width(Fill).into(),
         )
     });
+    let mut boxes = vec![Choice {
+        id: None,
+        name: "(none)".into(),
+    }];
+    boxes.extend(doc.scope_boxes().into_iter().map(|(id, _)| Choice {
+        id: Some(id),
+        name: doc.name(id).unwrap_or_default().into(),
+    }));
+    let current = doc.view_scope_box(view);
+    let current = boxes.iter().find(|c| c.id == current).cloned();
+    let scope_box = pick_list(boxes, current, move |c| Message::ViewScopeBox(view, c.id))
+        .text_size(TEXT_SIZE)
+        .padding([2, 6])
+        .width(Fill);
     let ways = [WayUp(false), WayUp(true)];
     let way_up = pick_list(ways, Some(WayUp(settings.to_north)), move |way| {
         Message::ViewNorth(view, way.0)
@@ -793,6 +809,7 @@ fn view_palette<'a>(
             small_button("Visibility…", Message::Visibility),
             small_button("Save as template", Message::SaveTemplate(view)),
         ],
+        field("Scope box", scope_box.into()),
         row![
             small_button("Crop…", Message::Crop),
             small_button("to a shape…", Message::CropShape)

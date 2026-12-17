@@ -103,6 +103,8 @@ impl Transaction<'_> {
             Shape::Level(_) | Shape::Part(_) => {
                 return Err(wrong_kind(id, "element that can move up with others"));
             }
+            // It reaches up from the lowest level whatever is moved.
+            Shape::Scope(_) => {}
             // Upright ones are as high as they are low.
             Shape::Plane(plane) => {
                 for height in plane.heights.iter_mut().flatten() {

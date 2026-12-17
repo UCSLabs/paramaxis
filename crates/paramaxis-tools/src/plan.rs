@@ -620,9 +620,21 @@ pub fn lines_on(doc: &Document, level: ElementId, scheme: Option<ElementId>) -> 
         more: vec![],
         is_mark: false,
     });
+    // Each of its sides in turn, from the bottom.
+    let boxes = doc.scope_boxes().into_iter().filter(|_| scheme.is_none());
+    let boxes = boxes.map(|(id, [a, b])| {
+        let corners = [a, Point2::new(b.x, a.y), b, Point2::new(a.x, b.y), a];
+        let mut sides = corners.windows(2).map(|w| Line2::new(w[0], w[1]));
+        let first = sides.next().expect("a rectangle has sides");
+        PlanLine {
+            more: sides.collect(),
+            ..plan_line(id, Category::ScopeBoxes, first)
+        }
+    });
     grids
         .into_iter()
         .chain(planes)
+        .chain(boxes)
         .chain(sections)
         .chain(separators)
         .chain(site)

@@ -5968,6 +5968,9 @@ impl App {
                     plan.set_view(None);
                 }
             }
+            M::ViewScopeBox(view, scope) => {
+                self.change("Scope Box", |t| t.set_view_scope_box(view, scope));
+            }
             M::ViewPhase(view, phase) => {
                 // The last phase stays the last when more are added after it.
                 let phase = Some(phase).filter(|p| self.doc.phases().last() != Some(p));
@@ -7528,6 +7531,7 @@ impl App {
                         vec![
                             draft(i::CROP, "Crop view", DraftKind::Crop),
                             draft(i::CROP_SHAPE, "Crop to a shape", DraftKind::CropShape),
+                            draft(i::SCOPE_BOX, "Scope box", DraftKind::ScopeBox),
                         ],
                     ),
                     P::new(
@@ -10920,6 +10924,39 @@ mod tests {
             "{before:?} {after:?}"
         );
         assert_eq!(after[1], 0.0);
+    }
+
+    #[test]
+    fn plans_are_cropped_to_a_scope_box_drawn_on_one() {
+        let (mut ui, _) = room();
+        let plan = ui.0.active_plan().unwrap();
+        ui.choose("View");
+        ui.act(|s| drop(s.click("Scope box").unwrap()));
+        assert!(ui.0.tool.is_some());
+        ui.click(Point::new(PLAN.x - 150.0, PLAN.y - 100.0));
+        ui.click(Point::new(PLAN.x + 150.0, PLAN.y + 100.0));
+        let boxes = ui.0.doc.scope_boxes();
+        assert_eq!(boxes.len(), 1, "{}", ui.0.status());
+        let (scope, corners) = boxes[0];
+        // It is drawn on the plan, with its name, and can be picked there.
+        assert!(
+            ui.0.plans[&plan].lines.iter().any(|l| l.id == scope),
+            "drawn"
+        );
+        // The plan is cropped to it from its properties.
+        ui.named(key::Named::Escape);
+        ui.named(key::Named::Escape);
+        ui.act(|s| drop(s.find("Scope box").unwrap()));
+        let message = properties::Message::ViewScopeBox(plan, Some(scope));
+        let _ = ui.0.update(Message::Properties(message));
+        assert_eq!(ui.0.doc.crop(plan), Some(corners));
+        // Moved, the crop goes with it.
+        ui.0.change("Move", |t| {
+            let by = paramaxis_core::Transform::translation(500.0, 0.0);
+            t.transform(&[scope].into(), &by)
+        });
+        let [a, _] = ui.0.doc.crop(plan).unwrap();
+        assert!((a.x - corners[0].x - 500.0).abs() < 1e-6);
     }
 
     #[test]

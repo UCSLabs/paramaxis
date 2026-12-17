@@ -57,6 +57,7 @@ const SCAN: Color = Color::from_rgb(0.45, 0.36, 0.62);
 pub const ACCENT: Color = Color::from_rgb(0.13, 0.42, 0.93);
 /// Reference planes.
 pub const REFERENCE: Color = Color::from_rgb(0.12, 0.55, 0.3);
+pub const SCOPE: Color = Color::from_rgb(0.55, 0.3, 0.6);
 const SEPARATOR: Color = Color::from_rgb(0.1, 0.6, 0.35);
 /// What a view hides, while it is being revealed.
 const HIDDEN: Color = Color::from_rgb(0.8, 0.1, 0.55);
@@ -3275,6 +3276,7 @@ impl canvas::Program<Message> for Canvas<'_> {
                     let color = match line.category {
                         Category::RoomSeparation => SEPARATOR,
                         Category::ReferencePlanes => REFERENCE,
+                        Category::ScopeBoxes => SCOPE,
                         Category::AreaBoundaries => BOUNDARY,
                         Category::PropertyLines => PROPERTY,
                         Category::PathsOfTravel => TRAVEL,
@@ -4180,6 +4182,23 @@ fn draw_line(frame: &mut Frame, mark: NamedLine<'_>, view: Transform, ink: Ink) 
             }
             frame.stroke(&Path::circle(bubble, 12.0), ink.stroke(1.2));
             bare_label(frame, name.into(), bubble, color);
+        }
+        return;
+    }
+    if category == Category::ScopeBoxes {
+        for part in [line].iter().chain(more) {
+            frame.stroke(&path_of(*part, view, size), ink.dashed());
+        }
+        // Its name inside its top left corner.
+        if let Some(top) = more.get(2) {
+            let corner = view.to_screen(top.start, size);
+            let half = (name.chars().count() as f32 * 6.6 + 8.0) / 2.0;
+            label(
+                frame,
+                name.into(),
+                corner + iced::Vector::new(half + 4.0, 12.0),
+                color,
+            );
         }
         return;
     }
@@ -5164,7 +5183,7 @@ mod tests {
         let light = |c: Color| 0.3 * c.r + 0.59 * c.g + 0.11 * c.b;
         assert!(light(turned_over(SHEET)) < 0.2 && light(turned_over(INK)) > 0.8);
         for color in [
-            ACCENT, SNAP, BOUNDARY, PROPERTY, SEPARATOR, REFERENCE, TRAVEL, FAULT,
+            ACCENT, SNAP, BOUNDARY, PROPERTY, SEPARATOR, REFERENCE, SCOPE, TRAVEL, FAULT,
         ] {
             let shown = turned_over(color);
             // Still the same colour, and far enough from the background.

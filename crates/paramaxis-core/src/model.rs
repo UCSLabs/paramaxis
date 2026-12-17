@@ -239,6 +239,7 @@ pub(crate) enum Shape {
     Part(crate::part::Part),
     Line(crate::plane::ModelLine),
     Text(crate::text::ModelText),
+    Scope(crate::scope_box::ScopeBox),
 }
 
 /// Distances between parallel things, in a string.
@@ -338,6 +339,9 @@ pub(crate) struct View {
     /// Opposite corners of the only part that it shows, lowest first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crop: Option<[Point2; 2]>,
+    /// The scope box that it is cropped to, which then decides its crop.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope_box: Option<ElementId>,
     /// The outline inside those, if it is not simply a rectangle.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crop_shape: Option<crate::Loop>,
@@ -380,6 +384,7 @@ impl View {
             phase: None,
             only: None,
             crop: None,
+            scope_box: None,
             crop_shape: None,
             crop_off: false,
             crop_unseen: false,
@@ -554,6 +559,7 @@ impl Shape {
             Self::Grid(grid) => Some(&grid.name),
             Self::Section(section) => Some(&section.name),
             Self::Plane(plane) => Some(&plane.name),
+            Self::Scope(scope) => Some(&scope.name),
             _ => None,
         }
     }
@@ -564,6 +570,7 @@ impl Shape {
             Self::Grid(grid) => Some(&mut grid.name),
             Self::Section(section) => Some(&mut section.name),
             Self::Plane(plane) => Some(&mut plane.name),
+            Self::Scope(scope) => Some(&mut scope.name),
             _ => None,
         }
     }

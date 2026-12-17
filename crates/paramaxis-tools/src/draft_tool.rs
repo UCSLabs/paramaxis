@@ -53,6 +53,8 @@ pub enum DraftKind {
     CropShape,
     /// A part of a plan to show larger, in a view of its own.
     Callout,
+    /// A named rectangle that plans can be cropped to.
+    ScopeBox,
     /// One detail item, such as a brick.
     Item,
     /// A row of them.
@@ -94,6 +96,7 @@ impl DraftKind {
             Self::North => "North arrow",
             Self::Roof => "Extruded roof",
             Self::Crop => "Crop view",
+            Self::ScopeBox => "Scope box",
             Self::CropShape => "Crop to a shape",
             Self::Callout => "Callout",
             Self::Item => "Detail item",
@@ -127,7 +130,7 @@ impl DraftKind {
 
     /// Whether it picks out part of a view with two corners.
     pub fn is_box(self) -> bool {
-        matches!(self, Self::Crop | Self::Callout)
+        matches!(self, Self::Crop | Self::Callout | Self::ScopeBox)
     }
 
     /// Whether it can go on a sheet itself.
@@ -499,8 +502,13 @@ impl DraftTool {
             (DraftKind::Insulation, _, 1) => "Click where it ends.",
             (DraftKind::Insulation, ..) => "Click how wide it is.",
             (DraftKind::Crop, _, 0) => "Click one corner of what the plan should show.",
+            (DraftKind::ScopeBox, _, 0) => {
+                "Click one corner of the scope box. Plans can then be cropped to it."
+            }
             (DraftKind::Callout, _, 0) => "Click one corner of what to enlarge.",
-            (DraftKind::Crop | DraftKind::Callout, ..) => "Click the opposite corner.",
+            (DraftKind::Crop | DraftKind::Callout | DraftKind::ScopeBox, ..) => {
+                "Click the opposite corner."
+            }
             (DraftKind::Roof, _, 0) => {
                 "On an elevation or section, click where the underside of the roof starts."
             }
@@ -866,7 +874,7 @@ impl DraftTool {
                 },
                 _ => return None,
             },
-            DraftKind::Crop | DraftKind::Callout => {
+            DraftKind::Crop | DraftKind::Callout | DraftKind::ScopeBox => {
                 let from = *self.points.first()?;
                 Draft::Line {
                     points: vec![
@@ -995,6 +1003,7 @@ impl DraftTool {
             | DraftKind::Crop
             | DraftKind::CropShape
             | DraftKind::Callout
+            | DraftKind::ScopeBox
             | DraftKind::Reference
             | DraftKind::Row
             | DraftKind::Insulation
@@ -1061,7 +1070,9 @@ impl DraftTool {
             // Whatever it is about has been picked.
             kind if kind.picks_edges() => true,
             DraftKind::Measure | DraftKind::Insulation => self.points.len() == 2,
-            DraftKind::North | DraftKind::Crop | DraftKind::Callout => self.points.len() == 1,
+            DraftKind::North | DraftKind::Crop | DraftKind::Callout | DraftKind::ScopeBox => {
+                self.points.len() == 1
+            }
             DraftKind::Keynote | DraftKind::Material
                 if self.key.is_some() || self.about.is_some() =>
             {
@@ -1210,6 +1221,11 @@ impl DraftTool {
             if self.kind == DraftKind::Crop {
                 doc.transact("Crop View", |t| t.set_crop(view, Some(corners)))?;
                 return Ok(Some(view));
+            }
+            if self.kind == DraftKind::ScopeBox {
+                return doc
+                    .transact("Scope Box", |t| t.create_scope_box(None, corners))
+                    .map(Some);
             }
             if let Some(side) = side {
                 return side_callout(doc, side, corners).map(Some);

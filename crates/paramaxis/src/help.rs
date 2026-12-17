@@ -559,7 +559,9 @@ fn about_tool(doc: &paramaxis_core::Document, tool: &Tool) -> &'static str {
         Tool::Through(_) => "Openings in roofs and floors",
         Tool::Draft(tool, _) => match tool.kind {
             DraftKind::Roof => "Extruded roof",
-            DraftKind::Crop | DraftKind::CropShape | DraftKind::Callout => "Crops and callouts",
+            DraftKind::Crop | DraftKind::CropShape | DraftKind::Callout | DraftKind::ScopeBox => {
+                "Crops and callouts"
+            }
             DraftKind::Matchline | DraftKind::Reference => "Matchlines",
             DraftKind::Item | DraftKind::Row | DraftKind::Insulation => "Details",
             DraftKind::Symbol => "Legends",

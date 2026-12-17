@@ -759,9 +759,11 @@ impl Document {
             .filter(|_| self.view(view).is_ok_and(|v| !v.crop_off))
     }
 
-    /// The same whether or not it is on now.
+    /// The same whether or not it is on now: a scope box's, if it has one.
     pub fn stored_crop(&self, view: ElementId) -> Option<[Point2; 2]> {
-        self.view(view).ok()?.crop
+        let scope = self.view_scope_box(view);
+        let scope = scope.and_then(|id| Some(self.scope_box(id).ok()?.corners));
+        scope.or(self.view(view).ok()?.crop)
     }
 
     /// Whether a view leaves out the edges of its crop.
@@ -844,7 +846,7 @@ pub(crate) fn larger(scale: u32) -> u32 {
     all.filter(|s| *s < scale).max().unwrap_or(1)
 }
 
-fn ordered([a, b]: [Point2; 2]) -> [Point2; 2] {
+pub(crate) fn ordered([a, b]: [Point2; 2]) -> [Point2; 2] {
     [
         Point2::new(a.x.min(b.x), a.y.min(b.y)),
         Point2::new(a.x.max(b.x), a.y.max(b.y)),
@@ -1030,8 +1032,9 @@ impl Transaction<'_> {
     pub fn set_crop(&mut self, view: ElementId, corners: Option<[Point2; 2]>) -> Result<()> {
         let crop = corners.map(ordered);
         crop.map_or(Ok(()), check_crop)?;
+        // A crop of its own is no longer a scope box's.
         self.update_view(view, |v| {
-            (v.crop, v.crop_shape, v.crop_off) = (crop, None, false);
+            (v.crop, v.crop_shape, v.crop_off, v.scope_box) = (crop, None, false, None);
         })
     }
 

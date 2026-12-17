@@ -1154,6 +1154,11 @@ fn everything() -> (Project, ElementId) {
             t.set_element_graphics(plan, &[wall].into(), red)?;
             t.create_schedule(Schedule::standard(Category::Sheets))?;
             t.create_schedule(Schedule::standard(Category::Views))?;
+            let scope = t.create_scope_box(
+                Some("Wing"),
+                [corner(-500.0, -500.0), corner(9000.0, 9000.0)],
+            )?;
+            t.set_view_scope_box(plan, Some(scope))?;
             t.set_view_color(plan, Some(BuiltIn::Number.into()))?;
             let own = Pattern::plain("Scheme", 20.0, 0.1 + 0.2, None);
             let mut row = ColorRow::new(None, Color::nth(3));
@@ -2874,12 +2879,19 @@ fn files_saved_by_format_178_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_179_still_open() {
+    let doc = Document::from_file(include_str!("data/format-179.paramaxis")).unwrap();
+    assert!(doc.levels().len() >= 2);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_179_still_open() {
-    assert_eq!(FORMAT_VERSION, 179);
-    let text = include_str!("data/format-179.paramaxis");
+fn files_saved_by_format_180_still_open() {
+    assert_eq!(FORMAT_VERSION, 180);
+    let text = include_str!("data/format-180.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

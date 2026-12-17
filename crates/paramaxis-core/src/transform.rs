@@ -330,6 +330,20 @@ impl Transaction<'_> {
                 *line = transform.apply_line(*line);
                 check_points(&ends(*line))?;
             }
+            // It stays square to the plan, around wherever its corners go.
+            Shape::Scope(scope) => {
+                let [a, b] = scope.corners;
+                let all = [a, b, Point2::new(a.x, b.y), Point2::new(b.x, a.y)];
+                let all = all.map(|p| transform.apply(p));
+                check_points(&all)?;
+                let (xs, ys) = (all.map(|p| p.x), all.map(|p| p.y));
+                let least = |v: [f64; 4]| v.into_iter().fold(f64::INFINITY, f64::min);
+                let most = |v: [f64; 4]| v.into_iter().fold(f64::NEG_INFINITY, f64::max);
+                scope.corners = [
+                    Point2::new(least(xs), least(ys)),
+                    Point2::new(most(xs), most(ys)),
+                ];
+            }
             Shape::Line(line) => *line = self.transformed_line(line, transform)?,
             Shape::Text(text) => *text = self.transformed_text(text, transform)?,
             Shape::Part(_) => return Err(wrong_kind(id, "element that can move by itself")),

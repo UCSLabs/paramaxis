@@ -86,6 +86,7 @@ mod regions;
 mod revision;
 mod roof;
 mod schedule;
+mod scope_box;
 mod section;
 mod services;
 mod sharing;

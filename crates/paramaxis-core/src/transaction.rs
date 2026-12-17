@@ -699,6 +699,7 @@ impl<'a> Transaction<'a> {
             Shape::Level(_) => "L0",
             Shape::Section(_) => "Section 0",
             Shape::Plane(_) => "Plane 0",
+            Shape::Scope(_) => "Scope Box 0",
             _ => "0",
         };
         // Only grids run through the alphabet: a level after GF is not GG.
@@ -1932,6 +1933,7 @@ impl<'a> Transaction<'a> {
                 self.update_room(target, |r| r.level = level)
             }
             (B::Name, Value::Text(name)) => self.rename(target, &name),
+            (B::ScopeHeight, Value::Length(height)) => self.set_scope_box_height(target, height),
             (B::Elevation, Value::Length(v)) if self.plane_height(target).is_some() => {
                 self.move_plane_to(target, v)
             }

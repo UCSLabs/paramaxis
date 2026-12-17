@@ -228,6 +228,7 @@ impl Document {
             (Category::Parts, "Part"),
             (Category::Lines, "Model Line"),
             (Category::ModelText, "Model Text"),
+            (Category::ScopeBoxes, "Scope Box"),
         ] {
             if self.system_family(category).is_none() {
                 let family = self.seed(Record::Family(Family {
@@ -1541,6 +1542,7 @@ impl Document {
             | Shape::Tag(_)
             | Shape::Drafting(_)
             | Shape::Plane(_)
+            | Shape::Scope(_)
             | Shape::Part(_)
             | Shape::Note(_) => Err(wrong_kind(instance, "element with a height")),
         }
@@ -1876,6 +1878,7 @@ impl Document {
                 SheetName,
             ],
             Category::Grids | Category::ReferencePlanes => &[Name],
+            Category::ScopeBoxes => &[Name, ScopeHeight],
             Category::Sections => &[Name, FarClip],
             Category::RoomSeparation | Category::AreaBoundaries => &[],
             Category::Parts => &[
@@ -2448,6 +2451,7 @@ impl Document {
                     Self::instance_built_ins(Category::Levels)
                 }
                 Shape::Grid(_) | Shape::Plane(_) => Self::instance_built_ins(Category::Grids),
+                Shape::Scope(_) => Self::instance_built_ins(Category::ScopeBoxes),
                 // A callout sees as far as what it is of.
                 Shape::Section(Section { of: Some(_), .. }) => &[Name],
                 Shape::Section(_) => Self::instance_built_ins(Category::Sections),
@@ -2792,6 +2796,7 @@ impl Document {
                 None => self.level(target)?.elevation,
             }),
             B::Name => Value::Text(self.name(target)?.into()),
+            B::ScopeHeight => Value::Length(self.scope_box_height(target)?),
             // Only structure, services and sites have these.
             B::GroundDepth
             | B::Excavated
@@ -3215,6 +3220,11 @@ impl Document {
                 for graphics in view.element_graphics.values_mut() {
                     graphics.forget(|id| deleted.contains(&id));
                 }
+                // It stays cropped where its scope box was.
+                if let Some(scope) = view.scope_box.filter(|s| deleted.contains(s)) {
+                    view.crop = self.scope_box(scope).ok().map(|b| b.corners).or(view.crop);
+                    view.scope_box = None;
+                }
                 crate::linework::forget(&mut view.linework, |id| deleted.contains(id));
                 // It goes on as a view in its own right.
                 view.callout_of = view.callout_of.filter(|id| !deleted.contains(id));
@@ -3386,6 +3396,7 @@ impl Document {
                 Shape::Section(Section { line, .. }) | Shape::Plane(RefPlane { line, .. }) => {
                     line.length() >= MIN_SIZE
                 }
+                Shape::Scope(scope) => crate::view::check_crop(scope.corners).is_ok(),
             };
             if !ok {
                 bad.push(id);
@@ -3536,7 +3547,9 @@ impl Record {
                 ids.contains(&i.type_id)
                     || i.option.is_some_and(|o| ids.contains(&o))
                     || match &i.shape {
-                        Shape::Level(_) | Shape::Grid(_) | Shape::Plane(_) => false,
+                        Shape::Level(_) | Shape::Grid(_) | Shape::Plane(_) | Shape::Scope(_) => {
+                            false
+                        }
                         Shape::Section(section) => {
                             matches!(section.of, Some(crate::Side::Section(of)) if ids.contains(&of))
                         }
