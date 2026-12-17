@@ -113,7 +113,7 @@ pub fn view<'a>(draft: &Draft) -> Element<'a, Message> {
     use DetailLevel::{Coarse, Fine, Medium};
     column![
         dialog::title("Detail Levels", Some(Message::Cancel), Some(Message::Help)),
-        text("How much plans show at each scale, unless a view has a level of its own.")
+        text("How much new plans show at each scale. Views there already keep their level.")
             .size(TEXT_SIZE)
             .style(text::secondary),
         row![

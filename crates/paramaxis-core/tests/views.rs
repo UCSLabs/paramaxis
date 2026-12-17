@@ -573,6 +573,16 @@ fn detail_suits_the_scale_unless_it_is_chosen() {
         ..Default::default()
     };
     let mut doc = project().doc;
+    // A plan there already, at 1:100, coarse as that scale is.
+    let plan = doc
+        .views()
+        .into_iter()
+        .find(|(_, k)| k.level() == doc.levels()[0])
+        .unwrap()
+        .0;
+    let plan_level = |doc: &Document| doc.detail_level(&doc.view_settings(plan).unwrap());
+    assert_eq!(doc.view_scale(plan).unwrap(), 100);
+    assert_eq!(plan_level(&doc), DetailLevel::Coarse);
     let levels = |doc: &Document| [100, 50, 20].map(|s| doc.detail_level(&at(s, None)));
     assert_eq!(levels(&doc), DetailLevel::ALL);
     let chosen = at(100, Some(DetailLevel::Fine));
@@ -586,6 +596,12 @@ fn detail_suits_the_scale_unless_it_is_chosen() {
     set(50, 100).unwrap();
     use DetailLevel::{Fine, Medium};
     assert_eq!(levels(&doc), [Medium, Fine, Fine]);
+    // Only new views follow: the plan stays as it was, now by choice.
+    assert_eq!(plan_level(&doc), DetailLevel::Coarse);
+    assert_eq!(
+        doc.view_settings(plan).unwrap().detail,
+        Some(DetailLevel::Coarse)
+    );
     doc.transact("Back", |t| t.set_detail_scales(Default::default()))
         .unwrap();
     assert_eq!(doc.project().detail, None);

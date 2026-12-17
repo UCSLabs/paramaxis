@@ -909,7 +909,22 @@ impl Transaction<'_> {
         Ok(())
     }
 
+    /// Changes which detail level new views have at each scale. Views there
+    /// already keep the level they have.
     pub fn set_detail_scales(&mut self, scales: DetailScales) -> Result<()> {
+        let old = self.detail_scales();
+        let following = self.views().into_iter().filter_map(|(id, _)| {
+            let view = self.view(id).ok()?;
+            let free = view.settings.detail.is_none();
+            let own = free && !self.governs(view.template, Setting::Detail);
+            let scale = self.view_settings(id).ok()?.scale;
+            let level = old.at(scale);
+            (own && level != scales.at(scale)).then(|| (id, view.clone(), level))
+        });
+        for (id, mut view, level) in following.collect::<Vec<_>>() {
+            view.settings.detail = Some(level);
+            self.write(id, Some(Record::View(view)));
+        }
         let mut project = self.project();
         project.detail = Some(scales).filter(|s| *s != DetailScales::default());
         self.set_project(project)

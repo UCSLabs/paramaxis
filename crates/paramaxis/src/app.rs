@@ -14270,7 +14270,16 @@ mod tests {
         ui.choose("OK");
         let scales = |fine, medium| DetailScales { fine, medium };
         assert_eq!(ui.0.doc.detail_scales(), scales(20, 100));
-        assert!(layers(&ui) > 0, "medium at once");
+        assert_eq!(layers(&ui), 0, "the plan there already keeps its level");
+        let follow = |ui: &mut Ui| {
+            ui.0.change("By Scale", |t| {
+                let mut settings = t.view_settings(view)?.into_owned();
+                settings.detail = None;
+                t.set_view_settings(view, settings)
+            });
+        };
+        follow(&mut ui);
+        assert!(layers(&ui) > 0, "medium once it follows the scale again");
 
         let send = |ui: &mut Ui, m| {
             let _ = ui.0.update(Message::Review(review::Message::Detail(m)));
@@ -14297,6 +14306,8 @@ mod tests {
         send(&mut ui, M::Default);
         send(&mut ui, M::Apply);
         assert_eq!(ui.0.doc.project().detail, None);
+        assert!(layers(&ui) > 0, "still as it was");
+        follow(&mut ui);
         assert_eq!(layers(&ui), 0);
     }
 

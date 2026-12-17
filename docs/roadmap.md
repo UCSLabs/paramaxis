@@ -300,6 +300,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 289. Single panels of the ribbon put away and brought back
 290. Lists of types beside small buttons that place things, and under Footing
 291. Tabs of a pane that do not fit are listed under ▾ instead of cut off
+292. Detail levels by scale are for new views; views there already keep theirs
 
 Cloud features are excluded, as in the spec (21).
 
@@ -364,8 +365,7 @@ engineer to look at the results of the structural and energy checks.
   from a short list, not one of the project's materials.
 - Buttons added to the top
   bar go in the order they were added. Panels put away stay away when the window is wide enough for them. Railings, braces and beam
-  systems have no list of types on their buttons. Tabs of a pane left over for want of room are listed by name only, and cannot be dragged from that list. Changing which
-  scales a detail level is for changes every plan that follows its scale, not only new ones. Pipes as single lines follow it in plans only.
+  systems have no list of types on their buttons. Tabs of a pane left over for want of room are listed by name only, and cannot be dragged from that list. Pipes as single lines follow it in plans only.
   In elevations at an angle to a family, its parts
   go by the nearer side. Clashes, linked projects and IFC files go by the fine level. Styles and shadows of
   elevations, sections and 3D go on sheets and into PDFs as pictures of up to 200 dots to the inch, with
