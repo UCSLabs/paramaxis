@@ -1239,8 +1239,8 @@ impl Document {
     }
 
     /// How far up what slopes at a point goes for each unit across and up the
-    /// plan: the highest such roof or floor seen from somewhat above a level,
-    /// or the ground where there is neither. Nothing if what is there is
+    /// plan: the highest such ramp, roof or floor seen from somewhat above a
+    /// level, or the ground where there is none. Nothing if what is there is
     /// level, and `None` if nothing is there.
     fn slope_at(&self, level: ElementId, at: Point2, model: &BuildingModel) -> Option<(f64, f64)> {
         let most = self.elevation(level).ok()? + 1200.0;
@@ -1264,7 +1264,14 @@ impl Document {
             });
             Some((top, rise))
         });
-        let over: Vec<_> = over.collect();
+        let mut over: Vec<_> = over.collect();
+        // The sloping tops of ramps.
+        let ramps = model.components().values();
+        let ramps = ramps.filter(|c| c.category == Category::Ramps && model.includes(self, c.id));
+        let parts = ramps.flat_map(|c| &c.prisms);
+        let parts = parts.filter(|p| p.tilt != (0.0, 0.0) && crate::slab::contains(&p.outline, at));
+        let tops = parts.map(|p| (p.high + p.rise_at(at), p.tilt));
+        over.extend(tops.filter(|(top, _)| *top <= most));
         let highest = |among: &mut dyn Iterator<Item = &(f64, (f64, f64))>| {
             among.max_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, r)| *r)
         };

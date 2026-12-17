@@ -246,6 +246,28 @@ fn slopes_say_which_way_is_down() {
     };
     assert_eq!(slope(0.0, 100.0), ["1:40", "+0.200"]);
     assert_eq!(slope(-2000.0, 2000.0)[0], "45°");
+
+    // A ramp a storey up, 1 in 12, and down towards its foot.
+    let (l2, kind) = (p.l2, p.doc.types_in(Category::Ramps)[0]);
+    let top = TopConstraint::Level {
+        level: l2,
+        offset: 0.0,
+    };
+    let run = line(30_000.0, 0.0, 30_000.0, 36_000.0);
+    p.doc
+        .transact("Ramp", |t| t.create_stair(kind, l1, top, 1500.0, vec![run]))
+        .unwrap();
+    let on_ramp = draw(
+        &mut p,
+        Draft::Spot {
+            at: at(30_000.0, 2000.0),
+            says: SpotSays::Slope,
+        },
+    );
+    let on_ramp = on_ramp.unwrap();
+    assert_eq!(says(&p, on_ramp), "1:12");
+    let arrow = shown(&p, on_ramp).unwrap().lines[0].0.clone();
+    assert!(arrow[1].y < arrow[0].y, "down the ramp");
 }
 
 #[test]
