@@ -835,6 +835,7 @@ impl App {
         }
         app.assistant.on = assistant;
         app.preferences = Settings::load();
+        app.notice = app.updated(crate::help::VERSION);
         app.shared = crate::pasting::Shared::usual();
         if !bench {
             app.recovery = crate::recovery::Recovery::usual();
@@ -1013,6 +1014,22 @@ impl App {
     }
 
     /// Goes light or dark, drawings and all.
+    /// What to say when this version runs for the first time, having
+    /// remembered that it has. Nothing the very first time of all.
+    fn updated(&mut self, now: &str) -> Option<String> {
+        let last = self.preferences.version.replace(now.into());
+        if last.as_deref() == Some(now) {
+            return None;
+        }
+        self.preferences.save();
+        last.map(|last| {
+            format!(
+                "Paramaxis is now version {now}, after {last}. About Paramaxis, in Help, says \
+                 what is new."
+            )
+        })
+    }
+
     fn set_dark(&mut self, dark: bool) {
         self.dark = dark;
         plan::set_dark(dark);
@@ -14426,6 +14443,28 @@ mod tests {
         send(&mut ui, manage::Message::Delete(own));
         assert_eq!(ui.0.doc.phase_filters().len(), 7);
         ui.choose("Done");
+    }
+
+    #[test]
+    fn a_new_version_says_what_is_new() {
+        let mut ui = Ui::with(sample::empty().unwrap());
+        // The first time of all, there is nothing to compare.
+        assert_eq!(ui.0.updated("0.1.0"), None);
+        assert_eq!(ui.0.updated("0.1.0"), None);
+        let said = ui.0.updated("0.2.0").unwrap();
+        assert!(said.contains("version 0.2.0, after 0.1.0"), "{said}");
+        assert_eq!(ui.0.preferences.version.as_deref(), Some("0.2.0"));
+
+        ui.named(key::Named::F1);
+        ui.act(|s| drop(s.click("About Paramaxis").unwrap()));
+        let heading = format!(
+            "Paramaxis {}, saving projects as file format {}",
+            help::VERSION,
+            paramaxis_core::FORMAT_VERSION
+        );
+        ui.act(|s| drop(s.find(heading.as_str()).unwrap()));
+        ui.act(|s| drop(s.click("Back to help").unwrap()));
+        ui.act(|s| drop(s.find("Licences and notices").unwrap()));
     }
 
     #[test]

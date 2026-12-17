@@ -90,6 +90,11 @@ use app::App;
 
 fn main() -> iced::Result {
     let args: Vec<_> = std::env::args().collect();
+    if args.iter().any(|a| a == "--version") {
+        let format = paramaxis_core::FORMAT_VERSION;
+        println!("Paramaxis {}, file format {format}", help::VERSION);
+        return Ok(());
+    }
     let bench = args.iter().any(|a| a == "--bench");
     // Open to assistants from the start.
     let assistant = args.iter().any(|a| a == "--assistant");

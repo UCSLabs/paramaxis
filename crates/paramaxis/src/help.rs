@@ -16,6 +16,48 @@ use crate::review::Page;
 use crate::tool::Tool;
 
 static README: &str = include_str!("../../../README.md");
+static CHANGES: &str = include_str!("../../../CHANGES.md");
+
+/// The version that is running.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// What is new in the version that is running, as its lines, or nothing if
+/// the notes do not say.
+pub fn whats_new() -> &'static [String] {
+    static NEW: LazyLock<Vec<String>> = LazyLock::new(read_whats_new);
+    &NEW
+}
+
+fn read_whats_new() -> Vec<String> {
+    let mut lines = CHANGES.lines().skip_while(|line| {
+        let version = line
+            .strip_prefix("## ")
+            .and_then(|l| l.split_whitespace().next());
+        version != Some(VERSION)
+    });
+    if lines.next().is_none() {
+        return vec![];
+    }
+    let notes = lines.take_while(|line| !line.starts_with("## "));
+    // A point that goes on over several lines is one line here.
+    let mut joined: Vec<String> = vec![];
+    for line in notes {
+        let line = line.trim_end();
+        match joined.last_mut() {
+            Some(last) if !last.is_empty() && line.starts_with("  ") => {
+                last.push(' ');
+                last.push_str(line.trim());
+            }
+            Some(last) if !last.is_empty() && !line.is_empty() && !line.starts_with("- ") => {
+                last.push(' ');
+                last.push_str(line.trim());
+            }
+            _ => joined.push(line.into()),
+        }
+    }
+    let joined = joined.into_iter().map(|l| l.replace("**", ""));
+    joined.filter(|l| !l.is_empty()).collect()
+}
 
 /// What there is help about, by name, and what it says.
 static TOPICS: LazyLock<Vec<(&str, &str)>> = LazyLock::new(|| {
@@ -35,6 +77,8 @@ pub struct Help {
     search: String,
     /// Which of the notices is read, if those are shown instead.
     notice: Option<usize>,
+    /// Whether the version and what is new in it are shown instead.
+    about_paramaxis: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -46,6 +90,8 @@ pub enum Message {
     /// Goes to the notices, or back from them.
     Notices(bool),
     Notice(usize),
+    /// Shows the version and what is new in it, or goes back from them.
+    About(bool),
     Close,
 }
 
@@ -59,6 +105,7 @@ impl Help {
             about: topic,
             search: String::new(),
             notice: None,
+            about_paramaxis: false,
         }
     }
 
@@ -163,6 +210,9 @@ impl Help {
         if let Some(at) = self.notice {
             return self.notices(at);
         }
+        if self.about_paramaxis {
+            return about_paramaxis();
+        }
         let found = self.found();
         // What is read stays among what was looked for.
         let shown = found.iter().find(|(name, _)| *name == self.topic);
@@ -206,6 +256,7 @@ impl Help {
                     .size(12)
                     .style(text::secondary),
                 space().width(Fill),
+                action("About Paramaxis", Some(Message::About(true))),
                 action("Licences and notices", Some(Message::Notices(true))),
                 main("Done", Some(Message::Close)),
             ]
@@ -214,6 +265,38 @@ impl Help {
         ];
         dialog::show(body.spacing(12), 760.0, 520.0)
     }
+}
+
+/// The version, and what is new in it.
+fn about_paramaxis<'a>() -> Element<'a, Message> {
+    let notes = whats_new()
+        .iter()
+        .map(|line| match line.strip_prefix("- ") {
+            Some(point) => row![text("•").size(13), written(point)].spacing(8).into(),
+            None => written(line),
+        });
+    let body = column![
+        title("About Paramaxis", Some(Message::Close), None),
+        text(format!(
+            "Paramaxis {VERSION}, saving projects as file format {}",
+            paramaxis_core::FORMAT_VERSION
+        ))
+        .size(16),
+        text("What is new").size(13).style(text::secondary),
+        scrollable(
+            column(notes)
+                .spacing(8)
+                .padding(iced::Padding::ZERO.right(14))
+        )
+        .height(Fill),
+        row![
+            action("Back to help", Some(Message::About(false))),
+            space().width(Fill),
+            main("Done", Some(Message::Close)),
+        ]
+        .align_y(Center),
+    ];
+    dialog::show(body.spacing(12), 760.0, 520.0)
 }
 
 /// Words, with what is to be typed between backticks made to stand out.
@@ -244,6 +327,7 @@ impl App {
                 help.search.clear();
             }
             (Message::Notice(at), Some(help)) => help.notice = Some(at),
+            (Message::About(on), Some(help)) => help.about_paramaxis = on,
             _ => {}
         }
     }
@@ -439,6 +523,23 @@ mod tests {
         for (name, says) in TOPICS.iter() {
             assert_eq!(says.matches('`').count() % 2, 0, "{name}");
         }
+    }
+
+    #[test]
+    fn the_notes_of_this_version_are_shown() {
+        let new = whats_new();
+        assert!(new.len() > 5, "{new:?}");
+        assert!(new[0].starts_with("The first version"), "{new:?}");
+        let modelling = new.iter().find(|l| l.starts_with("- Modelling."));
+        let modelling = modelling.expect("a point of its own");
+        assert!(
+            modelling.ends_with("families drawn in Paramaxis."),
+            "{modelling}"
+        );
+        assert!(
+            new.iter()
+                .all(|l| !l.contains("**") && !l.starts_with("##"))
+        );
     }
 
     #[test]

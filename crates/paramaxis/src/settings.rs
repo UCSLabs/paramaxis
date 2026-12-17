@@ -99,6 +99,8 @@ pub struct Settings {
     pub spelling: Rules,
     /// The file of parameters that many projects use.
     pub shared: Option<PathBuf>,
+    /// The version that last ran, to say when it is a new one.
+    pub version: Option<String>,
 }
 
 impl Settings {
@@ -137,6 +139,7 @@ impl Settings {
             measures,
             spelling,
             shared: said["shared parameters"].as_str().map(PathBuf::from),
+            version: said["version"].as_str().map(String::from),
             dark: said["dark"].as_bool().unwrap_or_default(),
             folded: said["folded ribbon"].as_bool().unwrap_or_default(),
             hidden: hidden.filter_map(|v| Some(v.as_str()?.into())).collect(),
@@ -161,6 +164,7 @@ impl Settings {
                 "words": self.spelling.words,
             },
             "shared parameters": self.shared,
+            "version": self.version,
             "dark": self.dark,
             "folded ribbon": self.folded,
             "hidden tabs": self.hidden,
@@ -174,6 +178,10 @@ impl Settings {
     }
 
     pub fn load() -> Self {
+        // Nor does the real one change how tests go.
+        if cfg!(test) {
+            return Self::read("");
+        }
         let text = Self::file().and_then(|f| std::fs::read_to_string(f).ok());
         Self::read(&text.unwrap_or_default())
     }
@@ -220,6 +228,7 @@ mod tests {
                 ..Rules::default()
             },
             shared: Some("/Office/Shared.txt".into()),
+            version: Some("0.1.0".into()),
         };
         assert_eq!(Settings::read(&all.write()), all);
         // As written before there was anything else to remember.

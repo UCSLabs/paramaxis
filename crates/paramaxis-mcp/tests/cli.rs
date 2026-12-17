@@ -105,6 +105,12 @@ fn mistakes_are_explained() {
     assert!(help.status.success() && help.stdout.starts_with(b"Paramaxis"));
     let tools = f.run(&["tools"]);
     assert!(String::from_utf8_lossy(&tools.stdout).contains("analyse_structure"));
+    let version = f.run(&["--version"]);
+    let said = String::from_utf8_lossy(&version.stdout);
+    assert!(said.starts_with(&format!(
+        "Paramaxis {}, file format",
+        env!("CARGO_PKG_VERSION")
+    )));
 }
 
 #[test]

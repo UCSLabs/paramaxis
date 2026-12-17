@@ -276,6 +276,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 265. Rows of headings with a height of their own, and bold, italic or underlined lettering for the title, headings and rows of schedules (15.5)
 266. Structural, heating and cooling, and energy results marked as indicative in their windows, reports and MCP answers
 267. Projects opened by double-clicking them in the Finder, whether Paramaxis is open or not, with IFC files under Open With
+268. Version and change notes: About Paramaxis in Help, a notice when a new version first runs, and --version for the app and the command line
 
 Cloud features are excluded, as in the spec (21).
 
@@ -317,7 +318,7 @@ Release:
 
 24. Structural and energy results marked as indicative wherever they are shown or written out (done)
 25. Files opened by double-clicking them (done)
-26. A version that says which it is, and notes of what changed
+26. A version that says which it is, and notes of what changed (done)
 27. A project to start from that shows what there is, and a guide to the first hour
 28. Help with pictures
 29. A Windows build, its installer and a printing window there

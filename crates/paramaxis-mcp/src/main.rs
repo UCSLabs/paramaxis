@@ -24,6 +24,7 @@ Paramaxis on the command line
   paramaxis-cli tools [TOOL]              Lists them, or what one takes
   paramaxis-cli mcp [FILE] [--alone]      Serves them to an assistant (MCP)
   paramaxis-cli notices                   The licences of what this is built with
+  paramaxis-cli --version                 Which version this is
 
 FILE is a .paramaxis project or an .ifc model. Without one, call works on the
 project that is open in the app, as mcp does if the app is open to assistants:
@@ -55,7 +56,7 @@ impl Typed {
                     all.next()
                         .ok_or_else(|| format!("--{name} needs a file after it"))?,
                 ),
-                "overwrite" | "dry-run" | "alone" | "help" => None,
+                "overwrite" | "dry-run" | "alone" | "help" | "version" => None,
                 _ => return Err(format!("there is no option --{name}")),
             };
             typed.options.push((name.into(), value));
@@ -135,6 +136,11 @@ fn run(typed: &Typed) -> Result<(), String> {
     let overwrite = typed.has("overwrite");
     match typed.words.first().map(String::as_str) {
         _ if typed.has("help") => print!("{HELP}"),
+        _ if typed.has("version") => println!(
+            "Paramaxis {}, file format {}",
+            env!("CARGO_PKG_VERSION"),
+            paramaxis_core::FORMAT_VERSION
+        ),
         None | Some("help") => print!("{HELP}"),
         Some("info") => {
             let mut server = open(typed.word(1, "which file")?)?;
