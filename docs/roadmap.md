@@ -314,6 +314,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 303. Field of view of a 3D view, in its Properties
 304. Buttons on the top bar moved left and right from their menu
 305. Views stay on a sheet that gets smaller
+306. Model lines have phases
 
 Cloud features are excluded, as in the spec (21).
 
@@ -372,7 +373,7 @@ engineer to look at the results of the structural and energy checks.
 
 - Model lines on an upright plane are edited in an elevation or a section that looks straight at
   it, which has to be there already. On elevations and sections, new lines snap to ends and corners only.
-  Model lines have no phase and
+  Model lines drawn before format 186 have no phase, and are in every one until given one. Model lines
   are drawn in the 3D view without snaps, and there the line being drawn and the grid of the work plane show over the model, not behind it. Model text is in Fira Sans
   only, without kerning or letters that join, and reads from left to right. Its material is a colour
   from a short list, not one of the project's materials.

@@ -1899,7 +1899,15 @@ impl Document {
                 Mark,
                 Comments,
             ],
-            Category::Lines => &[WorkPlane, LineStyle, IsDashed, Length, Comments],
+            Category::Lines => &[
+                WorkPlane,
+                LineStyle,
+                IsDashed,
+                Length,
+                Comments,
+                PhaseCreated,
+                PhaseDemolished,
+            ],
             Category::ModelText => &[
                 WorkPlane,
                 Rotation,

@@ -815,3 +815,55 @@ fn phase_filters_can_be_of_ones_own() {
         PhaseFilter::ShowAll
     );
 }
+
+#[test]
+fn model_lines_have_phases() {
+    let mut p = project();
+    let [existing, new] = p.doc.phases()[..] else {
+        panic!()
+    };
+    let points = vec![at(0.0, 0.0), at(3000.0, 0.0)];
+    let l1 = p.l1;
+    let line = p
+        .doc
+        .transact("Line", |t| {
+            t.create_model_line(WorkPlane::Level(l1), points, false)
+        })
+        .unwrap();
+    assert_eq!(
+        p.value(line, BuiltIn::PhaseCreated),
+        Value::Element(Some(new))
+    );
+    let moment = |phase| {
+        Some(Moment {
+            phase,
+            demolition: false,
+            options: Default::default(),
+        })
+    };
+    let has = |p: &Project, phase| {
+        BuildingModel::at(&p.doc, moment(phase))
+            .components()
+            .contains_key(&line)
+    };
+    assert!(
+        has(&p, new) && !has(&p, existing),
+        "new lines are not there before"
+    );
+    p.doc
+        .transact("Old", |t| {
+            t.set_parameter(line, BuiltIn::PhaseCreated, Value::Element(Some(existing)))
+        })
+        .unwrap();
+    assert!(has(&p, existing));
+    p.doc
+        .transact("Gone", |t| {
+            t.set_parameter(
+                line,
+                BuiltIn::PhaseDemolished,
+                Value::Element(Some(existing)),
+            )
+        })
+        .unwrap();
+    assert!(!has(&p, new), "taken down");
+}
