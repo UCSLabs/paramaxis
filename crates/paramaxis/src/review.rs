@@ -322,6 +322,16 @@ pub enum FrameMessage {
 /// How many results are listed. More would only be scrolled past.
 const SHOWN: usize = 300;
 
+/// That results are only indicative, where it is seen first.
+fn indicative<'a>(label: &'static str) -> Element<'a, Message> {
+    text(label).size(12).style(text::warning).into()
+}
+
+/// The same at the top of a report.
+fn indicative_html(label: &str) -> String {
+    format!("<p class=\"indicative\"><b>{}</b></p>\n", safe(label))
+}
+
 fn faint<'a>(label: impl text::IntoFragment<'a>) -> Element<'a, Message> {
     text(label).size(11).style(text::secondary).into()
 }
@@ -362,7 +372,8 @@ fn page(heading: &str) -> String {
         "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">\
          <title>{heading}</title><style>body{{font:14px sans-serif;margin:2em}}\
          td,th{{border:1px solid #ccc;padding:4px 8px;text-align:left}}\
-         table{{border-collapse:collapse}}</style></head><body>\n<h1>{heading}</h1>\n"
+         table{{border-collapse:collapse}}\
+         .indicative{{border:2px solid #c80;background:#fff4dd;padding:8px 12px}}</style></head><body>\n<h1>{heading}</h1>\n"
     )
 }
 
@@ -556,6 +567,7 @@ pub fn energy_report(
     (model, year): &(EnergyModel, EnergyYear),
 ) -> String {
     let mut out = page(&format!("Energy in {project}"));
+    out += &indicative_html(paramaxis_core::indicative::ENERGY);
     out += &format!(
         "<p>{}. An estimate by the monthly method of ISO 13790, for comparing designs early \
          on. It is not a simulation and not for showing that rules are met. Shading, \
@@ -662,6 +674,7 @@ pub fn load_report(
     loads: &[RoomLoad],
 ) -> String {
     let mut out = page(&format!("Heating and cooling in {project}"));
+    out += &indicative_html(paramaxis_core::indicative::LOADS);
     out += &format!(
         "<p>{}. A steady-state estimate, for early sizing only: nothing warms up or cools \
          down, every room has its most sun at once, and neither thermal bridges nor \
@@ -748,6 +761,7 @@ pub fn frame_report(
     analysis: &Analysis,
 ) -> String {
     let mut out = page(&format!("Structural analysis of {project}"));
+    out += &indicative_html(paramaxis_core::indicative::STRUCTURE);
     out += &format!("<p>{}. {CAUTION}</p>\n", safe(when));
     out += &format!(
         "<p>Beams are taken as {} at their ends, and columns as {} at their feet.</p>\n",
@@ -1571,6 +1585,7 @@ impl Review {
         let when = |message: Message| made.then_some(message);
         column![
             dialog::title("Energy Model", Some(Message::Close), Some(Message::Help)),
+            indicative(paramaxis_core::indicative::ENERGY),
             row(columns).spacing(24),
             months(ENERGY.len(), "Outside each month, °C"),
             months(ENERGY.len() + 1, "Sun on level ground, kWh/m² a day"),
@@ -1660,6 +1675,7 @@ impl Review {
                 Some(Message::Close),
                 Some(Message::Help)
             ),
+            indicative(paramaxis_core::indicative::LOADS),
             row(columns).spacing(24),
             faint("A type with a number parameter called U-Value uses its own."),
             row![
@@ -1835,6 +1851,7 @@ impl Review {
                 Some(Message::Close),
                 Some(Message::Help)
             ),
+            indicative(paramaxis_core::indicative::STRUCTURE),
             add,
             scrollable(column(loads).spacing(3).padding([0, 14])).height(FillPortion(1)),
             rule::horizontal(1),

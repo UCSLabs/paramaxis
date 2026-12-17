@@ -771,6 +771,12 @@ fn room_loads_are_reported() {
     let cold = call(&mut server, "get_room_loads", json!({"winter_outside": -3})).unwrap();
     let heating = |v: &Json| v["rooms"][0]["heating_w"].as_f64().unwrap();
     assert!((heating(&cold) / heating(&mild) - 2.0).abs() < 1e-3);
+    assert!(
+        cold["indicative"]
+            .as_str()
+            .unwrap()
+            .starts_with("Indicative only")
+    );
     assert!(call(&mut server, "get_room_loads", json!({"wall_u": -1})).is_err());
 }
 
@@ -789,6 +795,8 @@ fn structures_are_analysed() {
     .unwrap();
     let found = call(&mut server, "analyse_structure", json!({})).unwrap();
     assert_eq!(found["not_worked_out"], json!([]));
+    let said = found["indicative"].as_str().unwrap();
+    assert!(said.contains("not a structural design") && said.contains("engineer"));
     let all = found["combinations"].as_array().unwrap();
     let last = all
         .iter()
@@ -815,6 +823,12 @@ fn energy_is_worked_out_and_exported() {
     .unwrap();
     let before = call(&mut server, "get_energy", json!({})).unwrap();
     assert_eq!(before["months_kwh"].as_array().unwrap().len(), 12);
+    assert!(
+        before["indicative"]
+            .as_str()
+            .unwrap()
+            .contains("not a simulation")
+    );
     let colder = json!([{"op": "set_energy_settings", "temperatures": vec![0; 12]}]);
     edit(&mut server, colder).unwrap();
     let after = call(&mut server, "get_energy", json!({})).unwrap();

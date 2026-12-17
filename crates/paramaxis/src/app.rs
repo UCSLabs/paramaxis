@@ -16693,6 +16693,10 @@ mod tests {
             &analysis,
         );
         assert!(page.contains("Only live: 2 Live") && page.contains("engineer must confirm"));
+        // It says so before anything else, and so does the dialog.
+        let first = page.find("Indicative only: this is not a structural design");
+        assert!(first.is_some_and(|at| at < page.find("<table").unwrap()));
+        ui.act(|s| drop(s.find(paramaxis_core::indicative::STRUCTURE).unwrap()));
         assert!(page.contains("% buckling"), "{page}");
         ui.act(|s| drop(s.click("Remove").unwrap()));
         assert!(ui.0.doc.loads().is_empty() && ui.0.review.frame.analysis.is_none());
@@ -16720,6 +16724,8 @@ mod tests {
         let climate = ui.0.review.climate().unwrap();
         let page = review::load_report(&ui.0.doc, "Hut", "now", &climate, &ui.0.review.loads);
         assert!(page.contains("Heating (W)") && page.contains("steady-state"));
+        assert!(page.contains("class=\"indicative\"><b>Indicative only"));
+        ui.act(|s| drop(s.find(paramaxis_core::indicative::LOADS).unwrap()));
         ui.act(|s| drop(s.click("Show").unwrap()));
         assert_eq!(ui.selected(), 1);
     }
@@ -16903,6 +16909,7 @@ mod tests {
         let settings = ui.0.doc.energy();
         let page = review::energy_report(&ui.0.doc, "Hut", "now", &settings, &colder);
         assert!(page.contains("ISO 13790") && page.contains("Dec"));
+        assert!(page.contains(paramaxis_core::indicative::ENERGY));
 
         // The same climate as the heat loads, which are saved too.
         ui.0.open_review(review::Page::Loads);

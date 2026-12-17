@@ -765,7 +765,7 @@ fn tools() -> Vec<Json> {
         ),
         tool(
             "get_room_loads",
-            "A steady-state estimate of the heating and cooling that each enclosed room needs, \
+            "Indicative only. A steady-state estimate of the heating and cooling that each enclosed room needs, \
              in watts, with areas in square metres. For early sizing only. Types with a number \
              parameter called U-Value use that. Anything left out is as the project has it.",
             true,
@@ -786,7 +786,7 @@ fn tools() -> Vec<Json> {
         ),
         tool(
             "get_energy",
-            "An estimate of the heating and cooling that the enclosed rooms need in a year, in \
+            "Indicative only. An estimate of the heating and cooling that the enclosed rooms need in a year, in \
              kWh by month, by the monthly method of ISO 13790. For comparing early designs, \
              not for showing that rules are met. set_energy_settings, an operation of edit, \
              changes what it assumes.",
@@ -796,12 +796,13 @@ fn tools() -> Vec<Json> {
         ),
         tool(
             "analyse_structure",
-            "Linear elastic forces, stresses and movements in the beams, columns, braces, trusses \
+            "Indicative only, not a structural design. Linear elastic forces, stresses and movements in the beams, columns, braces, trusses \
              and beam systems, under each combination of load cases. Dead counts their own \
              weight. Steel I and hollow sections are checked by EN 1993-1-1, and solid concrete \
              beams and columns that have reinforcement by EN 1992-1-1, and rectangular timber by EN 1995-1-1, and end, fin and base plates by EN 1993-1-8, \
              with the UK annexes: \
-             a strength_used share over 1 fails. For early sizing only, and an engineer must confirm it.",
+             a strength_used share over 1 fails. For early sizing only, and an engineer must confirm it. Each answer says so in \"indicative\", \
+             which should be passed on with any of its numbers.",
             true,
             json!({
                 "beams_pinned": flag("Beams turn freely at their ends. True if left out."),

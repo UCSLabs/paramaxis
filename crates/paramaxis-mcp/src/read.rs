@@ -282,7 +282,10 @@ pub fn loads(project: &mut Project, args: &Args<'_>) -> Outcome {
             "sun_w": tidy(l.sun),
         })
     });
-    Ok(json!({"rooms": rooms.collect::<Vec<_>>()}))
+    Ok(json!({
+        "indicative": paramaxis_core::indicative::LOADS,
+        "rooms": rooms.collect::<Vec<_>>(),
+    }))
 }
 
 /// What the rooms need in a year, and what that assumes.
@@ -304,6 +307,7 @@ pub fn energy(project: &mut Project) -> Outcome {
         json!({"room": room.number(), "heating": tidy(*heating), "cooling": tidy(*cooling)})
     });
     Ok(json!({
+        "indicative": paramaxis_core::indicative::ENERGY,
         "heating_kwh": tidy(year.heating()),
         "cooling_kwh": tidy(year.cooling()),
         "bought_kwh": tidy(
@@ -383,9 +387,8 @@ pub fn structure(project: &mut Project, args: &Args<'_>) -> Outcome {
         json!({"ids": u.members.iter().map(|m| m.number()).collect::<Vec<_>>(),
                "problem": u.problem})
     });
-    Ok(
-        json!({"combinations": results.collect::<Vec<_>>(), "not_worked_out": unsound.collect::<Vec<_>>()}),
-    )
+    Ok(json!({"indicative": paramaxis_core::indicative::STRUCTURE,
+               "combinations": results.collect::<Vec<_>>(), "not_worked_out": unsound.collect::<Vec<_>>()}))
 }
 
 /// What something is, and roughly where.

@@ -274,6 +274,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 263. Dimensions kept whole, layers and colours by named setups, and elevations and sections in DWG and DXF files (15.29)
 264. Areas of ground in materials of their own, and lines that label contours with their heights (9.9)
 265. Rows of headings with a height of their own, and bold, italic or underlined lettering for the title, headings and rows of schedules (15.5)
+266. Structural, heating and cooling, and energy results marked as indicative in their windows, reports and MCP answers
 
 Cloud features are excluded, as in the spec (21).
 
@@ -313,7 +314,7 @@ Views, sheets and documents:
 
 Release:
 
-24. Structural and energy results marked as indicative wherever they are shown or written out
+24. Structural and energy results marked as indicative wherever they are shown or written out (done)
 25. Files opened by double-clicking them
 26. A version that says which it is, and notes of what changed
 27. A project to start from that shows what there is, and a guide to the first hour
@@ -748,6 +749,9 @@ engineer to look at the results of the structural and energy checks.
 - Only levels and grids can be copied and watched, not walls, columns or floors. A change of
   name there is not reported, and differences can be accepted or no longer watched, but not
   put off or commented on.
+- Structural, heating and cooling, and energy results say they are indicative at the top of
+  their windows, reports and MCP answers, but not in gbXML files, which hold the model and no
+  results. Flows in services and currents in panels are not marked so.
 - Heating and cooling loads are a steady-state estimate for early sizing, checked only
   against sums done by hand. Outside temperatures and U-values are typed, with no weather
   data or locations, and layers of a wall do not give its U-value. The sun is one fixed
