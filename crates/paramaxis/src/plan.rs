@@ -347,6 +347,8 @@ pub struct Plan {
     pub shape: Option<Loop>,
     /// Parts that other views show larger, and the names of those.
     pub callouts: Vec<Callout>,
+    /// Where the survey point is, if the project has one.
+    pub survey: Option<Point2>,
     /// The one of them that was clicked.
     pub chosen: Option<ElementId>,
     /// Another level, drawn faintly under this one.
@@ -427,6 +429,7 @@ impl Plan {
             hides_crop: false,
             shape: None,
             callouts: vec![],
+            survey: None,
             chosen: None,
             under: None,
             shades: HashMap::new(),
@@ -770,6 +773,7 @@ impl Plan {
         let callouts = doc.callouts_in(self.id).into_iter();
         let callouts = callouts.map(|(id, part)| Callout::new(doc, Placed::Plan(id), id, part));
         self.callouts = callouts.collect();
+        self.survey = doc.survey_point().map(|s| s.at);
         let marks = doc.annotations(self.id, model).into_iter();
         self.marks = marks.map(|(id, a)| (id, Mark::new(doc, a))).collect();
         // Regions go under whatever else is drawn.
@@ -1474,6 +1478,10 @@ impl Plan {
         for callout in &self.callouts {
             callout.add_to(&mut d, paper);
         }
+        if let Some(at) = self.survey {
+            d.layer = "Survey Point";
+            survey_mark(at, scale).add_to(&mut d, scale, INK);
+        }
         if let Some(crop) = self.crop {
             d = d.cropped(crop.map(paper));
         }
@@ -1627,6 +1635,26 @@ pub enum Mark {
     },
     Note(NoteShape),
     Drawn(Category, Drawn),
+}
+
+/// How large the mark of the survey point is across, in millimetres on paper.
+const SURVEY_MARK: f64 = 6.0;
+
+/// A triangle with a cross through it, where the survey point is.
+pub fn survey_mark(at: Point2, scale: f64) -> Mark {
+    let r = SURVEY_MARK / 2.0 * scale;
+    let corner = |turn: f64| {
+        let a = std::f64::consts::FRAC_PI_2 + turn * std::f64::consts::TAU / 3.0;
+        Point2::new(at.x + r * a.cos(), at.y + r * a.sin())
+    };
+    let triangle = vec![corner(0.0), corner(1.0), corner(2.0), corner(0.0)];
+    let across = vec![Point2::new(at.x - r, at.y), Point2::new(at.x + r, at.y)];
+    let up = vec![Point2::new(at.x, at.y - r), Point2::new(at.x, at.y + r)];
+    let drawn = Drawn {
+        lines: vec![(triangle, false), (across, false), (up, false)],
+        ..Drawn::default()
+    };
+    Mark::Drawn(Category::DetailLines, drawn)
 }
 
 /// Whether part of a detail item is there to hide what is under it, as white
@@ -3397,6 +3425,9 @@ impl canvas::Program<Message> for Canvas<'_> {
                 }
                 for callout in &plan.callouts {
                     callout.draw(frame, view, plan.scale);
+                }
+                if let Some(at) = plan.survey {
+                    survey_mark(at, f64::from(plan.scale)).draw(frame, view, plan.scale, INK);
                 }
             };
             match (self.plan.crop, region) {

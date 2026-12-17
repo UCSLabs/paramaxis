@@ -354,6 +354,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 343. Assistants copy project standards
 344. Assistants draw revision clouds and matchlines
 345. Assistants make guide grids and put them on sheets
+346. The survey point marked on plans
 
 Cloud features are excluded, as in the spec (21).
 
@@ -590,7 +591,7 @@ engineer to look at the results of the structural and energy checks.
   set of numbers for the project, with grid north taken as true north. A plan with true north up
   the sheet is turned on sheets, in print and in PDFs, but not on screen or in the plan's own DWG and DXF, and
   writing turns with it; with true north more than a right angle from up the plan, level writing
-  comes out upside down. The survey point has no mark of its own on plans, coordinates cannot be
+  comes out upside down. The survey point is marked on every plan by a triangle that cannot be picked, moved there or hidden, and the project base point has no mark; coordinates cannot be
   written into a linked file, and nothing turns or mirrors the whole project but selecting it all. Spot slopes read ramps, floors, roofs, the ground and the line of the nosings of straight stairs, in their first storey and only as far up as a plan is cut; not spiral stairs, nor landings. Heights on elevations and sections read the top or the underside
   of a whole thing, a level, a place along an edge, or a place that stays as it is. Elevations and sections have dimensions
   and tags that follow the model, but those dimensions are not locked or spaced equally, go to

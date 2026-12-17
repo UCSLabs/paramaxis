@@ -14081,6 +14081,20 @@ mod tests {
         let says = "E 531234.567  N 180000.000";
         let drawn = words(&ui.0.plans[&view].drawing());
         assert!(drawn.contains(&(says.to_string(), 0.0)), "{drawn:?}");
+        // And it marks where the survey point is, the same size on any scale.
+        let marked = |ui: &Ui| {
+            ui.0.plans[&view]
+                .drawing()
+                .layers()
+                .any(|l| l == "Survey Point")
+        };
+        assert!(marked(&ui));
+        let mark = crate::plan::survey_mark(at, 100.0);
+        let crate::plan::Mark::Drawn(_, drawn) = &mark else {
+            panic!()
+        };
+        let across = &drawn.lines[1].0;
+        assert_eq!((across[0].x, across[1].x), (at.x - 300.0, at.x + 300.0));
         let on_sheet = |ui: &Ui| {
             let viewport = Viewport {
                 view: Placed::Plan(view),
@@ -14107,6 +14121,7 @@ mod tests {
         ui.0.run(Command::Review(review::Page::Coordinates));
         send(&mut ui, M::Forget);
         assert!(ui.0.doc.survey_point().is_none());
+        assert!(!marked(&ui));
         assert_eq!(ui.0.doc.survey().turn, 30.0);
     }
 
