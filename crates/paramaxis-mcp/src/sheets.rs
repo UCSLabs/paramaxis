@@ -32,7 +32,7 @@ const PLACED: Field = (
      Keynotes. A level stands for its floor plan.",
 );
 const SHEET: Field = ("sheet", Id, "");
-const SHEET_FIELDS: [Field; 8] = [
+const SHEET_FIELDS: [Field; 9] = [
     (
         "size",
         Text,
@@ -51,6 +51,12 @@ const SHEET_FIELDS: [Field; 8] = [
         "revisions",
         Numbers,
         "The ids of all the revisions it has, besides those of clouds on its views.",
+    ),
+    (
+        "guide_grid",
+        Text,
+        "One of the project's by name, which shows while working on it and is never printed, \
+         or empty for none.",
     ),
     ("number", Text, "Such as A101. Each sheet has its own."),
     ("name", Text, ""),
@@ -612,7 +618,7 @@ pub const OPERATIONS: &[Operation] = &[
         about: "Adds a drawing sheet. Anything left out is as on the last sheet, and its number \
                 is the next.",
         required: &[("name", Text, "")],
-        optional: SHEET_FIELDS.split_at(7).0,
+        optional: SHEET_FIELDS.split_at(8).0,
     },
     Operation {
         name: "duplicate_sheet",
@@ -628,6 +634,31 @@ pub const OPERATIONS: &[Operation] = &[
                  those as well. \"views\" if left out.",
             ),
             ("name", Text, "The same as the other if left out."),
+        ],
+    },
+    Operation {
+        name: "create_guide_grid",
+        about: "Adds a grid of squares that sheets can show, to line views up in the same place \
+                on each. It is never printed. set_sheet puts it on a sheet.",
+        required: &[
+            ("name", Text, ""),
+            (
+                "spacing",
+                Number,
+                "How far apart its lines are, in mm on paper, from 2 to 1000.",
+            ),
+        ],
+        optional: &[
+            (
+                "from",
+                Point,
+                "Its bottom left corner, in mm from that of the sheet. [0, 0] if left out.",
+            ),
+            (
+                "to",
+                Point,
+                "Its top right corner. That of an A0 sheet if left out.",
+            ),
         ],
     },
     Operation {
@@ -1286,6 +1317,24 @@ fn fill(t: &Document, a: &Args<'_>, sheet: &mut Sheet) -> Result<(), Problem> {
         };
         *sheet = std::mem::take(sheet).framed(t, block);
     }
+    if let Some(wanted) = a.optional("guide_grid")? {
+        let names: Vec<_> = t.project().guides.into_iter().map(|g| g.name).collect();
+        sheet.guide = match wanted.trim() {
+            "" => None,
+            wanted => Some(
+                names
+                    .iter()
+                    .find(|n| n.eq_ignore_ascii_case(wanted))
+                    .cloned()
+                    .ok_or_else(|| {
+                        format!(
+                            "there is no guide grid {wanted:?}. There are: {}",
+                            names.join(", ")
+                        )
+                    })?,
+            ),
+        };
+    }
     if let Some(wanted) = a.optional("size")? {
         let wanted = wanted.trim().to_ascii_lowercase();
         let (name, shape) = match wanted.strip_suffix("upright") {
@@ -1915,6 +1964,23 @@ pub fn run(
             }
             one(copy)
         }
+        "create_guide_grid" => {
+            let low = match a.get("from") {
+                Some(_) => a.point("from")?,
+                None => Point2::new(0.0, 0.0),
+            };
+            let high = match a.get("to") {
+                Some(_) => a.point("to")?,
+                None => Point2::new(1189.0, 841.0),
+            };
+            t.create_guide(paramaxis_core::GuideGrid {
+                name: a.text("name")?.trim().into(),
+                spacing: a.number("spacing")?,
+                low,
+                high,
+            })?;
+            Ok(vec![])
+        }
         "set_sheet" => {
             let id = a.id(t, names, "sheet")?;
             let mut sheet = t.sheet(id)?.clone();
@@ -2124,7 +2190,7 @@ pub fn views(project: &mut Project) -> Outcome {
             "sheet": id.number(), "number": sheet.number, "name": sheet.name,
             "size": doc.sheet_size_name(sheet), "paper": [w, h],
             "date": sheet.date, "drawn_by": sheet.drawn_by, "checked_by": sheet.checked_by,
-            "title_block": sheet.title_block,
+            "title_block": sheet.title_block, "guide_grid": sheet.guide,
             "parameters": own(doc, Listed::Sheet(id)),
             "views": views.collect::<Vec<_>>(),
             "revisions": revisions.collect::<Vec<_>>(),

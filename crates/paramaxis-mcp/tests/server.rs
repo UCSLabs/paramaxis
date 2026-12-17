@@ -1274,6 +1274,36 @@ fn clouds_and_matchlines_are_drawn() {
 }
 
 #[test]
+fn sheets_show_guide_grids() {
+    let mut server = opened();
+    edit(
+        &mut server,
+        json!([
+            {"op": "create_guide_grid", "name": "Columns", "spacing": 50},
+            {"op": "create_sheet", "name": "Plans", "guide_grid": "columns"},
+        ]),
+    )
+    .unwrap();
+    let views = call(&mut server, "list_views", json!({})).unwrap();
+    assert_eq!(views["sheets"][0]["guide_grid"], "Columns");
+    let sheet = views["sheets"][0]["sheet"].clone();
+    let mut wrong = |op: Json| edit(&mut server, json!([op])).unwrap_err();
+    let missing = json!({"op": "set_sheet", "sheet": sheet, "guide_grid": "Rows"});
+    assert!(wrong(missing).contains("Columns"));
+    let tight = json!({"op": "create_guide_grid", "name": "Fine", "spacing": 1});
+    assert!(wrong(tight).contains("2 to 1000"));
+    let twice = json!({"op": "create_guide_grid", "name": "Columns", "spacing": 20});
+    assert!(!wrong(twice).is_empty());
+    edit(
+        &mut server,
+        json!([{"op": "set_sheet", "sheet": sheet, "guide_grid": ""}]),
+    )
+    .unwrap();
+    let views = call(&mut server, "list_views", json!({})).unwrap();
+    assert_eq!(views["sheets"][0]["guide_grid"], Json::Null);
+}
+
+#[test]
 fn standards_come_from_other_projects() {
     let folder = std::env::temp_dir().join(format!("paramaxis-standards-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
