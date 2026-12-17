@@ -409,6 +409,24 @@ pub struct Schedule {
     pub values: std::collections::BTreeMap<crate::ParameterId, crate::Value>,
 }
 
+impl Document {
+    /// Whether lists of views or sheets have a parameter.
+    fn lists_have(parameter: BuiltIn) -> bool {
+        let both = [Category::Views, Category::Sheets];
+        both.iter()
+            .any(|c| Self::instance_built_ins(*c).contains(&parameter))
+    }
+}
+
+/// What a schedule of views or sheets lists, rather than elements.
+pub(crate) fn lists(category: Category) -> Option<crate::browse::Shelf> {
+    match category {
+        Category::Views => Some(crate::browse::Shelf::Views),
+        Category::Sheets => Some(crate::browse::Shelf::Sheets),
+        _ => None,
+    }
+}
+
 fn complete() -> PhaseFilter {
     PhaseFilter::ShowComplete
 }
@@ -591,12 +609,49 @@ impl Schedule {
                 (Column::Parameter(B::Area.into()), "Area", true),
                 (Column::Parameter(B::Volume.into()), "Volume", true),
             ],
+            Category::Sheets => vec![
+                (
+                    Column::Parameter(B::SheetNumber.into()),
+                    "Sheet Number",
+                    false,
+                ),
+                (Column::Parameter(B::SheetName.into()), "Sheet Name", false),
+                (Column::Parameter(B::SheetIssueDate.into()), "Date", false),
+            ],
+            Category::Views => vec![
+                (Column::Parameter(B::ViewName.into()), "View Name", false),
+                (Column::Parameter(B::ViewType.into()), "View Type", false),
+                (Column::Parameter(B::ViewScale.into()), "Scale", false),
+                (
+                    Column::Parameter(B::SheetNumber.into()),
+                    "Sheet Number",
+                    false,
+                ),
+                (Column::Parameter(B::SheetName.into()), "Sheet Name", false),
+            ],
             _ => vec![
                 (Column::Type, "Type", false),
                 (Column::Count, "Count", false),
             ],
         };
         let singular = category.name().strip_suffix('s').unwrap_or(category.name());
+        let name = match category {
+            Category::Sheets => "Sheet List".into(),
+            Category::Views => "View List".into(),
+            _ => format!("{singular} Schedule"),
+        };
+        let first = |b: BuiltIn| ScheduleSort {
+            column: Column::Parameter(b.into()),
+            descending: false,
+            header: false,
+            footer: false,
+            blank: false,
+        };
+        let sorting = match category {
+            Category::Sheets => vec![first(B::SheetNumber)],
+            Category::Views => vec![first(B::ViewType), first(B::ViewName)],
+            _ => vec![],
+        };
         let fields = columns
             .iter()
             .map(|(column, heading, total)| ScheduleField {
@@ -604,11 +659,11 @@ impl Schedule {
                 ..ScheduleField::new(*column, *heading)
             });
         Self {
-            name: format!("{singular} Schedule"),
+            name,
             category,
             fields: fields.collect(),
             filters: vec![],
-            sorting: vec![],
+            sorting,
             itemize: true,
             grand_total: false,
             calculations: vec![],
@@ -785,6 +840,10 @@ impl Document {
             (Column::Type, "Type".to_string(), DataType::Text),
             (Column::Count, "Count".to_string(), DataType::Integer),
         ];
+        // Views and sheets have no families.
+        if lists(category).is_some() {
+            columns.drain(..2);
+        }
         let built_in = Self::built_ins_of(category);
         columns.extend(built_in.map(|b| {
             let column = Column::Parameter(b.into());
@@ -1077,6 +1136,11 @@ impl Document {
             Column::Calculated(_) => None,
             Column::Family => name(self.family_of(id).ok()?),
             Column::Type => name(self.type_of(id).ok()?),
+            Column::Parameter(ParameterId::BuiltIn(b))
+                if self.listed_as(id).is_some() && Self::lists_have(b) =>
+            {
+                self.listed_value(id, b).map(Value::Text)
+            }
             Column::Parameter(parameter) => {
                 let target = match self.scope_of(parameter).ok()? {
                     ParameterScope::Type => self.type_of(id).ok()?,
@@ -1143,6 +1207,32 @@ impl Document {
     ) -> Result<Vec<ScheduleRow>> {
         let schedule = self.schedule(id)?;
         let derived = Derived::new(self, Some(model), false);
+        let candidates = match lists(schedule.category) {
+            Some(shelf) => {
+                let all = self.listable(shelf).into_iter();
+                all.filter(|id| only.is_none_or(|only| only.contains(id)))
+                    .collect()
+            }
+            None => self.instances_listed(schedule, model, only),
+        };
+        let calculations = self.calculations(schedule);
+        let passes = |id: &ElementId| {
+            schedule.filters.iter().all(|f| {
+                let value = self.value_for(*id, f.column, &calculations, &derived);
+                f.test.passes(self.named(value).as_ref(), &f.value)
+            })
+        };
+        let elements: Vec<_> = candidates.into_iter().filter(passes).collect();
+        self.rows_of(schedule, calculations, elements, &derived)
+    }
+
+    /// The elements of a schedule's category there are in the model.
+    fn instances_listed(
+        &self,
+        schedule: &Schedule,
+        model: &BuildingModel,
+        only: Option<&BTreeSet<ElementId>>,
+    ) -> Vec<ElementId> {
         let types: HashSet<_> = self.types_in(schedule.category).into_iter().collect();
         let instances = self.instances().filter(|(_, i)| types.contains(&i.type_id));
         let instances = instances.filter(|(id, i)| model.includes_instance(self, *id, i));
@@ -1163,15 +1253,18 @@ impl Document {
             shown.map(|(id, _)| id).collect()
         });
         let instances = instances.filter(|(id, _)| parts.as_ref().is_none_or(|p| p.contains(id)));
-        let mut calculations = self.calculations(schedule);
-        let passes = |id: &ElementId| {
-            schedule.filters.iter().all(|f| {
-                let value = self.value_for(*id, f.column, &calculations, &derived);
-                f.test.passes(self.named(value).as_ref(), &f.value)
-            })
-        };
-        let elements: Vec<_> = instances.map(|(id, _)| id).filter(passes).collect();
-        self.share_out(schedule, &mut calculations, &elements, &derived);
+        instances.map(|(id, _)| id).collect()
+    }
+
+    /// Rows of what passes a schedule's filters, sorted and grouped.
+    fn rows_of(
+        &self,
+        schedule: &Schedule,
+        mut calculations: Worked,
+        elements: Vec<ElementId>,
+        derived: &Derived<'_>,
+    ) -> Result<Vec<ScheduleRow>> {
+        self.share_out(schedule, &mut calculations, &elements, derived);
 
         // Values to sort by are worked out once each, not at every comparison.
         let mut rows: Vec<(Vec<Option<Value>>, ElementId)> = elements
@@ -1179,7 +1272,7 @@ impl Document {
             .map(|id| {
                 let keys = schedule.sorting.iter();
                 let keys =
-                    keys.map(|s| self.named(self.value_for(id, s.column, &calculations, &derived)));
+                    keys.map(|s| self.named(self.value_for(id, s.column, &calculations, derived)));
                 (keys.collect(), id)
             })
             .collect();
@@ -1202,7 +1295,7 @@ impl Document {
         });
 
         let mut out = vec![];
-        self.group_rows((schedule, &calculations), &rows, 0, &derived, &mut out);
+        self.group_rows((schedule, &calculations), &rows, 0, derived, &mut out);
         // One is between things, not after them all.
         if !schedule.grand_total && out.last() == Some(&ScheduleRow::Blank) {
             out.pop();
@@ -1213,7 +1306,7 @@ impl Document {
                 (schedule, &calculations),
                 "Grand total".into(),
                 &all,
-                &derived,
+                derived,
             ));
         }
         Ok(out)

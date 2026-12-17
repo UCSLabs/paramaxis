@@ -333,6 +333,59 @@ impl Document {
         }
     }
 
+    /// The view or sheet that has an element of its own, as the browser lists it.
+    pub(crate) fn listed_as(&self, id: ElementId) -> Option<Listed> {
+        Some(match self.record(id).ok()? {
+            crate::model::Record::Sheet(_) => Listed::Sheet(id),
+            crate::model::Record::View(_) => Listed::Plan(id),
+            crate::model::Record::Upright(u) if u.name.is_some() => {
+                Listed::Upright(Some(Side::Model(id)))
+            }
+            _ if self.sections().contains(&id) => Listed::Upright(Some(Side::Section(id))),
+            _ => return None,
+        })
+    }
+
+    /// The views and sheets with elements of their own, that lists can have.
+    pub(crate) fn listable(&self, shelf: Shelf) -> Vec<ElementId> {
+        let ids = self.listed(shelf).into_iter().filter_map(|l| match l {
+            Listed::Plan(id) | Listed::Sheet(id) => Some(id),
+            Listed::Upright(Some(Side::Section(id) | Side::Model(id))) => Some(id),
+            _ => None,
+        });
+        ids.collect()
+    }
+
+    /// What a view or sheet says for one of the parameters of a list of them.
+    pub(crate) fn listed_value(&self, id: ElementId, parameter: crate::BuiltIn) -> Option<String> {
+        use crate::BuiltIn as B;
+        let of = self.listed_as(id)?;
+        let sheet = matches!(of, Listed::Sheet(_));
+        let fact = match parameter {
+            B::SheetNumber if sheet => Fact::Number,
+            B::SheetName if sheet => Fact::Name,
+            B::SheetNumber => Fact::Sheet,
+            B::SheetName => {
+                let number = self.known(of, Fact::Sheet)?;
+                let mut sheets = self.sheets().into_iter().filter_map(|s| self.sheet(s).ok());
+                return sheets.find(|s| s.number == number).map(|s| s.name.clone());
+            }
+            B::SheetSize => Fact::Paper,
+            B::DrawnBy => Fact::DrawnBy,
+            B::CheckedBy => Fact::CheckedBy,
+            B::SheetIssueDate => Fact::Date,
+            B::ViewName => Fact::Name,
+            B::ViewType => Fact::Kind,
+            B::AssociatedLevel => Fact::Level,
+            B::ViewScale => Fact::Scale,
+            B::ViewDetail => Fact::Detail,
+            B::ViewPhase => Fact::Phase,
+            B::ViewTemplate => Fact::Template,
+            _ => return None,
+        };
+        self.known(of, fact)
+    }
+
     /// What is said about something listed, or nothing if it has no such thing.
     pub fn fact(&self, of: Listed, fact: Fact) -> String {
         self.known(of, fact).unwrap_or_default()

@@ -1852,10 +1852,29 @@ impl Document {
     }
 
     /// Built-in parameters of the elements in a category.
-    fn instance_built_ins(category: Category) -> &'static [BuiltIn] {
+    pub(crate) fn instance_built_ins(category: Category) -> &'static [BuiltIn] {
         use BuiltIn::*;
         match category {
             Category::Levels => &[Elevation, Name],
+            Category::Sheets => &[
+                SheetNumber,
+                SheetName,
+                SheetSize,
+                DrawnBy,
+                CheckedBy,
+                SheetIssueDate,
+            ],
+            Category::Views => &[
+                ViewName,
+                ViewType,
+                AssociatedLevel,
+                ViewScale,
+                ViewDetail,
+                ViewPhase,
+                ViewTemplate,
+                SheetNumber,
+                SheetName,
+            ],
             Category::Grids | Category::ReferencePlanes => &[Name],
             Category::Sections => &[Name, FarClip],
             Category::RoomSeparation | Category::AreaBoundaries => &[],
@@ -2243,6 +2262,7 @@ impl Document {
                 Keynote,
             ],
             Category::Rebar => &[Diameter, TypeMark, TypeComments, Keynote],
+            Category::Sheets | Category::Views => &[],
             Category::ModelText => &[
                 TextHeight,
                 TextBold,
@@ -2489,6 +2509,9 @@ impl Document {
                 },
                 Shape::Component(_) => Self::instance_built_ins(Category::GenericModels),
             },
+            Record::Sheet(_) => Self::instance_built_ins(Category::Sheets),
+            Record::View(_) => Self::instance_built_ins(Category::Views),
+            Record::Upright(u) if u.name.is_some() => Self::instance_built_ins(Category::Views),
             _ => return Err(wrong_kind(target, "type or instance")),
         })
     }
@@ -2504,6 +2527,13 @@ impl Document {
         Ok(match parameter {
             Quantity | TotalLength | Weight | Slope | Velocity | WalkingTime => true,
             Excavation | GrossFloorArea => true,
+            // What a sheet says of itself, and what a view is called.
+            SheetNumber | SheetName | DrawnBy | CheckedBy | SheetIssueDate => {
+                self.sheet(target).is_err()
+            }
+            ViewName => false,
+            SheetSize | ViewType | AssociatedLevel | ViewScale | ViewDetail | ViewPhase
+            | ViewTemplate => true,
             Length | Area | Volume | Perimeter | RiserCount | RiserHeight => true,
             PartMaterial | PartThickness | PartOf | WorkPlane => true,
             // Its style says.
@@ -2582,6 +2612,22 @@ impl Document {
             return Ok(value);
         }
         Ok(match parameter {
+            B::SheetNumber
+            | B::SheetName
+            | B::SheetSize
+            | B::DrawnBy
+            | B::CheckedBy
+            | B::SheetIssueDate
+            | B::ViewName
+            | B::ViewType
+            | B::AssociatedLevel
+            | B::ViewScale
+            | B::ViewDetail
+            | B::ViewPhase
+            | B::ViewTemplate => {
+                let said = self.listed_value(target, parameter).unwrap_or_default();
+                Value::Text(said)
+            }
             B::Mark | B::Comments | B::Department | B::Occupancy => {
                 text_value(&self.instance(target)?.values, parameter)
             }

@@ -275,7 +275,11 @@ struct Scheduled(Category);
 
 impl fmt::Display for Scheduled {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.0.name())
+        f.write_str(match self.0 {
+            Category::Sheets => "Sheet List",
+            Category::Views => "View List",
+            other => other.name(),
+        })
     }
 }
 
@@ -287,7 +291,9 @@ fn scheduled() -> Vec<Scheduled> {
     });
     let mut categories: Vec<_> = categories.copied().map(Scheduled).collect();
     categories.sort_by_key(|c| c.0.name());
-    categories
+    // Lists of the drawings themselves come first.
+    let lists = [Category::Sheets, Category::Views].map(Scheduled);
+    lists.into_iter().chain(categories).collect()
 }
 
 /// Where in a name what is searched for is, whatever its case.

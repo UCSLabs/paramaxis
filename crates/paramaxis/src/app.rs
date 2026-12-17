@@ -10923,6 +10923,50 @@ mod tests {
     }
 
     #[test]
+    fn sheets_and_views_are_listed_and_renumbered() {
+        let mut ui = Ui::new();
+        for _ in 0..2 {
+            let _ = ui.0.update(Message::Browser(browser::Message::NewSheet));
+        }
+        ui.named(key::Named::Escape);
+        let _ = ui.0.update(Message::Browser(browser::Message::NewSchedule(
+            Category::Sheets,
+        )));
+        let id = *ui.0.doc.schedules().last().unwrap();
+        assert_eq!(ui.0.doc.name(id), Ok("Sheet List"));
+        let model = paramaxis_core::BuildingModel::at(&ui.0.doc, None);
+        let rows = ui.0.doc.schedule_rows(id, &model).unwrap();
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        // The list shows each sheet's number, and one is renumbered there.
+        let sheets = ui.0.doc.sheets();
+        let numbers: Vec<_> = sheets
+            .iter()
+            .map(|s| ui.0.doc.sheet(*s).unwrap().number.clone())
+            .collect();
+        ui.centre_of("Sheet Number");
+        ui.centre_of(&numbers[0]);
+        let _ = ui.0.update(Message::Schedule(
+            id,
+            schedule::Message::Typed(1, 0, "Z900".into()),
+        ));
+        let _ =
+            ui.0.update(Message::Schedule(id, schedule::Message::Submitted));
+        let renumbered = sheets
+            .iter()
+            .filter(|s| ui.0.doc.sheet(**s).unwrap().number == "Z900");
+        assert_eq!(renumbered.count(), 1, "{}", ui.0.status());
+        ui.centre_of("Z900");
+        // And the views, offered first among new schedules.
+        let _ = ui.0.update(Message::Browser(browser::Message::NewSchedule(
+            Category::Views,
+        )));
+        let views = *ui.0.doc.schedules().last().unwrap();
+        assert_eq!(ui.0.doc.name(views), Ok("View List"));
+        let rows = ui.0.doc.schedule_rows(views, &model).unwrap();
+        assert!(rows.len() >= 2, "{rows:?}");
+    }
+
+    #[test]
     fn schedules_are_made_set_up_and_edited() {
         let mut ui = Ui::new();
         let _ = ui.0.update(Message::Browser(browser::Message::NewSchedule(

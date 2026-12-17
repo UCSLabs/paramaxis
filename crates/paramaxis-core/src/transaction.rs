@@ -1707,6 +1707,26 @@ impl<'a> Transaction<'a> {
     /// has checked that it applies, is writable and has the right type.
     fn set_built_in(&mut self, target: ElementId, b: BuiltIn, value: Value) -> Result<()> {
         use BuiltIn as B;
+        if let (Ok(sheet), Value::Text(text)) = (self.sheet(target), &value) {
+            let mut sheet = sheet.clone();
+            let text = text.to_string();
+            match b {
+                B::SheetNumber => sheet.number = text,
+                B::SheetName => sheet.name = text,
+                B::DrawnBy => sheet.drawn_by = text,
+                B::CheckedBy => sheet.checked_by = text,
+                B::SheetIssueDate => sheet.date = text,
+                _ => {
+                    return Err(Error::ReadOnly {
+                        parameter: b.name().into(),
+                    });
+                }
+            }
+            return self.set_sheet(target, sheet);
+        }
+        if let (B::ViewName, Value::Text(text)) = (b, &value) {
+            return self.rename(target, text);
+        }
         if self.structural(target).is_ok() && self.set_structural_value(target, b, &value)? {
             return Ok(());
         }

@@ -333,6 +333,19 @@ built_ins! {
     TypeMark, "Type Mark", Text, IdentityData, Type;
     TypeComments, "Type Comments", Text, IdentityData, Type;
     Keynote, "Keynote", Text, IdentityData, Type;
+    SheetNumber, "Sheet Number", Text, IdentityData, Instance;
+    SheetName, "Sheet Name", Text, IdentityData, Instance;
+    SheetSize, "Sheet Size", Text, Other, Instance;
+    DrawnBy, "Drawn By", Text, IdentityData, Instance;
+    CheckedBy, "Checked By", Text, IdentityData, Instance;
+    SheetIssueDate, "Sheet Issue Date", Text, IdentityData, Instance;
+    ViewName, "View Name", Text, IdentityData, Instance;
+    ViewType, "View Type", Text, IdentityData, Instance;
+    AssociatedLevel, "Associated Level", Text, IdentityData, Instance;
+    ViewScale, "View Scale", Text, Graphics, Instance;
+    ViewDetail, "Detail Level", Text, Graphics, Instance;
+    ViewPhase, "Phase", Text, Phasing, Instance;
+    ViewTemplate, "View Template", Text, IdentityData, Instance;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

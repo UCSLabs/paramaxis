@@ -563,25 +563,14 @@ pub fn palette<'a>(
                 .size(10)
                 .style(text::secondary),
         );
-    rows = heading(rows, "Phase");
-    let phases = named_phases(doc);
-    let phase = schedule.phase.or_else(|| doc.phases().last().copied());
-    let phase = phases.iter().find(|p| Some(p.0) == phase).cloned();
-    let filters = crate::properties::phase_filters(doc);
-    let pick = |name: &'static str, list: Element<'a, Message>| {
-        let name = text(name).size(TEXT_SIZE).width(50);
-        row![name, list].spacing(4).align_y(Center)
-    };
-    let phase = pick_list(phases, phase, |p| Message::Change(Change::Phase(p.0)));
-    let current = crate::properties::FilterChoice::of(doc, schedule.phase_filter);
-    let filter = pick_list(filters, Some(current), |f| {
-        Message::Change(Change::PhaseFilter(f.0))
-    });
-    let phase = phase.text_size(TEXT_SIZE).padding([2, 6]).width(Fill);
-    let filter = filter.text_size(TEXT_SIZE).padding([2, 6]).width(Fill);
-    rows = rows
-        .push(pick("Phase", phase.into()))
-        .push(pick("Filter", filter.into()));
+    // Views and sheets are not built in phases.
+    let listing = matches!(
+        schedule.category,
+        paramaxis_core::Category::Sheets | paramaxis_core::Category::Views
+    );
+    if !listing {
+        rows = phase_rows(doc, schedule, rows);
+    }
     rows = heading(rows, "Filters");
     rows = rows.push(rules(doc, schedule, texts));
     rows = rows.push(check(
@@ -763,6 +752,33 @@ fn adds_up(kind: DataType) -> bool {
             | DataType::Currency
             | DataType::Angle
     )
+}
+
+/// Which phase a schedule lists things in, and which of them.
+fn phase_rows<'a>(
+    doc: &'a Document,
+    schedule: &'a Schedule,
+    rows: Rows<'a, Message>,
+) -> Rows<'a, Message> {
+    let rows = heading(rows, "Phase");
+    let phases = named_phases(doc);
+
+    let phase = schedule.phase.or_else(|| doc.phases().last().copied());
+    let phase = phases.iter().find(|p| Some(p.0) == phase).cloned();
+    let filters = crate::properties::phase_filters(doc);
+    let pick = |name: &'static str, list: Element<'a, Message>| {
+        let name = text(name).size(TEXT_SIZE).width(50);
+        row![name, list].spacing(4).align_y(Center)
+    };
+    let phase = pick_list(phases, phase, |p| Message::Change(Change::Phase(p.0)));
+    let current = crate::properties::FilterChoice::of(doc, schedule.phase_filter);
+    let filter = pick_list(filters, Some(current), |f| {
+        Message::Change(Change::PhaseFilter(f.0))
+    });
+    let phase = phase.text_size(TEXT_SIZE).padding([2, 6]).width(Fill);
+    let filter = filter.text_size(TEXT_SIZE).padding([2, 6]).width(Fill);
+    rows.push(pick("Phase", phase.into()))
+        .push(pick("Filter", filter.into()))
 }
 
 fn heading<'a>(rows: Rows<'a, Message>, title: &'a str) -> Rows<'a, Message> {
