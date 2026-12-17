@@ -12290,6 +12290,14 @@ mod tests {
         let shapes = ui.0.model.walls().values();
         let placed = shapes.flat_map(|s| s.openings()).count();
         assert_eq!(placed, 1, "{}", ui.0.status());
+        // And so do plain openings, from one side to the other.
+        ui.named(key::Named::Escape);
+        ui.act(|s| drop(s.click("Opening").unwrap()));
+        ui.click(Point::new(b.x - 40.0, b.y));
+        ui.click(Point::new(b.x - 90.0, b.y));
+        let made: Vec<_> = ui.0.doc.types_in(Category::WallOpenings);
+        let made = ui.0.doc.instances_of(made[0]);
+        assert_eq!(made.len(), 1, "{}", ui.0.status());
     }
 
     #[test]

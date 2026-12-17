@@ -348,6 +348,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 337. Pins in elevations and sections
 338. Curtain walls with bare edges
 339. Doors and windows in walls shown as parts
+340. Openings in walls shown as parts
 
 Cloud features are excluded, as in the spec (21).
 
@@ -715,7 +716,7 @@ engineer to look at the results of the structural and energy checks.
   panels, and no shape handles. Curtain walls, walls that lean, beams and columns cannot be
   made into parts. Views show either parts or the whole, not both, by whether the Parts
   category is hidden. Changing the number of layers in a type puts its elements back to whole
-  until parts are created again. Doors and windows go in a wall shown as parts, but plain openings in walls do not. IFC and
+  until parts are created again. Doors, windows and openings go in a wall shown as parts, which the parts follow. IFC and
   other exports have the whole elements. In 3D all layers of a wall are one colour.
 - Strength checks are to the Eurocodes with UK factors, for early sizing. They have been
   worked separately for a few cases, but not held against published tables or other software.

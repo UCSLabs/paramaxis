@@ -228,9 +228,9 @@ impl HoleTool {
         pointer: Pointer,
     ) {
         if let Some((host, _)) = self.from
-            && let Some(wall) = walls.iter().find(|w| w.id == host)
+            && let Some(wall) = whole_of(doc, walls, host)
         {
-            self.to = place_along(wall, pointer);
+            self.to = place_along(&wall, pointer);
         }
         self.refresh(doc, level);
     }
@@ -275,8 +275,9 @@ impl HoleTool {
     ) -> Result<Option<ElementId>> {
         if self.from.is_none() {
             let host = pick_wall(walls, pointer.at, pointer.reach * 1.5);
-            if let Some(wall) = walls.iter().find(|w| Some(w.id) == host) {
-                self.to = place_along(wall, pointer);
+            let wall = walls.iter().find(|w| Some(w.id) == host);
+            if let Some(wall) = wall.and_then(|w| as_whole(doc, w)) {
+                self.to = place_along(&wall, pointer);
                 self.from = Some((wall.id, self.to));
             }
             return Ok(None);
@@ -360,4 +361,11 @@ fn as_whole(doc: &Document, drawn: &PlanWall) -> Option<PlanWall> {
         faces: [g.exterior_face, g.interior_face],
         ..drawn.clone()
     })
+}
+
+/// A wall as a whole, whether it is drawn as itself or as its parts.
+fn whole_of(doc: &Document, walls: &[PlanWall], id: ElementId) -> Option<PlanWall> {
+    let drawn = walls.iter().find(|w| w.id == id);
+    let drawn = drawn.or_else(|| walls.iter().find(|w| doc.host_of_part(w.id) == Ok(id)));
+    as_whole(doc, drawn?)
 }
