@@ -124,6 +124,7 @@ fn hint<'a, M: 'a>(
     keys: &str,
     below: bool,
 ) -> Element<'a, M> {
+    let more = crate::button_help::says(&label);
     let said = match keys {
         "" => label,
         keys => format!("{label} ({keys})"),
@@ -132,9 +133,15 @@ fn hint<'a, M: 'a>(
         true => tooltip::Position::Bottom,
         false => tooltip::Position::Top,
     };
-    let card = container(text(said).size(12))
-        .padding([5, 9])
-        .style(container::bordered_box);
+    let more = more.map(|m| text(m).size(11).style(text::secondary));
+    let card = container(
+        column![text(said).size(12)]
+            .push(more)
+            .spacing(2)
+            .max_width(280),
+    )
+    .padding([5, 9])
+    .style(container::bordered_box);
     tooltip(content, card, side)
         .gap(4)
         .delay(std::time::Duration::from_millis(450))

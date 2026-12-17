@@ -11,6 +11,7 @@ mod box_size;
 mod bring;
 mod browser;
 mod browsing;
+mod button_help;
 mod cad_setups;
 mod callouts;
 mod carrying;

@@ -318,6 +318,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 307. Model text made of one of the project's materials
 308. Railing types made of one of the project's materials
 309. Frames of curtain walls made of one of the project's materials
+310. Tooltips of buttons say what they do
 
 Cloud features are excluded, as in the spec (21).
 
@@ -392,7 +393,7 @@ engineer to look at the results of the structural and energy checks.
   sheets' own are only typed for one at a time; the View List leaves out the four elevations and the usual 3D view. Title blocks say those of
   sheets only where a CAD file has their names in braces. Most dialogs
   make their changes at once, without Cancel. Help is a paragraph on each subject, with no pictures,
-  and has none for single buttons. Our names for commands are mostly the spec's own.
+  and single buttons have a sentence each in their tooltips, for about 115 of them. Our names for commands are mostly the spec's own.
 - The realistic style draws fifteen kinds of surface worked out from their colour, each at one size,
   with no pictures of one's own, relief or lamps. Its sky does not change with the sun, and things
   are not reflected in each other. Both ends and the top of a wall look like its outside. Doors, windows,
