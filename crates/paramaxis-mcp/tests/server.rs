@@ -1617,3 +1617,36 @@ fn ground_has_areas_and_labelled_contours() {
     let nowhere = json!([{"op": "label_contours", "ground": "L1", "from": [0, 0], "to": [1, 0]}]);
     assert!(edit(&mut server, nowhere).is_err());
 }
+
+#[test]
+fn schedules_have_lettering_and_rows_of_their_own() {
+    let mut server = opened();
+    let made = edit(
+        &mut server,
+        json!([
+            {"op": "create_schedule", "category": "Walls", "name": "Walls to build", "as": "list"},
+            {"op": "set_schedule_look", "schedule": "$list", "row_height": 8, "heading_row_height": 12,
+             "heading_size": 3, "heading_lettering": "bold", "title_lettering": "bold italic underline",
+             "stripes": true},
+        ]),
+    )
+    .unwrap();
+    assert_eq!(made["results"].as_array().unwrap().len(), 2, "{made}");
+    let back = json!([{"op": "set_schedule_look", "schedule": "$list", "heading_row_height": 0,
+                       "text_lettering": "plain"}]);
+    assert!(
+        edit(&mut server, back).is_err(),
+        "names last only for one edit"
+    );
+    for wrong in [
+        json!({"title_lettering": "shouty"}),
+        json!({"row_height": 900}),
+    ] {
+        let mut op = json!({"op": "set_schedule_look", "schedule": "Walls to build"});
+        op.as_object_mut()
+            .unwrap()
+            .extend(wrong.as_object().unwrap().clone());
+        let said = edit(&mut server, json!([op])).unwrap_err();
+        assert!(said.contains("lettering") || said.contains("row"), "{said}");
+    }
+}

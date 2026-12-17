@@ -11809,7 +11809,7 @@ mod tests {
         ui.0.set_column_width(id, 2, Some(20.0));
 
         // On paper too, with what is too long on more lines.
-        let texts = |ui: &mut Ui| -> Vec<String> {
+        let items = |ui: &mut Ui| -> Vec<crate::drawing::Item> {
             let mut sheet = None;
             ui.0.change("Sheet", |t| {
                 let viewport = Viewport {
@@ -11829,8 +11829,10 @@ mod tests {
             let app = &ui.0;
             let sheet = sheet.unwrap();
             let drawn = crate::sheet::on_paper(&app.doc, &app.model, &app.view.scene, sheet);
-            let items = drawn.1.items.into_iter();
-            let text = items.filter_map(|i| match i {
+            drawn.1.items
+        };
+        let texts = |ui: &mut Ui| -> Vec<String> {
+            let text = items(ui).into_iter().filter_map(|i| match i {
                 crate::drawing::Item::Text { text, .. } => Some(text),
                 _ => None,
             });
@@ -11870,6 +11872,56 @@ mod tests {
         }
         option(&mut ui, M::Submitted);
         assert_eq!(look(&ui), Default::default());
+        // Each part has lettering of its own, and headings rows of their own.
+        let height_of = |items: &[crate::drawing::Item], word: &str| {
+            let found = items.iter().find_map(|i| match i {
+                crate::drawing::Item::Text { text, look, at, .. } if text == word => {
+                    Some((*look, *at))
+                }
+                _ => None,
+            });
+            found.unwrap()
+        };
+        let before = items(&mut ui);
+        let name = ui.0.doc.schedule(id).unwrap().name.clone();
+        let (plain, type_at) = height_of(&before, "Type");
+        let below = type_at.y - height_of(&before, &name).1.y;
+        assert!(!plain.bold);
+        option(&mut ui, M::Typed(Slot::Size(Size::HeadingRow), "20".into()));
+        option(&mut ui, M::Submitted);
+        assert_eq!(look(&ui).heading_row, Some(20.0));
+        let mut bold = look(&ui);
+        bold.headings_look.bold = true;
+        bold.title_look.underline = true;
+        bold.text_look.italic = true;
+        option(&mut ui, M::Change(Change::Look(bold)));
+        let after = items(&mut ui);
+        let (heading, at) = height_of(&after, "Type");
+        assert!(heading.bold && !heading.italic);
+        let (title, title_at) = height_of(&after, &name);
+        let now = at.y - title_at.y;
+        assert!(now < below - 1.0, "lower in a taller row: {now} {below}");
+        assert!(title.underline);
+        let under = after.iter().any(|i| match i {
+            crate::drawing::Item::Line { points, .. } => {
+                points.len() == 2
+                    && (points[0].y - points[1].y).abs() < 1e-9
+                    && points[0].y < title_at.y
+                    && points[0].y > title_at.y - 5.0
+                    && (points[0].x - title_at.x).abs() < 1e-6
+            }
+            _ => false,
+        });
+        assert!(under, "the title is underlined");
+        let rows = after
+            .iter()
+            .filter(|i| matches!(i, crate::drawing::Item::Text { look, .. } if look.italic));
+        assert!(rows.count() > 1);
+        let mut wrong = look(&ui);
+        wrong.text_look.capitals = true;
+        option(&mut ui, M::Change(Change::Look(wrong)));
+        assert!(!look(&ui).text_look.capitals, "{}", ui.0.status());
+        option(&mut ui, M::Change(Change::Look(Default::default())));
         option(&mut ui, M::Change(Change::Hidden(2, true)));
         assert!(!texts(&mut ui).iter().any(|t| t == "Type"));
         let csv = schedule::delimited(&ui.0.doc, &ui.0.model, id).unwrap();

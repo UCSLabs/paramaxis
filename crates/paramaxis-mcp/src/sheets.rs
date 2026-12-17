@@ -505,6 +505,31 @@ pub const OPERATIONS: &[Operation] = &[
         ],
     },
     Operation {
+        name: "set_schedule_look",
+        about: "Changes how a schedule looks on sheets. Sizes are in mm on paper; a size of 0 \
+                goes back to the usual. Lettering is any of bold, italic and underline, such \
+                as \"bold italic\", or \"plain\".",
+        required: &[("schedule", Anything, "Its number, or its name.")],
+        optional: &[
+            ("title", Flag, "Whether its name is above it."),
+            ("headings", Flag, ""),
+            ("stripes", Flag, "Every other row on grey."),
+            ("lines", Flag, "Lines between rows and columns."),
+            ("row_height", Number, "The least that a row is."),
+            (
+                "heading_row_height",
+                Number,
+                "The same for headings, if not as for rows.",
+            ),
+            ("title_size", Number, "How tall capitals are."),
+            ("heading_size", Number, ""),
+            ("text_size", Number, ""),
+            ("title_lettering", Text, ""),
+            ("heading_lettering", Text, ""),
+            ("text_lettering", Text, ""),
+        ],
+    },
+    Operation {
         name: "create_revision",
         about: "Adds a revision to the project's list. Its id here is what sheets take; what it \
                 is called, such as P01, follows from its numbering and place in the list.",
@@ -1591,6 +1616,74 @@ pub fn run(
             };
             add_calculated(t, &mut schedule, a)?;
             one(t.create_schedule(schedule)?)
+        }
+        "set_schedule_look" => {
+            let named = a.get("schedule").and_then(|v| v.as_str());
+            let named = named.filter(|n| !n.starts_with('$') && n.parse::<u64>().is_err());
+            let id = match named {
+                Some(name) => {
+                    let mut all = t.schedules().into_iter();
+                    let is_it = |id: &ElementId| {
+                        t.schedule(*id)
+                            .is_ok_and(|s| s.name.eq_ignore_ascii_case(name.trim()))
+                    };
+                    all.find(is_it)
+                        .ok_or_else(|| format!("there is no schedule called {name:?}"))?
+                }
+                None => a.id(t, names, "schedule")?,
+            };
+            let mut schedule = t.schedule(id)?.clone();
+            let look = &mut schedule.look;
+            let flag = |key| a.get(key).map(|_| a.flag(key)).transpose();
+            if let Some(on) = flag("title")? {
+                look.no_title = !on;
+            }
+            if let Some(on) = flag("headings")? {
+                look.no_headings = !on;
+            }
+            if let Some(on) = flag("stripes")? {
+                look.stripes = on;
+            }
+            if let Some(on) = flag("lines")? {
+                look.no_lines = !on;
+            }
+            for (key, size) in [
+                ("row_height", &mut look.row),
+                ("heading_row_height", &mut look.heading_row),
+                ("title_size", &mut look.title),
+                ("heading_size", &mut look.headings),
+                ("text_size", &mut look.text),
+            ] {
+                if a.get(key).is_some() {
+                    let said = a.number(key)?;
+                    *size = (said != 0.0).then_some(said);
+                }
+            }
+            for (key, lettering) in [
+                ("title_lettering", &mut look.title_look),
+                ("heading_lettering", &mut look.headings_look),
+                ("text_lettering", &mut look.text_look),
+            ] {
+                if let Some(said) = a.optional(key)? {
+                    *lettering = paramaxis_core::Lettering::default();
+                    for word in said.split([' ', ',']).filter(|w| !w.is_empty()) {
+                        match word.to_lowercase().as_str() {
+                            "bold" => lettering.bold = true,
+                            "italic" => lettering.italic = true,
+                            "underline" | "underlined" => lettering.underline = true,
+                            "plain" => {}
+                            other => {
+                                return Err(format!(
+                                    "lettering can be bold, italic, underline or plain, not {other:?}"
+                                )
+                                .into());
+                            }
+                        }
+                    }
+                }
+            }
+            t.set_schedule(id, schedule)?;
+            Ok(vec![])
         }
         "create_revision" => {
             let mut all = t.revisions();

@@ -219,6 +219,21 @@ pub struct ScheduleLook {
     pub headings: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text: Option<f64>,
+    /// The least that a row of headings is, if not as for the rest.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub heading_row: Option<f64>,
+    /// Whether the title, the headings and the rest are bold, italic or
+    /// underlined.
+    #[serde(skip_serializing_if = "is_plain")]
+    pub title_look: crate::Lettering,
+    #[serde(skip_serializing_if = "is_plain")]
+    pub headings_look: crate::Lettering,
+    #[serde(skip_serializing_if = "is_plain")]
+    pub text_look: crate::Lettering,
+}
+
+fn is_plain(look: &crate::Lettering) -> bool {
+    *look == crate::Lettering::default()
 }
 
 impl ScheduleLook {
@@ -231,10 +246,17 @@ impl ScheduleLook {
             )));
         }
         let [least, most] = [2.0, 200.0];
-        if self.row.is_some_and(|r| !(least..=most).contains(&r)) {
+        let mut rows = [self.row, self.heading_row].into_iter().flatten();
+        if rows.any(|r| !(least..=most).contains(&r)) {
             return Err(Error::InvalidValue(format!(
                 "a row is between {least} and {most} mm on paper"
             )));
+        }
+        let looks = [self.title_look, self.headings_look, self.text_look];
+        if looks.iter().any(|l| l.raised || l.lowered || l.capitals) {
+            return Err(Error::InvalidValue(
+                "lettering in a schedule can be bold, italic or underlined only".into(),
+            ));
         }
         Ok(())
     }

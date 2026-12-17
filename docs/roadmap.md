@@ -273,6 +273,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 262. Views and templates set to a design option, phase filters of one's own, and how phases are drawn (2.6, 2.7, 15.3, 15.48)
 263. Dimensions kept whole, layers and colours by named setups, and elevations and sections in DWG and DXF files (15.29)
 264. Areas of ground in materials of their own, and lines that label contours with their heights (9.9)
+265. Rows of headings with a height of their own, and bold, italic or underlined lettering for the title, headings and rows of schedules (15.5)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -308,7 +309,7 @@ Views, sheets and documents:
 20. Views set to a design option, and phase filters of one's own (done)
 21. Dimensions, layers by choice, and elevations in DWG and DXF files (done)
 22. Contours with heights, and ground with areas of different materials (done)
-23. Schedules with heights of rows, and lettering for each part
+23. Schedules with heights of rows, and lettering for each part (done)
 
 Release:
 
@@ -553,7 +554,9 @@ engineer to look at the results of the structural and energy checks.
   cannot be shared. What a project parameter is for shows only in Properties, and not for those that are built in. Project parameters cannot vary within groups. They cannot hold materials.
 - Calculated columns cannot refer to totals or to percentages, and schedules cannot be filtered
   by a percentage. Taking a
-  parameter away from a category leaves formulas that used it blank. Columns of schedules are dragged to a width only once they are open by themselves, not on the sheet, and one that is too narrow shows less on the screen where paper has more lines. Headings are not turned, go across columns one level deep only, and those that do are left out of what is exported for spreadsheets; all rows have the same height and lettering, in one typeface, and stripes are always grey on the screen. Parts of a schedule all have about as many rows, with no height typed for each, and a group that goes on into the next part does not say its heading again there. One split over several sheets is split on each of them by itself. Cells showing families, materials, calculations, and totals of several things cannot be changed in the table. One that belongs to a type changes everything of that type at once, and says so only afterwards.
+  parameter away from a category leaves formulas that used it blank. Columns of schedules are dragged to a width only once they are open by themselves, not on the sheet, and one that is too narrow shows less on the screen where paper has more lines. Headings are not turned, go across columns one level deep only, and those that do are left out of what is exported for spreadsheets; rows of headings and the rest each have one height and lettering, in one typeface, which can be bold,
+  italic or underlined but not of another face, and stripes are always grey on the screen. The schedule
+  on the screen keeps its usual lettering. Parts of a schedule all have about as many rows, with no height typed for each, and a group that goes on into the next part does not say its heading again there. One split over several sheets is split on each of them by itself. Cells showing families, materials, calculations, and totals of several things cannot be changed in the table. One that belongs to a type changes everything of that type at once, and says so only afterwards.
 - Room volumes stop at ceilings, floors and roofs, but not at beams, stairs or walls that lean or
   stop short, and are always to the faces of the walls. A room that goes up past another floor is
   listed only on its own level. Plans above show the largest part of it that is open there, with the area that it has below,

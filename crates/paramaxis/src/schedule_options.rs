@@ -37,14 +37,16 @@ pub enum Slot {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Size {
     Row,
+    HeadingRow,
     Title,
     Headings,
     Text,
 }
 
 impl Size {
-    const ALL: [(Self, &'static str); 4] = [
+    const ALL: [(Self, &'static str); 5] = [
         (Self::Row, "Row height"),
+        (Self::HeadingRow, "Heading rows"),
         (Self::Title, "Title text"),
         (Self::Headings, "Heading text"),
         (Self::Text, "Row text"),
@@ -53,9 +55,20 @@ impl Size {
     fn of(self, look: &mut ScheduleLook) -> &mut Option<f64> {
         match self {
             Self::Row => &mut look.row,
+            Self::HeadingRow => &mut look.heading_row,
             Self::Title => &mut look.title,
             Self::Headings => &mut look.headings,
             Self::Text => &mut look.text,
+        }
+    }
+
+    /// How the text that it is the size of looks.
+    fn lettering(self, look: &mut ScheduleLook) -> Option<&mut paramaxis_core::Lettering> {
+        match self {
+            Self::Row | Self::HeadingRow => None,
+            Self::Title => Some(&mut look.title_look),
+            Self::Headings => Some(&mut look.headings_look),
+            Self::Text => Some(&mut look.text_look),
         }
     }
 }
@@ -677,7 +690,24 @@ pub fn palette<'a>(
             .on_input(move |typed| Message::Typed(slot, typed))
             .on_submit(Message::Submitted);
         let label = text(label).size(TEXT_SIZE).width(90);
-        rows = rows.push(row![label, input].spacing(4).align_y(Center));
+        let mut line = row![label, input].spacing(4).align_y(Center);
+        let mut was = look;
+        if let Some(now) = which.lettering(&mut was).copied() {
+            let toggle = |name, on: bool, set: fn(&mut paramaxis_core::Lettering, bool)| {
+                check(name, on, move |on| {
+                    let mut look = look;
+                    if let Some(lettering) = which.lettering(&mut look) {
+                        set(lettering, on);
+                    }
+                    Change::Look(look)
+                })
+            };
+            line = line
+                .push(toggle("Bold", now.bold, |l, on| l.bold = on))
+                .push(toggle("Italic", now.italic, |l, on| l.italic = on))
+                .push(toggle("Underline", now.underline, |l, on| l.underline = on));
+        }
+        rows = rows.push(line);
     }
     let rows = rows.push(own.map(|own| own.map(|m| Message::Own(Box::new(m)))));
     mouse_area(scrollable(rows).width(Fill).height(Fill))
