@@ -122,17 +122,21 @@ pub(crate) struct Barrier {
 
 /// Walls as they are at the foot of a storey.
 pub(crate) fn barriers(model: &BuildingModel, base: f64) -> Vec<Barrier> {
-    let walls = model.walls().iter().map(|(id, wall)| {
+    // Those that are not there at this height can never be found.
+    let walls = model.walls().iter().filter_map(|(id, wall)| {
         let outlines = wall.outlines_at(base + 100.0);
+        if outlines.is_empty() {
+            return None;
+        }
         let points = || outlines.iter().flatten();
         let least = |of: fn(&Point2) -> f64| points().map(of).fold(f64::MAX, f64::min);
         let most = |of: fn(&Point2) -> f64| points().map(of).fold(f64::MIN, f64::max);
         let bounds = [least(|p| p.x), least(|p| p.y), most(|p| p.x), most(|p| p.y)];
-        Barrier {
+        Some(Barrier {
             id: *id,
             bounds,
             outlines,
-        }
+        })
     });
     walls.collect()
 }
@@ -146,9 +150,15 @@ pub(crate) fn wall_at(model: &BuildingModel, walls: &[Barrier], p: Point2) -> Op
     });
     // Doors that reach the floor leave a gap in the outline.
     let wall = solid.or_else(|| {
-        walls.iter().filter(|w| !w.outlines.is_empty()).find(|w| {
+        walls.iter().find(|w| {
             let shape = &model.walls()[&w.id];
             let line = shape.geometry.centerline;
+            let half = shape.geometry.width / 2.0;
+            let (low, high) = (line.start.x.min(line.end.x), line.start.x.max(line.end.x));
+            let (south, north) = (line.start.y.min(line.end.y), line.start.y.max(line.end.y));
+            if p.x < low - half || p.x > high + half || p.y < south - half || p.y > north + half {
+                return false;
+            }
             let off = crate::Line2::new(line.nearest(p), p).length();
             let along = line.distance_along(p);
             let mut doors = shape.openings().iter();

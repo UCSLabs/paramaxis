@@ -398,6 +398,25 @@ struct Plan<'a> {
     room: &'a crate::RoomShape,
     runs: Vec<(Run, Line2)>,
     space: Enclosure,
+    /// How far it reaches, as least x and y, then most.
+    reach: [f64; 4],
+}
+
+/// A room to look among: what it is, its shape and how far it reaches.
+type Among<'a> = (ElementId, &'a Enclosure, [f64; 4]);
+
+/// How far a loop reaches, as least x and y, then most.
+fn reach(points: &Loop) -> [f64; 4] {
+    points
+        .iter()
+        .fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, p| {
+            [b[0].min(p.x), b[1].min(p.y), b[2].max(p.x), b[3].max(p.y)]
+        })
+}
+
+/// Whether two reaches overlap, more than touching.
+fn overlap(a: [f64; 4], b: [f64; 4]) -> bool {
+    a[0] < b[2] - 1.0 && b[0] < a[2] - 1.0 && a[1] < b[3] - 1.0 && b[1] < a[3] - 1.0
 }
 
 /// A point so far to the right of a line, which is out of a room.
@@ -571,6 +590,14 @@ impl Document {
                 entry.or_insert_with(|| (barriers(model, base), model.footprint(self, room.level)));
             }
         }
+        // The rooms on each level, with how far each reaches, to look among.
+        let mut on: BTreeMap<ElementId, Vec<Among<'_>>> = BTreeMap::new();
+        for (room, space) in enclosed() {
+            let reach = reach(&space.outline);
+            on.entry(room.level)
+                .or_default()
+                .push((room.id, space, reach));
+        }
         let plans: Vec<Plan<'_>> = enclosed()
             .filter_map(|(room, space)| {
                 let (barriers, footprint) = walls.get(&room.level)?;
@@ -578,10 +605,14 @@ impl Document {
                     let wall = wall_at(model, barriers, out(edge, along, 15.0));
                     let width = wall.map_or(0.0, |w| model.walls()[&w].geometry.width);
                     let probe = out(edge, along, width + 60.0);
-                    let mut others = enclosed();
-                    let other = others.find(|(r, e)| r.level == room.level && e.contains(probe));
+                    let mut others = on.get(&room.level).into_iter().flatten();
+                    let other = others.find(|(_, e, [x0, y0, x1, y1])| {
+                        (*x0..=*x1).contains(&probe.x)
+                            && (*y0..=*y1).contains(&probe.y)
+                            && e.contains(probe)
+                    });
                     let beyond = match other {
-                        Some((r, _)) => Some(Beyond::Space(r.id)),
+                        Some((id, _, _)) => Some(Beyond::Space(*id)),
                         None if wall_at(model, barriers, probe).is_some() => None,
                         None if footprint.iter().any(|l| contains(l, probe)) => {
                             Some(Beyond::Unused)
@@ -605,6 +636,7 @@ impl Document {
                 Some(Plan {
                     room,
                     runs: runs.collect(),
+                    reach: reach(&space.outline),
                     space,
                 })
             })
@@ -635,11 +667,16 @@ impl Document {
         let lowest = plans.iter().map(|p| p.room.bottom).fold(f64::MAX, f64::min);
         for plan in &plans {
             let room = plan.room;
+            // Only those over or under some of it can cut it up.
             let above = |p: &&Plan<'_>| {
-                p.room.bottom > room.bottom + 1000.0 && p.room.bottom <= room.top + 600.0
+                p.room.bottom > room.bottom + 1000.0
+                    && p.room.bottom <= room.top + 600.0
+                    && overlap(p.reach, plan.reach)
             };
             let below = |p: &&Plan<'_>| {
-                room.bottom > p.room.bottom + 1000.0 && room.bottom <= p.room.top + 600.0
+                room.bottom > p.room.bottom + 1000.0
+                    && room.bottom <= p.room.top + 600.0
+                    && overlap(p.reach, plan.reach)
             };
             for (shape, other) in overlaid(plan, plans.iter().filter(above)) {
                 let beyond = match other {

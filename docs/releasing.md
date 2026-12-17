@@ -14,6 +14,10 @@ What to do for each version that goes to anyone else, in order.
 3. Check that everything passes: `cargo fmt --all --check`, `cargo clippy --workspace
    --all-targets -- -D warnings` and `cargo test --workspace`, and that the build on GitHub is
    green on all three systems.
+4. Run the long run on large projects, which takes about ten seconds in release, and compare its
+   times with the last version's:
+
+       cargo test --release -p paramaxis soak -- --ignored --nocapture
 
 ## Mac
 

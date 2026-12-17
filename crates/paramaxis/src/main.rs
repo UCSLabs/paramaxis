@@ -70,6 +70,8 @@ mod settings;
 mod share;
 mod sheet;
 mod sketch_options;
+#[cfg(test)]
+mod soak;
 mod spelling;
 mod standards;
 mod strip;
