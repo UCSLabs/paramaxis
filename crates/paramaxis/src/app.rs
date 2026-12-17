@@ -14982,6 +14982,21 @@ mod tests {
         assert_eq!(ui.0.tab, Tab::Architecture, "not left on one that is gone");
         let _ = ui.0.update(hide(Tab::Modify));
         ui.centre_of("Modify");
+        // A second goes after it, and can be moved before it.
+        ui.0.tab = Tab::Architecture;
+        let at = ui.centre_of("Grid");
+        ui.right_click(at);
+        ui.choose("Add Grid to the top bar");
+        let _ = ui.0.update(Message::Strip(Strip::Quick(1)));
+        ui.choose("Move left");
+        let labels: Vec<_> =
+            ui.0.preferences
+                .quick
+                .iter()
+                .map(|q| q.1.as_str())
+                .collect();
+        assert_eq!(labels, ["Grid", "Ref plane"]);
+        let _ = ui.0.update(Message::Preference(Preference::RemoveQuick(0)));
         let _ = ui.0.update(Message::Preference(Preference::RemoveQuick(0)));
         assert!(ui.0.preferences.quick.is_empty());
 

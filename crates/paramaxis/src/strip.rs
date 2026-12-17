@@ -43,6 +43,8 @@ pub enum Preference {
     ShowPanel(Tab, String, bool),
     AddQuick(String),
     RemoveQuick(usize),
+    /// Swaps a button of the top bar with the one after it.
+    SwapQuick(usize),
     Switch(Switch),
     Measures(paramaxis_tools::Measures),
 }
@@ -166,6 +168,11 @@ impl App {
             Preference::RemoveQuick(i) => {
                 if i < preferences.quick.len() {
                     preferences.quick.remove(i);
+                }
+            }
+            Preference::SwapQuick(i) => {
+                if i + 1 < preferences.quick.len() {
+                    preferences.quick.swap(i, i + 1);
                 }
             }
             Preference::Measures(measures) => {
@@ -409,12 +416,23 @@ impl App {
                 menu::overlay(*at, items, close)
             }
             Strip::Quick(i) => {
+                let count = self.preferences.quick.len();
                 let items = move || {
                     let remove = Preference::RemoveQuick(*i);
-                    vec![action(
+                    let mut items = vec![];
+                    if *i > 0 {
+                        let left = Preference::SwapQuick(*i - 1);
+                        items.push(action("Move left".into(), Message::Preference(left)));
+                    }
+                    if *i + 1 < count {
+                        let right = Preference::SwapQuick(*i);
+                        items.push(action("Move right".into(), Message::Preference(right)));
+                    }
+                    items.push(action(
                         "Take off the top bar".into(),
                         Message::Preference(remove),
-                    )]
+                    ));
+                    items
                 };
                 menu::overlay(*at, items, close)
             }

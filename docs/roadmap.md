@@ -312,6 +312,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 301. Edges of shafts follow both parts of a split wall
 302. 29 February is a date the sun can be set to
 303. Field of view of a 3D view, in its Properties
+304. Buttons on the top bar moved left and right from their menu
 
 Cloud features are excluded, as in the spec (21).
 
@@ -374,8 +375,7 @@ engineer to look at the results of the structural and energy checks.
   are drawn in the 3D view without snaps, and there the line being drawn and the grid of the work plane show over the model, not behind it. Model text is in Fira Sans
   only, without kerning or letters that join, and reads from left to right. Its material is a colour
   from a short list, not one of the project's materials.
-- Buttons added to the top
-  bar go in the order they were added. Panels put away stay away when the window is wide enough for them. Railing types say how far apart posts are, how wide, and how many plain rails go under the handrail;
+- Buttons on the top bar are moved one place at a time, from their menu, not dragged. Panels put away stay away when the window is wide enough for them. Railing types say how far apart posts are, how wide, and how many plain rails go under the handrail;
   there are no balusters, glass panels or drawn profiles, and the rails of stairs keep to the usual ones. Tabs of a pane left over for want of room are listed by name only, and cannot be dragged from that list. Pipes as single lines follow it in plans only.
   In elevations at an angle to a family, its parts
   go by the nearer side. Clashes, linked projects and IFC files go by the fine level. Styles and shadows of
