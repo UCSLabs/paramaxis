@@ -306,6 +306,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 295. Shafts shown in 3D and elevations, as lines round them
 296. Where the parts of a section that jogs meet is marked in its view
 297. Lists of types for braces and beam systems, which start the right tool
+298. Summer time for the sun, between two dates, so studies over the change keep to the clock
 
 Cloud features are excluded, as in the spec (21).
 
@@ -395,7 +396,8 @@ engineer to look at the results of the structural and energy checks.
   the second, with no video. Leap days are left out. Shadows on a plan come only
   from what it shows and only as far up as it is cut, so roofs cast none, and ceiling plans have none. Glass lets all light through. Shadows are drawn from one
   map of the whole model, so they are coarser on large sites. Sun positions are good to about
-  a degree, with no refraction, and summer time has to be typed as part of the hours from UTC.
+  a degree, with no refraction, and summer time starts and ends on the same dates every year, with no
+  year to find the last Sundays from.
   The crop of a 3D view goes by how wide it looks from the eye, while sheets show 3D views without
   perspective, so things much nearer or further off than the middle can fall on the other side of its
   edge there. Walkthroughs cannot be cropped. The way a walkthrough goes is dragged only in plans, and its heights are changed only from where the

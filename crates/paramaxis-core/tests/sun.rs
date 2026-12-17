@@ -17,6 +17,7 @@ fn at(place: [f64; 3], month: u32, day: u32, minutes: u32, zone: f64) -> Documen
             day,
             minutes,
             zone,
+            summer: None,
             ..SunSettings::default()
         })
     })
@@ -199,4 +200,71 @@ fn studies_go_through_a_day_or_several() {
     assert!(keep(vec![preset("B"), preset("A")]));
     let again = Document::from_file(&doc.to_file()).unwrap();
     assert_eq!(again.sun_presets(), [preset("B"), preset("A")]);
+}
+
+#[test]
+fn clocks_go_forward_in_summer() {
+    let doc = at(LONDON, 6, 21, 12 * 60 + 2, 0.0);
+    let summer = |month, day| SunSettings {
+        month,
+        day,
+        summer: Some(SUMMER),
+        ..doc.sun()
+    };
+    // Noon by the sun is one o'clock by the clock in summer.
+    let june = summer(6, 21);
+    assert_eq!(june.ahead(), 1.0);
+    let noon = doc.position_of(&SunSettings {
+        minutes: 13 * 60 + 2,
+        ..june
+    });
+    near(noon.azimuth, 180.0, 1.0);
+    assert_eq!(summer(1, 10).ahead(), 0.0);
+    assert_eq!(summer(3, 30).ahead(), 1.0, "from the day they go forward");
+    assert_eq!(summer(10, 26).ahead(), 0.0, "until the day they go back");
+    // South of the equator summer goes over the new year.
+    let south = |month, day| SunSettings {
+        summer: Some([[10, 5], [4, 6]]),
+        ..summer(month, day)
+    };
+    assert_eq!([south(1, 1).ahead(), south(6, 1).ahead()], [1.0, 0.0]);
+    let same = SunSettings {
+        summer: Some([[3, 30], [3, 30]]),
+        ..june
+    };
+    assert!(same.problem().is_some());
+    // A study over the change keeps to the clock, so noon by the sun moves.
+    let days = SunSettings {
+        month: 3,
+        day: 20,
+        minutes: 12 * 60,
+        study: Some(SunStudy {
+            until: Some([4, 10]),
+            from: 12 * 60,
+            to: 12 * 60,
+            daylight: false,
+            step: StudyStep::Days(1),
+        }),
+        ..june
+    };
+    let moments = doc.study_of(&days);
+    let before = moments
+        .iter()
+        .find(|m| [m.month, m.day] == [3, 29])
+        .unwrap();
+    let after = moments
+        .iter()
+        .find(|m| [m.month, m.day] == [3, 30])
+        .unwrap();
+    let [b, a] = [before, after].map(|m| {
+        doc.position_of(&SunSettings {
+            month: m.month,
+            day: m.day,
+            minutes: m.minutes,
+            study: None,
+            ..days
+        })
+        .azimuth
+    });
+    assert!(a < b - 10.0, "an hour earlier by the sun: {b} then {a}");
 }

@@ -816,6 +816,7 @@ fn everything() -> (Project, ElementId) {
                 sun: Some(SunSettings {
                     minutes: 601,
                     zone: 5.5,
+                    summer: Some([[10, 5], [4, 6]]),
                     fixed: Some([0.1 + 0.2, 45.0]),
                     ground: GroundPlane::Off,
                     ..SunSettings::default()
@@ -2907,12 +2908,19 @@ fn files_saved_by_format_181_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_182_still_open() {
+    let doc = Document::from_file(include_str!("data/format-182.paramaxis")).unwrap();
+    assert!(doc.levels().len() >= 2);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_182_still_open() {
-    assert_eq!(FORMAT_VERSION, 182);
-    let text = include_str!("data/format-182.paramaxis");
+fn files_saved_by_format_183_still_open() {
+    assert_eq!(FORMAT_VERSION, 183);
+    let text = include_str!("data/format-183.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

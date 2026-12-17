@@ -25,8 +25,12 @@ pub struct SunSettings {
     pub day: u32,
     /// Since midnight, by the clock.
     pub minutes: u32,
-    /// Hours that the clock is ahead of UTC, with any summer time.
+    /// Hours that the clock is ahead of UTC, without summer time.
     pub zone: f64,
+    /// When clocks go an hour further ahead, and when they go back: month
+    /// and day of each. South of the equator they go back first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summer: Option<[[u32; 2]; 2]>,
     /// Degrees clockwise from up the plan, and above the horizon, instead of
     /// where it would be.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -111,7 +115,8 @@ impl Default for SunSettings {
             month: 6,
             day: 21,
             minutes: 15 * 60,
-            zone: 1.0,
+            zone: 0.0,
+            summer: Some(SUMMER),
             fixed: None,
             ground: GroundPlane::Lowest,
             study: None,
@@ -142,6 +147,10 @@ fn is_date(month: u32, day: u32) -> bool {
     let days = (month.checked_sub(1)).and_then(|m| DAYS.get(m as usize));
     days.is_some_and(|days| (1..=*days).contains(&day))
 }
+
+/// When clocks go forward and back in Europe, near enough: the last Sundays
+/// of March and October fall from the 25th to the 31st.
+pub const SUMMER: [[u32; 2]; 2] = [[3, 30], [10, 26]];
 
 /// Days since the year began.
 fn day_of_year(month: u32, day: u32) -> u32 {
@@ -219,6 +228,11 @@ impl SunSettings {
         if !(-12.0..=14.0).contains(&self.zone) {
             return Some("clocks are at most 12 hours behind UTC and 14 ahead");
         }
+        if let Some([on, off]) = self.summer
+            && (!is_date(on[0], on[1]) || !is_date(off[0], off[1]) || on == off)
+        {
+            return Some("summer time starts and ends on two different dates");
+        }
         if let Some([azimuth, altitude]) = self.fixed
             && !(azimuth.abs() <= 360.0 && (0.0..=90.0).contains(&altitude))
         {
@@ -230,11 +244,24 @@ impl SunSettings {
         self.study.and_then(|s| s.problem())
     }
 
+    /// Hours that the clock is ahead of UTC on its date, with any summer time.
+    pub fn ahead(&self) -> f64 {
+        let Some([on, off]) = self.summer else {
+            return self.zone;
+        };
+        let [today, on, off] = [[self.month, self.day], on, off].map(|[m, d]| day_of_year(m, d));
+        let summer = match on < off {
+            true => (on..off).contains(&today),
+            false => today >= on || today < off,
+        };
+        self.zone + f64::from(u8::from(summer))
+    }
+
     /// Where the sun is at a time on the day, by the clock. From the usual short
     /// series, within a degree, and without refraction.
     fn at(&self, minutes: f64, [latitude, longitude, north]: [f64; 3]) -> SunPosition {
         let days = f64::from(day_of_year(self.month, self.day))
-            + (minutes / 60.0 - self.zone - 12.0) / 24.0;
+            + (minutes / 60.0 - self.ahead() - 12.0) / 24.0;
         let g = TAU * days / 365.0;
         // How far sundials are ahead of clocks, in minutes.
         let ahead = 229.18
@@ -247,7 +274,7 @@ impl SunSettings {
             + 0.000_907 * (2.0 * g).sin()
             - 0.002_697 * (3.0 * g).cos()
             + 0.001_48 * (3.0 * g).sin();
-        let solar = minutes + ahead + 4.0 * longitude - 60.0 * self.zone;
+        let solar = minutes + ahead + 4.0 * longitude - 60.0 * self.ahead();
         let hour = (solar / 4.0 - 180.0).to_radians();
         let latitude = latitude.to_radians();
         let up = latitude.sin() * tilt.sin() + latitude.cos() * tilt.cos() * hour.cos();

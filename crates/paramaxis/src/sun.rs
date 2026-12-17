@@ -53,9 +53,12 @@ pub enum Field {
     From,
     To,
     UntilDay,
+    /// Days that summer time starts and ends on.
+    SummerOn,
+    SummerOff,
 }
 
-const FIELDS: usize = 11;
+const FIELDS: usize = 13;
 
 /// What kind of sun it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -94,6 +97,9 @@ pub struct Draft {
     month: u32,
     until_month: u32,
     daylight: bool,
+    /// Whether there is summer time, and the months it starts and ends in.
+    summer: bool,
+    summer_months: [u32; 2],
     step: Option<StudyStep>,
     /// Saved settings that were chosen last, and the name to save some under.
     preset: Option<usize>,
@@ -110,6 +116,9 @@ pub enum Message {
     Month(u32),
     UntilMonth(u32),
     Daylight(bool),
+    Summer(bool),
+    SummerOn(u32),
+    SummerOff(u32),
     Step(StudyStep),
     Preset(usize),
     Name(String),
@@ -181,6 +190,7 @@ impl Draft {
         let study = sun.study.unwrap_or_default();
         // The first day, until something else is said.
         let [until_month, until_day] = study.until.unwrap_or([sun.month, sun.day]);
+        let [on, off] = sun.summer.unwrap_or(paramaxis_core::SUMMER);
         let [azimuth, altitude] = sun
             .fixed
             .unwrap_or([position.azimuth, position.altitude.max(0.0)]);
@@ -194,6 +204,8 @@ impl Draft {
             month: sun.month,
             until_month,
             daylight: study.daylight,
+            summer: sun.summer.is_some(),
+            summer_months: [on[0], off[0]],
             step: Some(study.step),
             preset: None,
             name: String::new(),
@@ -210,6 +222,8 @@ impl Draft {
                 clock(study.from),
                 clock(study.to),
                 until_day.to_string(),
+                on[1].to_string(),
+                off[1].to_string(),
             ],
             problem: None,
         }
@@ -260,6 +274,13 @@ impl Draft {
             day: self.day(Field::Day)?,
             minutes: self.time(Field::Time)?,
             zone: self.read(Field::Zone, "hours ahead of UTC")?,
+            summer: match self.summer {
+                true => Some([
+                    [self.summer_months[0], self.day(Field::SummerOn)?],
+                    [self.summer_months[1], self.day(Field::SummerOff)?],
+                ]),
+                false => None,
+            },
             fixed: match self.mode {
                 Mode::Fixed => Some([
                     self.read(Field::Azimuth, "a direction")?,
@@ -498,6 +519,9 @@ impl App {
             Message::Month(month) => draft.month = month,
             Message::UntilMonth(month) => draft.until_month = month,
             Message::Daylight(daylight) => draft.daylight = daylight,
+            Message::Summer(summer) => draft.summer = summer,
+            Message::SummerOn(month) => draft.summer_months[0] = month,
+            Message::SummerOff(month) => draft.summer_months[1] = month,
             Message::Step(step) => draft.step = Some(step),
             Message::Name(name) => draft.name = name,
             Message::Preset(i) => {
@@ -658,7 +682,7 @@ pub fn view<'a>(doc: &'a Document, draft: &'a Draft) -> Element<'a, Message> {
     let zone = || {
         row![
             typed(Field::Zone, "Sun Zone", 50.0),
-            words("hours ahead of UTC"),
+            words("hours ahead of UTC, and"),
         ]
         .spacing(8)
         .align_y(Center)
@@ -771,6 +795,25 @@ pub fn view<'a>(doc: &'a Document, draft: &'a Draft) -> Element<'a, Message> {
         when,
     ]
     .push(times)
+    .push((draft.mode != Mode::Fixed).then(|| {
+        let summer = checkbox(draft.summer)
+            .label("an hour more in summer time")
+            .size(14)
+            .text_size(TEXT_SIZE)
+            .on_toggle(Message::Summer);
+        line(row![summer]).push(draft.summer.then(|| {
+            row![
+                words("from"),
+                typed(Field::SummerOn, "Sun Summer On", 44.0),
+                month_of(draft.summer_months[0], Message::SummerOn),
+                words("to"),
+                typed(Field::SummerOff, "Sun Summer Off", 44.0),
+                month_of(draft.summer_months[1], Message::SummerOff),
+            ]
+            .spacing(8)
+            .align_y(Center)
+        }))
+    }))
     .push(every)
     .push(
         column![

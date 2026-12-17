@@ -15285,8 +15285,15 @@ mod tests {
         assert!(ui.0.plans[&plan].cast.is_none());
         ui.0.run(Command::Review(review::Page::Sun));
         ui.enter("Sun Time", "12:00");
+        // Summer time is on until it is turned off, and its dates can change.
+        ui.enter("Sun Summer Off", "29");
         ui.act(|s| drop(s.click("OK").unwrap()));
         assert!(ui.0.plans[&plan].cast.is_some(), "{}", ui.0.status());
+        assert_eq!(ui.0.doc.sun().summer, Some([[3, 30], [10, 29]]));
+        ui.0.run(Command::Review(review::Page::Sun));
+        ui.act(|s| drop(s.click("an hour more in summer time").unwrap()));
+        ui.act(|s| drop(s.click("OK").unwrap()));
+        assert_eq!(ui.0.doc.sun().summer, None);
         let picture = |ui: &Ui| {
             let viewport = paramaxis_core::Viewport {
                 view: paramaxis_core::Placed::Plan(plan),

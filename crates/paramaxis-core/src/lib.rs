@@ -234,7 +234,9 @@ pub use standards::{Copied, Standard};
 pub use steel::{Grade, SteelRules, SteelUse};
 pub use strength::{MemberCheck, MemberRules};
 pub use structure::{ConnectionKind, Justification, Profile, StructuralType, Stuff};
-pub use sun::{GroundPlane, StudyStep, SunMoment, SunPosition, SunPreset, SunSettings, SunStudy};
+pub use sun::{
+    GroundPlane, SUMMER, StudyStep, SunMoment, SunPosition, SunPreset, SunSettings, SunStudy,
+};
 pub use survey::{Survey, SurveyPoint};
 pub use symbols::Words;
 pub use tag_line::{TagEnd, TagHost, TagLine};
