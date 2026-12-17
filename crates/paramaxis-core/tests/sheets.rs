@@ -616,3 +616,32 @@ fn cad_files_are_written_as_setups_with_names_say() {
     assert_eq!(doc.cad_setup().name, "Usual");
     assert_eq!(doc.cad_setups().len(), 1);
 }
+
+#[test]
+fn views_stay_on_a_sheet_that_gets_smaller() {
+    let mut p = project();
+    let plan = p.doc.views()[0].0;
+    let mut on = sheet("A1", &[Placed::Plan(plan), Placed::Model]);
+    // Near the right edge of A1, which is 841 wide, and near the left.
+    on.viewports[0].at = Point2::new(780.0, 500.0);
+    on.viewports[1].at = Point2::new(60.0, 60.0);
+    let id = p.doc.transact("Sheet", |t| t.create_sheet(on)).unwrap();
+    let smaller = Sheet {
+        size: PaperSize::A3,
+        ..p.doc.sheet(id).unwrap().clone()
+    };
+    p.doc.transact("A3", |t| t.set_sheet(id, smaller)).unwrap();
+    let views = &p.doc.sheet(id).unwrap().viewports;
+    let (w, h) = p.doc.sheet_size(p.doc.sheet(id).unwrap());
+    assert_eq!((w, h), (420.0, 297.0));
+    // As far in from the right and the top as it was.
+    assert_eq!(
+        views[0].at,
+        Point2::new(780.0 - (841.0 - 420.0), 500.0 - (594.0 - 297.0))
+    );
+    assert_eq!(
+        views[1].at,
+        Point2::new(60.0, 60.0),
+        "one already on it stays"
+    );
+}

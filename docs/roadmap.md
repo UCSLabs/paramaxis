@@ -313,6 +313,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 302. 29 February is a date the sun can be set to
 303. Field of view of a 3D view, in its Properties
 304. Buttons on the top bar moved left and right from their menu
+305. Views stay on a sheet that gets smaller
 
 Cloud features are excluded, as in the spec (21).
 
@@ -512,7 +513,7 @@ engineer to look at the results of the structural and energy checks.
   families or lookup tables. A door or window with parts of its own still shows its usual
   symbol in plans.
 - Title blocks are the one built in, or any from DWG or DXF files at their
-  size on paper. A sheet that gets smaller leaves the views on it where they were, which can be off its edge. A title block
+  size on paper. Views on a sheet that gets smaller move in by as much as it shrank, which can leave them overlapping. A title block
   of an odd size with a border inside the edge of its paper has to have that edge drawn too, or the sheet ends at the border. Pictures in them
   come from PNG, JPEG and BMP files beside the drawing or within it, and are left out of sheets written
   as DWG or DXF and of drawings put on plans. Anything pasted in that is kept as a Windows metafile, as

@@ -598,6 +598,9 @@ impl Transaction<'_> {
 
     pub fn set_sheet(&mut self, id: ElementId, mut sheet: Sheet) -> Result<()> {
         sheet.numbers = sheet.settled();
+        let was = self.sheet_size(self.sheet(id)?);
+        let now = self.sheet_size(&sheet);
+        keep_on(&mut sheet, was, now);
         self.sheet(id)?;
         self.check_sheet(&sheet, Some(id))?;
         self.scale_by_templates(Some(id), &mut sheet)?;
@@ -621,11 +624,33 @@ impl Transaction<'_> {
         let mut project = self.project();
         let name = name.trim().to_string();
         let mut blocks = project.title_blocks.iter_mut();
+        let sheets: Vec<_> = self
+            .sheets()
+            .into_iter()
+            .map(|id| (id, self.sheet(id).cloned()))
+            .collect();
+        let sizes: Vec<_> = sheets
+            .iter()
+            .map(|(_, s)| s.as_ref().ok().map(|s| self.sheet_size(s)))
+            .collect();
         match blocks.find(|b| b.name == name) {
             Some(block) => block.drawing = drawing,
             None => project.title_blocks.push(TitleBlock { name, drawing }),
         }
-        self.set_project(project)
+        self.set_project(project)?;
+        // Sheets as large as it are made smaller with it.
+        for ((id, sheet), was) in sheets.into_iter().zip(sizes) {
+            let (Ok(mut sheet), Some(was)) = (sheet, was) else {
+                continue;
+            };
+            let before = sheet.viewports.clone();
+            let now = self.sheet_size(&sheet);
+            keep_on(&mut sheet, was, now);
+            if sheet.viewports != before {
+                self.write(id, Some(Record::Sheet(sheet)));
+            }
+        }
+        Ok(())
     }
 
     /// Takes a title block away. Sheets that had it have the usual one.
@@ -663,5 +688,19 @@ impl Transaction<'_> {
             None => drop(self.add(Record::Project(Box::new(project)))),
         }
         Ok(())
+    }
+}
+
+/// Moves in the views that a sheet getting smaller would leave beyond its
+/// right or top edge, by as much as it got smaller, so that those near that
+/// edge stay as near it.
+fn keep_on(sheet: &mut Sheet, (was_w, was_h): (f64, f64), (w, h): (f64, f64)) {
+    for viewport in &mut sheet.viewports {
+        if w < was_w && viewport.at.x > w {
+            viewport.at.x = (viewport.at.x - (was_w - w)).max(0.0);
+        }
+        if h < was_h && viewport.at.y > h {
+            viewport.at.y = (viewport.at.y - (was_h - h)).max(0.0);
+        }
     }
 }
