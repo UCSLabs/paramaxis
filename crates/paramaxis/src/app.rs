@@ -941,6 +941,7 @@ impl App {
                 skip: Arc::default(),
                 drags: Some(false),
                 carried: None,
+                sketch: None,
                 key: 0,
                 camera: Camera::fit(scene.centre(), scene.radius()),
                 whole: scene.clone(),
@@ -1087,6 +1088,7 @@ impl App {
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
         let task = self.respond(message);
+        self.follow_in_3d();
         if self.recovery.has_kept() && !self.files.is_modified(&self.doc) {
             self.recovery.clear();
         }
@@ -1105,6 +1107,18 @@ impl App {
         match scans.is_empty() {
             true => task,
             false => Task::batch(scans.into_iter().chain([task])),
+        }
+    }
+
+    /// Keeps what is being drawn in 3D up to date, and the pointer followed
+    /// while there is something to draw.
+    fn follow_in_3d(&mut self) {
+        let drawn = match &self.tool {
+            Some(Tool::ModelLine(tool)) => Some(Arc::new(tool.preview(&self.doc))),
+            _ => None,
+        };
+        if drawn != self.view.sketch {
+            self.view.sketch = drawn;
         }
     }
 
@@ -1706,14 +1720,18 @@ impl App {
                     _ => {}
                 }
                 self.auto_fit &= matches!(message, V::Pick { .. });
+                if let V::Hover { at, aspect } = message {
+                    if let Some(Tool::ModelLine(tool)) = &mut self.tool {
+                        let (eye, toward) = sight(&self.view, at, aspect);
+                        tool.space_pointer(&self.doc, eye, toward);
+                    }
+                    return Task::none();
+                }
                 // Model lines are drawn where the sight line meets their plane.
                 if let (Some(Tool::ModelLine(tool)), V::Pick { at, aspect, .. }) =
                     (&mut self.tool, &message)
                 {
-                    let ray = self.view.camera.ray(*at, *aspect);
-                    let eye = self.view.scene.place(ray.origin);
-                    let ahead = self.view.scene.place(ray.origin + ray.direction);
-                    let toward = [0, 1, 2].map(|i| ahead[i] - eye[i]);
+                    let (eye, toward) = sight(&self.view, *at, *aspect);
                     self.notice = None;
                     let made = tool.space_click(&mut self.doc, eye, toward, 50.0);
                     self.marked(made);
@@ -9244,6 +9262,14 @@ impl App {
             .align_y(Center)
             .into()
     }
+}
+
+/// Where a place in the 3D view looks from, and which way, in millimetres.
+fn sight(view: &viewport::View, at: glam::Vec2, aspect: f32) -> ([f64; 3], [f64; 3]) {
+    let ray = view.camera.ray(at, aspect);
+    let eye = view.scene.place(ray.origin);
+    let ahead = view.scene.place(ray.origin + ray.direction);
+    (eye, [0, 1, 2].map(|i| ahead[i] - eye[i]))
 }
 
 #[cfg(test)]
@@ -21885,6 +21911,22 @@ mod tests {
             let _ = ui.0.update(Message::View(pick));
         };
         click(&mut ui, 1000.0, 1000.0);
+        // The line follows the pointer from there.
+        let place =
+            ui.0.scene
+                .locate(paramaxis_core::Point2::new(2500.0, 3000.0), z);
+        let seen = camera.view_projection(1.5).project_point3(place);
+        let hover = viewport::Message::Hover {
+            at: glam::Vec2::new(seen.x, seen.y),
+            aspect: 1.5,
+        };
+        let _ = ui.0.update(Message::View(hover));
+        let sketch = ui.0.view.sketch.clone().unwrap();
+        let end = sketch.last().unwrap().0;
+        assert!(
+            (end.x - 2500.0).abs() < 5.0 && (end.y - 3000.0).abs() < 5.0,
+            "{sketch:?}"
+        );
         click(&mut ui, 4000.0, 1000.0);
         ui.named(key::Named::Enter);
         let lines: Vec<_> = ui.0.doc.model_lines().map(|(id, _)| id).collect();
@@ -21899,6 +21941,10 @@ mod tests {
             near(points[1].0.x, 4000.0) && near(points[1].1, z),
             "{points:?}"
         );
+        // Once done, nothing is left drawn.
+        ui.named(key::Named::Escape);
+        ui.named(key::Named::Escape);
+        assert_eq!(ui.0.view.sketch, None);
     }
 
     #[test]

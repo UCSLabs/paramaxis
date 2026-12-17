@@ -295,6 +295,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 284. Panel schedules: a schedule of the circuits of a selected panel, with load, current and rating, that goes on sheets, kept as file format 182
 285. Graphical column schedule: columns drawn against the levels under their grid crossings
 286. Model lines drawn in the 3D view, where each click meets the work plane
+287. The model line being drawn in 3D follows the pointer
 
 Cloud features are excluded, as in the spec (21).
 
@@ -354,7 +355,7 @@ engineer to look at the results of the structural and energy checks.
 - Model lines on an upright plane are edited in an elevation or a section that looks straight at
   it, which has to be there already. On elevations and sections, new lines snap to ends and corners only.
   Model lines have no phase and
-  are drawn in the 3D view without snaps or a line following the pointer, and it does not show the grid of the work plane. Model text is in Fira Sans
+  are drawn in the 3D view without snaps, and it does not show the grid of the work plane. Model text is in Fira Sans
   only, without kerning or letters that join, and reads from left to right. Its material is a colour
   from a short list, not one of the project's materials.
 - Whole tabs of the ribbon can be put away, but not single panels, and buttons added to the top

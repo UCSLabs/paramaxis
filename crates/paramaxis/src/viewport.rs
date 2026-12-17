@@ -44,6 +44,11 @@ pub enum Message {
     },
     /// Lets go of it.
     Stretched,
+    /// The pointer is over it, while something is drawn there.
+    Hover {
+        at: Vec2,
+        aspect: f32,
+    },
     /// Takes what is selected further, or takes hold of it.
     Pull(Pull),
     /// Lets go of that, to stay there or go back.
@@ -82,6 +87,9 @@ pub struct View {
     pub drags: Option<bool>,
     /// What is being dragged.
     pub carried: Option<Box<Carried>>,
+    /// Lines being drawn, through points in plan and by elevation, while the
+    /// pointer is followed.
+    pub sketch: Option<Arc<Vec<(paramaxis_core::Point2, f64)>>>,
 }
 
 impl View {
@@ -128,7 +136,11 @@ impl View {
                 }
             }
             // Those are for the app.
-            Message::Menu { .. } | Message::Stretched | Message::Pull(_) | Message::Dropped(_) => {}
+            Message::Hover { .. }
+            | Message::Menu { .. }
+            | Message::Stretched
+            | Message::Pull(_)
+            | Message::Dropped(_) => {}
         }
         None
     }
@@ -155,7 +167,8 @@ impl View {
 
     pub fn view(&self) -> Element<'_, Message> {
         let model = iced::widget::shader(self).width(Fill).height(Fill);
-        if self.section_box.is_none() && self.crop.is_none() && self.carried.is_none() {
+        let bare = self.section_box.is_none() && self.crop.is_none();
+        if bare && self.carried.is_none() && self.sketch.is_none() {
             return model.into();
         }
         let overlay = iced::widget::canvas(section_box::Overlay(self));
@@ -322,6 +335,11 @@ impl shader::Program<Message> for &View {
                             return None;
                         }
                         return publish(Message::Pull(held.pull(state.modifiers, bounds)));
+                    }
+                    if state.drag.is_none() && self.sketch.is_some() {
+                        let at = Point::ORIGIN + (position - bounds.position());
+                        let at = normalised(at, bounds);
+                        return publish(Message::Hover { at, aspect });
                     }
                     // What the pointer is over is drawn larger.
                     if state.drag.is_none() && (self.section_box.is_some() || self.crop.is_some()) {

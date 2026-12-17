@@ -252,6 +252,18 @@ impl<Message> canvas::Program<Message> for Overlay<'_> {
         if let Some(carried) = &view.carried {
             carried.draw(view, &mut frame);
         }
+        if let Some(sketch) = &view.sketch {
+            let at = |(p, z): &(Point2, f64)| {
+                seen(&view.camera, view.scene.locate(*p, *z), bounds.size())
+            };
+            let points: Vec<_> = sketch.iter().filter_map(at).collect();
+            let stroke = Stroke::default()
+                .with_color(theme.palette().primary)
+                .with_width(2.0);
+            for pair in points.windows(2) {
+                frame.stroke(&Path::line(pair[0], pair[1]), stroke);
+            }
+        }
         let Some(of) = &view.section_box else {
             crop(&mut frame);
             return vec![frame.into_geometry()];
