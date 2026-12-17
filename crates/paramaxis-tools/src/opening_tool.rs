@@ -94,6 +94,8 @@ impl OpeningTool {
     ) -> Option<OpeningPlacement> {
         let host = pick_wall(walls, pointer.at, pointer.reach * 1.5)?;
         let wall = walls.iter().find(|w| w.id == host)?;
+        let wall = &as_whole(doc, wall)?;
+        let host = wall.id;
         let width = doc.parameter(self.settings.type_id, BuiltIn::Width).ok()?;
         let Some(Value::Length(width)) = width.value else {
             return None;
@@ -343,4 +345,19 @@ fn place_along(wall: &PlanWall, pointer: Pointer) -> f64 {
         length - round(length - at)
     };
     along.clamp(0.0, length)
+}
+
+/// A wall that is drawn as one of its parts, as the whole of it: what goes
+/// in it goes in the wall, which the parts then follow.
+fn as_whole(doc: &Document, drawn: &PlanWall) -> Option<PlanWall> {
+    let Ok(host) = doc.host_of_part(drawn.id) else {
+        return Some(drawn.clone());
+    };
+    let g = doc.wall_geometry(host).ok()?;
+    Some(PlanWall {
+        id: host,
+        location_line: g.location_line,
+        faces: [g.exterior_face, g.interior_face],
+        ..drawn.clone()
+    })
 }

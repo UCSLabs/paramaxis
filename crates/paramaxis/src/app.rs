@@ -12273,6 +12273,26 @@ mod tests {
     }
 
     #[test]
+    fn doors_go_in_walls_shown_as_parts() {
+        let (mut ui, [a, b]) = room();
+        ui.named(key::Named::Escape);
+        let walls: BTreeSet<_> = ui.0.model.walls().keys().copied().collect();
+        ui.0.set_selection(walls.clone());
+        ui.0.run(Command::CreateParts);
+        assert!(
+            !ui.0.doc.parts_of(*walls.first().unwrap()).is_empty(),
+            "{}",
+            ui.0.status()
+        );
+        ui.named(key::Named::Escape);
+        ui.type_keys("dr");
+        ui.click(Point::new((a.x + b.x) / 2.0, a.y));
+        let shapes = ui.0.model.walls().values();
+        let placed = shapes.flat_map(|s| s.openings()).count();
+        assert_eq!(placed, 1, "{}", ui.0.status());
+    }
+
+    #[test]
     fn a_selection_is_narrowed_by_category() {
         let (mut ui, [a, b]) = room();
         ui.type_keys("dr");
