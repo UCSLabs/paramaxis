@@ -275,6 +275,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 264. Areas of ground in materials of their own, and lines that label contours with their heights (9.9)
 265. Rows of headings with a height of their own, and bold, italic or underlined lettering for the title, headings and rows of schedules (15.5)
 266. Structural, heating and cooling, and energy results marked as indicative in their windows, reports and MCP answers
+267. Projects opened by double-clicking them in the Finder, whether Paramaxis is open or not, with IFC files under Open With
 
 Cloud features are excluded, as in the spec (21).
 
@@ -315,7 +316,7 @@ Views, sheets and documents:
 Release:
 
 24. Structural and energy results marked as indicative wherever they are shown or written out (done)
-25. Files opened by double-clicking them
+25. Files opened by double-clicking them (done)
 26. A version that says which it is, and notes of what changed
 27. A project to start from that shows what there is, and a guide to the first hour
 28. Help with pictures
@@ -749,6 +750,9 @@ engineer to look at the results of the structural and energy checks.
 - Only levels and grids can be copied and watched, not walls, columns or floors. A change of
   name there is not reported, and differences can be accepted or no longer watched, but not
   put off or commented on.
+- Double-clicking a project opens it on a Mac only, in the one window there is, after asking
+  about unsaved changes; Windows and Linux will need the same when they are built. An IFC file
+  is opened with Paramaxis only from Open With, not by double-clicking it.
 - Structural, heating and cooling, and energy results say they are indicative at the top of
   their windows, reports and MCP answers, but not in gbXML files, which hold the model and no
   results. Flows in services and currents in panels are not marked so.

@@ -842,6 +842,7 @@ impl App {
         app.set_dark(app.preferences.dark);
         app.follow_fade();
         app.follow_study();
+        crate::given::listen();
         let task = file.map_or_else(Task::none, |path| files::read(path).map(Message::File));
         (app, task)
     }
@@ -6909,7 +6910,9 @@ impl App {
             true => Subscription::run(crate::recovery::ticking).map(Message::Recovery),
             false => Subscription::none(),
         };
-        let input = Subscription::batch([keys, close, assistants, walk, study, recovery]);
+        let given = Subscription::run(crate::given::files)
+            .map(|path| Message::File(files::Message::Given(path)));
+        let input = Subscription::batch([keys, close, assistants, walk, study, recovery, given]);
         if self.bench.is_some() {
             Subscription::batch([input, window::frames().map(Message::Frame)])
         } else {

@@ -14,5 +14,52 @@
 	<key>LSMinimumSystemVersion</key><string>11.0</string>
 	<key>LSApplicationCategoryType</key><string>public.app-category.graphics-design</string>
 	<key>NSHighResolutionCapable</key><true/>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key><string>Paramaxis project</string>
+			<key>CFBundleTypeRole</key><string>Editor</string>
+			<key>LSHandlerRank</key><string>Owner</string>
+			<key>CFBundleTypeIconFile</key><string>Paramaxis</string>
+			<key>LSItemContentTypes</key>
+			<array><string>com.ucslabs.paramaxis.project</string></array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key><string>IFC model</string>
+			<key>CFBundleTypeRole</key><string>Viewer</string>
+			<key>LSHandlerRank</key><string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array><string>org.buildingsmart.ifc</string></array>
+		</dict>
+	</array>
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeIdentifier</key><string>com.ucslabs.paramaxis.project</string>
+			<key>UTTypeDescription</key><string>Paramaxis project</string>
+			<key>UTTypeIconFile</key><string>Paramaxis</string>
+			<key>UTTypeConformsTo</key>
+			<array><string>public.data</string><string>public.content</string></array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array><string>paramaxis</string></array>
+			</dict>
+		</dict>
+	</array>
+	<key>UTImportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeIdentifier</key><string>org.buildingsmart.ifc</string>
+			<key>UTTypeDescription</key><string>IFC model</string>
+			<key>UTTypeConformsTo</key>
+			<array><string>public.data</string></array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array><string>ifc</string></array>
+			</dict>
+		</dict>
+	</array>
 </dict>
 </plist>

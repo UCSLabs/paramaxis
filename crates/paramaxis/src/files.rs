@@ -29,6 +29,8 @@ pub enum Message {
     /// Where to save was chosen, or not.
     Chosen(Option<PathBuf>),
     Answered(Answer),
+    /// The system asked for a file to be opened, such as one double-clicked.
+    Given(PathBuf),
 }
 
 /// A file that was opened.
@@ -52,6 +54,8 @@ pub enum Answer {
 pub enum Leaving {
     New,
     Open,
+    /// The file that the system asked for.
+    Given,
     Close,
 }
 
@@ -65,6 +69,8 @@ pub struct Files {
     saved: u64,
     /// Waiting on the unsaved-changes question, or on the save it led to.
     leaving: Option<Leaving>,
+    /// A file the system asked to open, once the current one is safe to leave.
+    given: Option<PathBuf>,
     asking: bool,
     /// A system dialog is open.
     busy: bool,
@@ -78,6 +84,7 @@ impl Files {
             written: None,
             saved: doc.state(),
             leaving: None,
+            given: None,
             asking: false,
             busy: false,
         }
@@ -107,6 +114,7 @@ impl Files {
             written,
             saved: u64::MAX,
             leaving: None,
+            given: None,
             asking: false,
             busy: false,
         }
@@ -209,6 +217,14 @@ impl App {
             Message::New => self.leave(Leaving::New),
             Message::Open => self.leave(Leaving::Open),
             Message::Close => self.leave(Leaving::Close),
+            Message::Given(path) => {
+                let same = |a: &Path| a.canonicalize().ok() == path.canonicalize().ok();
+                if self.files.path.as_deref().is_some_and(same) {
+                    return Task::none();
+                }
+                self.files.given = Some(path);
+                self.leave(Leaving::Given)
+            }
             Message::Save => match self.files.path.clone() {
                 Some(_) if self.files.is_stale() => {
                     // An assistant, or another window, has been at work on it.
@@ -316,6 +332,13 @@ impl App {
                 self.files.busy = true;
                 system::ask_what_to_open()
             }
+            Leaving::Given => match self.files.given.take() {
+                Some(path) => {
+                    self.files.busy = true;
+                    read(path)
+                }
+                None => Task::none(),
+            },
             Leaving::Close => {
                 self.recovery.close();
                 iced::exit()
@@ -565,6 +588,36 @@ mod tests {
         // Nothing to lose this time, so nothing to ask.
         send(&mut app, Message::New);
         assert!(!app.files.is_blocking());
+    }
+
+    #[test]
+    fn files_the_system_gives_are_opened_once_the_last_is_safe() {
+        let folder = Folder::new("given");
+        let path = folder.0.join("Given.paramaxis");
+        let mut app = app();
+        send(&mut app, Message::Chosen(Some(path.clone())));
+        // The one already open is left as it is.
+        edit(&mut app);
+        send(&mut app, Message::Given(path.clone()));
+        assert!(!app.files.is_blocking() && app.files.given.is_none());
+
+        let other = folder.0.join("Other.paramaxis");
+        send(&mut app, Message::Given(other.clone()));
+        assert!(app.files.asking, "the changes are asked about first");
+        assert_eq!(app.files.given.as_ref(), Some(&other));
+        send(&mut app, Message::Answered(Answer::Cancel));
+        assert!(app.files.is_modified(&app.doc));
+        send(&mut app, Message::Given(other.clone()));
+        send(&mut app, Message::Answered(Answer::Discard));
+        assert!(
+            app.files.busy && app.files.given.is_none(),
+            "it is being read"
+        );
+        send(
+            &mut app,
+            Message::Loaded(Ok(Some(Box::new(load(path).unwrap())))),
+        );
+        assert_eq!(app.title(), "Given - Paramaxis");
     }
 
     #[test]
