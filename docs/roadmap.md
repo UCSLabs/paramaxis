@@ -325,6 +325,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 314. Walkthroughs cropped, and saved pictures cut to the crop
 315. Rails of stairs and ramps of a railing type
 316. Tread numbers skip landings
+317. Floors and shafts left behind by their walls are named in the status bar
 
 Cloud features are excluded, as in the spec (21).
 
@@ -438,7 +439,7 @@ engineer to look at the results of the structural and energy checks.
   a leaf opens.
 - Edges of floors, ceilings, roofs and soffits follow walls that they were picked from, but not other
   things they were picked along. If a wall leaves an edge no room, the boundary stays as it was and
-  nothing says so. Splitting a wall splits a straight edge of a floor or shaft that follows it, each part following its own wall, but not a curved one. Shafts follow walls picked for them as floors do; extruded roofs
+  the status bar says so. Splitting a wall splits a straight edge of a floor or shaft that follows it, each part following its own wall, but not a curved one. Shafts follow walls picked for them as floors do; extruded roofs
   follow nothing, and an assistant cannot ask for it. A shaft
   that stops part way through a floor still cuts all of it, and shafts show in 3D and elevations as lines round them,
   not as solids. A roof

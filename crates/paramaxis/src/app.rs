@@ -6459,6 +6459,12 @@ impl App {
         self.follow_fade();
         self.follow_study();
         let changes = self.doc.take_changes();
+        if let Some(left) = self.doc.left_behind(&changes).first() {
+            let name = self.doc.name(*left).unwrap_or_default();
+            self.notice = Some(format!(
+                "{name} is left as it was: the walls that its edges follow leave it no room."
+            ));
+        }
         // Rearranging a sheet changes nothing that is drawn on it.
         let on_sheet = |id: &ElementId| {
             let side = self.doc.drafted_side(*id);

@@ -310,3 +310,24 @@ fn a_shaft_follows_its_walls() {
     h.slide(&[h.walls[1]], 500.0, 0.0);
     assert_eq!(corners(&h)[1], (4000, 1000), "it stays where it was drawn");
 }
+
+#[test]
+fn what_walls_leave_no_room_is_said_to_be_left_behind() {
+    let mut h = House::floor();
+    let all: BTreeSet<_> = h.walls.iter().copied().collect();
+    assert!(h.p.doc.left_behind(&all).is_empty());
+    let before = h.corners(h.slab);
+    // The east wall turns to run along the north one, which leaves no corner
+    // between them.
+    let east = h.walls[1];
+    let was = h.p.doc.wall_geometry(east).unwrap().centerline;
+    let along = Line2::new(Point2::new(5000.0, 4000.0), Point2::new(0.0, 4000.0));
+    let moved = h.p.doc.transact("Turn", |t| t.set_wall_line(east, along));
+    moved.unwrap();
+    assert_eq!(h.corners(h.slab), before, "it stays as it was");
+    assert_eq!(h.p.doc.left_behind(&[east].into()), [h.slab]);
+    // And is not once there is room again.
+    let back = h.p.doc.transact("Back", |t| t.set_wall_line(east, was));
+    back.unwrap();
+    assert!(h.p.doc.left_behind(&all).is_empty());
+}

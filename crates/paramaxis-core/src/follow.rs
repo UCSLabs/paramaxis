@@ -90,7 +90,7 @@ impl EdgeWall {
 }
 
 /// One loop of a boundary, with all that is known of each of its edges.
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct Refit {
     points: Vec<Point2>,
     slopes: Vec<Option<f64>>,
@@ -212,6 +212,43 @@ impl Slab {
 }
 
 impl Document {
+    /// The lines of the walls that edges follow, for those that are no longer on them.
+    fn moved_lines(&self, refit: &Refit) -> Vec<Option<Line2>> {
+        let moved = |(edge, wall): (Line2, &Option<EdgeWall>)| {
+            let wall = (*wall)?;
+            let line = wall.line(&self.wall_geometry(wall.wall).ok()?);
+            (!lies_on(edge, line)).then_some(line)
+        };
+        refit
+            .edges()
+            .into_iter()
+            .zip(&refit.walls)
+            .map(moved)
+            .collect()
+    }
+
+    /// What follows walls but has been left where it was because they left it
+    /// no room: floors, ceilings, roofs, soffits and shafts that follow any of
+    /// the walls given.
+    pub fn left_behind(&self, walls: &BTreeSet<ElementId>) -> Vec<ElementId> {
+        let stuck = |refits: Vec<Refit>| {
+            refits.iter().any(|refit| {
+                let lines = self.moved_lines(refit);
+                lines.iter().any(Option::is_some) && refit.clone().onto(&lines).is_none()
+            })
+        };
+        let follows = |edges: &[Vec<Option<EdgeWall>>]| {
+            let mut all = edges.iter().flatten().flatten();
+            all.any(|w| walls.contains(&w.wall))
+        };
+        let left = self.instances().filter(|(_, i)| match &i.shape {
+            Shape::Slab(slab) => follows(&slab.walls) && stuck(slab.refits()),
+            Shape::Shaft(shaft) => follows(&shaft.walls) && stuck(shaft.refits()),
+            _ => false,
+        });
+        left.map(|(id, _)| id).collect()
+    }
+
     /// The wall that each edge of each loop of a floor, ceiling or roof
     /// follows. Empty if none do.
     pub fn slab_walls(&self, slab: ElementId) -> Result<Vec<Vec<Option<ElementId>>>> {
@@ -336,21 +373,6 @@ impl Transaction<'_> {
         self.update_shaft(id, |s| {
             s.walls = refits.into_iter().map(|r| r.walls).collect()
         })
-    }
-
-    /// The lines of the walls that edges follow, for those that are no longer on them.
-    fn moved_lines(&self, refit: &Refit) -> Vec<Option<Line2>> {
-        let moved = |(edge, wall): (Line2, &Option<EdgeWall>)| {
-            let wall = (*wall)?;
-            let line = wall.line(&self.wall_geometry(wall.wall).ok()?);
-            (!lies_on(edge, line)).then_some(line)
-        };
-        refit
-            .edges()
-            .into_iter()
-            .zip(&refit.walls)
-            .map(moved)
-            .collect()
     }
 
     fn settle(&mut self, id: ElementId, slab: Slab) -> Result<()> {
