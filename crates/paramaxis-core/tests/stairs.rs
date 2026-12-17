@@ -232,6 +232,35 @@ fn railings_run_along_a_path() {
     let xs = post.outline.iter().map(|p| p.x);
     let wide = xs.clone().fold(f64::MIN, f64::max) - xs.fold(f64::MAX, f64::min);
     assert!((wide - 60.0).abs() < 0.01, "{wide}");
+    // And how far apart balusters are between the posts, none being usual.
+    let was = count(&h);
+    h.edit(|t| t.set_parameter(kind, BuiltIn::BalusterSpacing, Value::Length(100.0)));
+    let parts = &h.model.components()[&rail].prisms;
+    let size = |p: &&Prism| {
+        let span = |of: fn(&Point2) -> f64| {
+            let all = p.outline.iter().map(of);
+            all.clone().fold(f64::MIN, f64::max) - all.fold(f64::MAX, f64::min)
+        };
+        span(|q| q.x).max(span(|q| q.y))
+    };
+    let balusters: Vec<_> = parts.iter().filter(|p| size(p) < 21.0).collect();
+    assert_eq!(parts.len(), was + balusters.len());
+    // Four in each half metre between posts, and as near to that as goes
+    // between the ends and the posts nearest them.
+    assert_eq!(balusters.len(), 4 * 4 + 4 * 3);
+    assert!(
+        balusters.iter().all(|b| b.high - b.low == 860.0),
+        "up to the handrail"
+    );
+    let mut refused = |v: f64| {
+        h.p.doc
+            .transact("Bad", |t| {
+                t.set_parameter(kind, BuiltIn::BalusterSpacing, Value::Length(v))
+            })
+            .is_err()
+    };
+    assert!(refused(10.0) && refused(-100.0) && !refused(0.0));
+    h.edit(|t| t.set_parameter(kind, BuiltIn::BalusterSpacing, Value::Length(100.0)));
     // Its type says what it is made of.
     let oak = h.edit(|t| t.add_material("Oak"));
     let coat = h.p.doc.material(oak).unwrap().coat;

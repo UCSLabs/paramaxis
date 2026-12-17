@@ -2287,6 +2287,7 @@ pub(crate) fn is_stored(b: BuiltIn) -> bool {
             | BuiltIn::PostSpacing
             | BuiltIn::PostWidth
             | BuiltIn::LowerRails
+            | BuiltIn::BalusterSpacing
             | BuiltIn::RailMaterial
             | BuiltIn::TypeMark
             | BuiltIn::TypeComments

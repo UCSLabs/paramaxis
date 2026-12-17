@@ -346,6 +346,7 @@ impl Document {
                 Some(Value::Integer(v)) => *v as u32,
                 _ => usual.lower,
             },
+            balusters: length(BuiltIn::BalusterSpacing, usual.balusters),
         }
     }
 }

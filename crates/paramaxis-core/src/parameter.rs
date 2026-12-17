@@ -359,6 +359,7 @@ built_ins! {
     PostSpacing, "Maximum Post Spacing", Length, Construction, Type;
     PostWidth, "Post Width", Length, Construction, Type;
     LowerRails, "Rails Under the Handrail", Integer, Construction, Type;
+    BalusterSpacing, "Baluster Spacing", Length, Construction, Type;
     TextMaterial, "Material", Material, Graphics, Instance;
     RailMaterial, "Material", Material, Construction, Type;
 }

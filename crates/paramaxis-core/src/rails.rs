@@ -14,6 +14,9 @@ pub struct RailingMake {
     pub post: f64,
     /// Rails under the handrail, spaced evenly between it and the floor.
     pub lower: u32,
+    /// How far apart balusters are, from the middle of one to the next, or 0
+    /// for none.
+    pub balusters: f64,
 }
 
 impl Default for RailingMake {
@@ -22,9 +25,13 @@ impl Default for RailingMake {
             apart: 1000.0,
             post: 40.0,
             lower: 1,
+            balusters: 0.0,
         }
     }
 }
+
+/// How wide a baluster is, each way.
+const BALUSTER: f64 = 20.0;
 
 /// How far apart posts of stairs are, at most.
 const APART: f64 = 1000.0;
@@ -109,20 +116,41 @@ pub(crate) fn rails(stops: &[Stop], height: f64, make: RailingMake) -> Vec<Prism
         let slope = (to.z - from.z) / length;
         let is_corner = |i: usize| turns[i].abs() > CORNER;
         // One at the far end of each length, and the first has another.
+        let mut posts = vec![];
         if i == 0 && !is_closed {
-            let along = half.min(length / 2.0);
-            prisms.push(post(frame, along, from.z + slope * along));
+            posts.push(half.min(length / 2.0));
         }
         let spaces = (length / apart).ceil().max(1.0) as u32;
-        for n in 1..spaces {
-            let along = length * f64::from(n) / f64::from(spaces);
-            prisms.push(post(frame, along, from.z + slope * along));
-        }
+        posts.extend((1..spaces).map(|n| length * f64::from(n) / f64::from(spaces)));
         if i + 1 == count && !is_closed {
-            let along = (length - half).max(length / 2.0);
-            prisms.push(post(frame, along, from.z + slope * along));
+            posts.push((length - half).max(length / 2.0));
         } else if to.post || is_corner(i + 1) {
-            prisms.push(post(frame, length, to.z));
+            posts.push(length);
+        }
+        for along in &posts {
+            prisms.push(post(frame, *along, from.z + slope * along));
+        }
+        // Balusters between the posts, as evenly as they go between each two.
+        let mut ends = posts.clone();
+        ends.extend([0.0, length]);
+        ends.sort_by(f64::total_cmp);
+        let clear = half + BALUSTER;
+        for pair in ends.windows(2).filter(|_| make.balusters > 0.0) {
+            let (a, b) = (pair[0], pair[1]);
+            let spaces = ((b - a) / make.balusters).round().max(1.0) as u32;
+            for n in 1..spaces {
+                let along = a + (b - a) * f64::from(n) / f64::from(spaces);
+                if posts.iter().any(|p| (p - along).abs() < clear) {
+                    continue;
+                }
+                let outline = frame.strip(
+                    along - BALUSTER / 2.0,
+                    along + BALUSTER / 2.0,
+                    BALUSTER / 2.0,
+                );
+                let z = from.z + slope * along;
+                prisms.push(prism(outline, z, z + height - 40.0, STEEL));
+            }
         }
         // Cut along the line that halves each corner.
         let mitre = |turn: f64, half: f64| {

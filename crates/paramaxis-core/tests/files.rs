@@ -203,6 +203,7 @@ fn everything() -> (Project, ElementId) {
             let bars = t.duplicate_type(t.type_of(rail)?, "Bars")?;
             t.set_parameter(bars, BuiltIn::LowerRails, Value::Integer(4))?;
             t.set_parameter(bars, BuiltIn::PostSpacing, Value::Length(800.0))?;
+            t.set_parameter(bars, BuiltIn::BalusterSpacing, Value::Length(120.0))?;
             let bronze = Value::Material(Some(t.add_material("Bronze")?));
             t.set_parameter(bars, BuiltIn::RailMaterial, bronze.clone())?;
             t.change_type(rail, bars)?;
@@ -3000,12 +3001,19 @@ fn files_saved_by_format_191_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_192_still_open() {
+    let doc = Document::from_file(include_str!("data/format-192.paramaxis")).unwrap();
+    assert!(doc.levels().len() >= 2);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_192_still_open() {
-    assert_eq!(FORMAT_VERSION, 192);
-    let text = include_str!("data/format-192.paramaxis");
+fn files_saved_by_format_193_still_open() {
+    assert_eq!(FORMAT_VERSION, 193);
+    let text = include_str!("data/format-193.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

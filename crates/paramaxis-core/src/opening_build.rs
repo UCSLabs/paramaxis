@@ -311,6 +311,7 @@ pub(crate) fn check_make(b: BuiltIn, value: &Value) -> Result<()> {
         }
         (BuiltIn::PostSpacing, Value::Length(v)) => (100.0..=5000.0).contains(v),
         (BuiltIn::PostWidth, Value::Length(v)) => (10.0..=200.0).contains(v),
+        (BuiltIn::BalusterSpacing, Value::Length(v)) => *v == 0.0 || (50.0..=500.0).contains(v),
         (BuiltIn::LowerRails, Value::Integer(v)) => (0..=crate::rails::MOST_RAILS).contains(v),
         _ => true,
     };
@@ -323,6 +324,7 @@ pub(crate) fn check_make(b: BuiltIn, value: &Value) -> Result<()> {
         BuiltIn::PostSpacing => "from 100 to 5000 mm",
         BuiltIn::PostWidth => "from 10 to 200 mm",
         BuiltIn::LowerRails => "from 0 to 8",
+        BuiltIn::BalusterSpacing => "from 50 to 500 mm, or is 0 for none",
         _ => "from 0 to 2000 mm",
     };
     Err(Error::InvalidValue(format!("{} goes {limits}", b.name())))
