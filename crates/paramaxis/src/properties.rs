@@ -99,6 +99,8 @@ pub enum Message {
     ViewScopeBox(ElementId, Option<ElementId>),
     /// The same for a 3D view, which is cut to it.
     UprightScopeBox(Option<Side>, Option<ElementId>),
+    /// How wide a 3D view sees across its shorter side, in degrees.
+    UprightAngle(Option<Side>, u32),
     ViewPhaseFilter(ElementId, PhaseFilter),
     /// Shows another level under that of a plan, or none.
     ViewUnderlay(ElementId, Option<Underlay>),
@@ -603,6 +605,24 @@ fn upright_palette<'a>(
             list.text_size(TEXT_SIZE).padding([2, 6]).width(Fill).into(),
         )
     });
+    let angle = matches!(side, None | Some(Side::Model(_))).then(|| {
+        let saved = upright
+            .saved
+            .map_or(paramaxis_core::Orientation::USUAL, |s| s.angle);
+        let now = saved.to_degrees().round() as u32;
+        let mut angles: Vec<_> = ANGLES.iter().map(|a| Degrees(*a)).collect();
+        if !ANGLES.contains(&now) {
+            angles.push(Degrees(now));
+            angles.sort_by_key(|a| a.0);
+        }
+        let list = pick_list(angles, Some(Degrees(now)), move |a| {
+            Message::UprightAngle(side, a.0)
+        });
+        field(
+            "Field of view",
+            list.text_size(TEXT_SIZE).padding([2, 6]).width(Fill).into(),
+        )
+    });
     let rows = column![
         text(panel.title(doc))
             .size(TEXT_SIZE)
@@ -611,6 +631,7 @@ fn upright_palette<'a>(
         field("Phase", phase.into()),
         field("Phase filter", filter),
         scope,
+        angle,
         row![
             small_button("Visibility…", Message::Visibility),
             small_button("Save as template", Message::SaveUprightTemplate(panel)),
@@ -1306,6 +1327,19 @@ fn editor<'a>(doc: &Document, p: &Parameter, drafts: &Drafts) -> Element<'a, Mes
 
 /// The elements that a parameter can be.
 /// Every scope box as a choice, after none.
+/// How wide 3D views can see, in degrees.
+const ANGLES: [u32; 8] = [20, 30, 45, 60, 75, 90, 110, 130];
+
+/// An angle in a list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Degrees(u32);
+
+impl fmt::Display for Degrees {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}°", self.0)
+    }
+}
+
 pub fn scope_boxes(doc: &Document) -> Vec<Choice> {
     let mut boxes = vec![Choice {
         id: None,

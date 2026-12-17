@@ -311,6 +311,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 300. Shafts picked from walls follow them when they move
 301. Edges of shafts follow both parts of a split wall
 302. 29 February is a date the sun can be set to
+303. Field of view of a 3D view, in its Properties
 
 Cloud features are excluded, as in the spec (21).
 
@@ -407,7 +408,7 @@ engineer to look at the results of the structural and energy checks.
   perspective, so things much nearer or further off than the middle can fall on the other side of its
   edge there. Walkthroughs cannot be cropped. The way a walkthrough goes is dragged only in plans, and its heights are changed only from where the
   camera is. It is saved as pictures and not as a video, all of one size. Doors stay shut
-  as it goes through them, and how wide a camera sees cannot be set.
+  as it goes through them, and how wide a camera sees is chosen from a list, not typed.
 - Two crossing walls still overlap, with no choice of which runs through, if either curves,
   leans or is a curtain wall, if a door or window of the one that stops is there, if a third wall
   passes through the same place, or if they are under different roofs. Where walls of different heights

@@ -6052,6 +6052,29 @@ impl App {
             M::UprightScopeBox(side, scope) => {
                 self.change("Scope Box", |t| t.set_upright_scope_box(side, scope));
             }
+            M::UprightAngle(side, degrees) => {
+                let id = match side {
+                    Some(paramaxis_core::Side::Model(id)) => Some(id),
+                    _ => None,
+                };
+                let angle = f64::from(degrees).to_radians();
+                let mut upright = self.doc.upright(side);
+                let open = self
+                    .open_3d(id)
+                    .map(|(view, _)| self.orientation_of(id, view));
+                let Some(from) = open.or(upright.saved) else {
+                    return;
+                };
+                upright.saved = Some(paramaxis_core::Orientation { angle, ..from });
+                self.change("Field of View", |t| t.set_upright(upright));
+                let view = match id == self.saved_view {
+                    true => Some(&mut self.view),
+                    false => self.waiting.get_mut(&id).map(|w| &mut w.view),
+                };
+                if let Some(view) = view {
+                    view.camera = view.camera.seeing(angle as f32);
+                }
+            }
             M::ViewPhase(view, phase) => {
                 // The last phase stays the last when more are added after it.
                 let phase = Some(phase).filter(|p| self.doc.phases().last() != Some(p));
@@ -10060,6 +10083,29 @@ mod tests {
             t.move_joined(&ids, 500.0 * dx / length, 500.0 * dy / length)
         });
         assert!((area(&ui) - was).abs() > 1e5, "{was} {}", area(&ui));
+    }
+
+    #[test]
+    fn a_3d_view_is_told_how_wide_to_see() {
+        let (mut ui, _) = room();
+        ui.0.dock.open(Panel::View);
+        ui.0.last_view = Some(Panel::View);
+        ui.move_to(Point::new(1500.0, 400.0));
+        ui.0.select(None);
+        ui.act(|s| drop(s.find("Field of view").unwrap()));
+        let before = ui.0.view.camera.parts();
+        let to = properties::Message::UprightAngle(None, 90);
+        let _ = ui.0.update(Message::Properties(to));
+        assert!((ui.0.view.camera.angle() - std::f32::consts::FRAC_PI_2).abs() < 1e-5);
+        assert_eq!(
+            ui.0.view.camera.parts(),
+            before,
+            "it still looks from where it did"
+        );
+        let saved = ui.0.doc.upright(None).saved.unwrap();
+        assert!((saved.angle - std::f64::consts::FRAC_PI_2).abs() < 1e-9);
+        ui.key("z", keyboard::Modifiers::COMMAND);
+        assert!(ui.0.doc.upright(None).saved.is_none());
     }
 
     #[test]
