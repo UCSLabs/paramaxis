@@ -20,9 +20,9 @@ use paramaxis_core::{
 };
 use paramaxis_tools::{
     CEILING_CUT, CUT_HEIGHT, Gauge, HoleTool, LayerShape, LineKind, LineTool, ModifyTool,
-    OpeningTool, PlanLine, PlanOpening, PlanSlab, PlanWall, Pointer, Sketch, Snap, SnapKind,
-    WallTool, can_tag, ceilings_on, components_on, faces_at, layer_shapes_on, layers_on, lines_on,
-    model_lines_on, pick_all, slabs_on, tag_place, walls_on, with_symbols,
+    OpeningPart, OpeningTool, PlanLine, PlanOpening, PlanSlab, PlanWall, Pointer, Sketch, Snap,
+    SnapKind, WallTool, can_tag, ceilings_on, components_on, faces_at, layer_shapes_on, layers_on,
+    lines_on, model_lines_on, pick_all, slabs_on, tag_place, walls_on, with_symbols,
 };
 
 use crate::callouts::{self, Callout};
@@ -333,6 +333,9 @@ pub struct Plan {
     wires: Vec<Vec<Point2>>,
     /// How things are drawn, where that is not the usual way.
     looks: HashMap<ElementId, Ink>,
+    /// How parts of things are drawn that are of subcategories drawn other
+    /// than as usual.
+    parts: HashMap<(ElementId, OpeningPart), Ink>,
     /// Edges that are drawn in a way of their own, and what draws them.
     pub linework: Linework,
     /// Opposite corners of the only part to show.
@@ -415,6 +418,7 @@ impl Plan {
             tints: HashMap::new(),
             wires: vec![],
             looks: HashMap::new(),
+            parts: HashMap::new(),
             linework: Linework::default(),
             crop: None,
             hides_crop: false,
@@ -485,6 +489,7 @@ impl Plan {
     /// Takes out what the view hides, and notes how to draw the rest.
     fn apply_look(&mut self, doc: &Document, model: &BuildingModel) {
         self.looks.clear();
+        self.parts.clear();
         let Ok(look) = doc.look(self.id, model) else {
             return;
         };
@@ -524,6 +529,56 @@ impl Plan {
         if let Some(under) = &mut self.under {
             under.keep(shown);
         }
+        if look.has_parts() {
+            self.look_at_parts(doc, &look, &pens);
+        }
+    }
+
+    /// Notes how parts of things are drawn, as their subcategories are.
+    fn look_at_parts(&mut self, doc: &Document, look: &paramaxis_core::Look, pens: &Pens) {
+        let mut found: Vec<(ElementId, Category, OpeningPart, ElementId)> = vec![];
+        for opening in self.walls.iter().flat_map(|w| &w.openings) {
+            let (id, category) = (opening.id, opening.category);
+            for part in OpeningPart::NAMED {
+                let style = part.name().and_then(|name| doc.part_style(category, name));
+                found.extend(style.map(|s| (id, category, part, s)));
+            }
+            for style in opening.own_parts.iter().flatten() {
+                found.push((id, category, OpeningPart::Own(Some(*style)), *style));
+            }
+        }
+        for slab in &self.slabs {
+            let parts = slab.parts.iter().chain(&slab.ridge_parts).flatten();
+            let parts = parts.map(|s| (slab.id, slab.category, OpeningPart::Own(Some(*s)), *s));
+            found.extend(parts);
+        }
+        for (id, category, part, style) in found {
+            let usual = look.of(id);
+            if let Some(graphics) = look.of_part(id, Some(style)).filter(|g| Some(*g) != usual) {
+                let ink = Ink::new(graphics, pens, category.kind());
+                self.parts.insert((id, part), ink);
+            }
+        }
+    }
+
+    /// How a part of something is drawn, by what it stands for.
+    pub fn part_ink(&self, id: ElementId, part: OpeningPart, ink: Color) -> (Ink, bool) {
+        match self.parts.get(&(id, part)) {
+            Some(own) => {
+                let color = own.color.or(self.tints.get(&id).copied());
+                let own = Ink {
+                    color: color.or(Some(ink)),
+                    ..*own
+                };
+                (own, true)
+            }
+            None => (self.ink(id, ink), false),
+        }
+    }
+
+    /// The same for a part of a floor, a stair or anything from a family.
+    fn slab_ink(&self, id: ElementId, part: Option<ElementId>, ink: Color) -> Ink {
+        self.part_ink(id, OpeningPart::Own(part), ink).0
     }
 
     /// What tools snap to. Those that change or fill walls only want its own.
@@ -1181,18 +1236,32 @@ impl Plan {
             {
                 d.fill(slab.loops.iter().map(|l| path(l)).collect(), fill);
             }
-            for outline in &slab.loops {
+            let pen = d.pen;
+            for (i, outline) in slab.loops.iter().enumerate() {
                 if let Some(fill) = fill.filter(|_| !slab.category.is_slab()) {
                     d.fill(vec![path(outline)], fill);
                 }
                 if self.linework.is_on(slab.id) {
                     self.relined(&mut d, slab.id, &closed(outline), THIN);
+                } else if let (own, true) =
+                    self.part_ink(slab.id, OpeningPart::Own(slab.part(i)), INK)
+                {
+                    d.pen = own.pen;
+                    d.outline(path(outline), THIN, own.color());
+                    d.pen = pen;
                 } else {
                     d.outline(path(outline), THIN, ink);
                 }
             }
-            for ridge in &slab.ridges {
-                self.relined(&mut d, slab.id, &ridge.points(), THIN);
+            for (i, ridge) in slab.ridges.iter().enumerate() {
+                match self.part_ink(slab.id, OpeningPart::Own(slab.ridge_part(i)), INK) {
+                    (own, true) if !self.linework.is_on(slab.id) => {
+                        d.pen = own.pen;
+                        d.line(path(&ridge.points()), THIN, own.color());
+                        d.pen = pen;
+                    }
+                    _ => self.relined(&mut d, slab.id, &ridge.points(), THIN),
+                }
             }
             if let Some(laid) = self.faces.get(&slab.id) {
                 let loops: Vec<_> = slab.loops.iter().map(|l| &l[..]).collect();
@@ -1252,8 +1321,15 @@ impl Plan {
         for opening in self.walls.iter().flat_map(|w| &w.openings) {
             if opening.is_cut {
                 d.layer = opening.category.name();
-                for points in opening_lines(opening) {
-                    self.relined(&mut d, opening.id, &points, THIN);
+                for (part, points) in opening.lines() {
+                    match self.part_ink(opening.id, part, INK) {
+                        (own, true) if !self.linework.is_on(opening.id) => {
+                            let pen = std::mem::replace(&mut d.pen, own.pen);
+                            d.line(path(&points), THIN, own.color());
+                            d.pen = pen;
+                        }
+                        _ => self.relined(&mut d, opening.id, &points, THIN),
+                    }
                 }
             }
         }
@@ -1501,15 +1577,7 @@ fn is_cover(fill: paramaxis_core::Color) -> bool {
 
 /// The lines that show an opening: its edges, and what is in it.
 pub fn opening_lines(opening: &PlanOpening) -> Vec<Vec<Point2>> {
-    let [near, far] = opening.ends;
-    let mut lines = vec![vec![near[0], far[0]], vec![near[1], far[1]]];
-    for [hinge, tip, shut] in opening.swings() {
-        lines.push(vec![hinge, tip]);
-        let left = Line2::new(hinge, tip).left_of(shut) > 0.0;
-        lines.push(Line2::around(hinge, tip, shut, left).points());
-    }
-    lines.extend(opening.panes());
-    lines
+    opening.lines().into_iter().map(|(_, l)| l).collect()
 }
 
 /// Half of how wide and how tall the writing of a tag is, in the units of its
@@ -3118,6 +3186,7 @@ impl canvas::Program<Message> for Canvas<'_> {
                 }
                 for slab in &plan.slabs {
                     let ink = plan.ink(slab.id, INK);
+                    let part_ink = |part| plan.slab_ink(slab.id, part, INK);
                     let is_filled = plan.under.is_some() && slab.category.is_slab();
                     match plan.thin.get(&slab.id) {
                         Some(middle) => {
@@ -3128,7 +3197,7 @@ impl canvas::Program<Message> for Canvas<'_> {
                             frame,
                             slab,
                             view,
-                            (ink, &plan.linework),
+                            (&part_ink, &plan.linework),
                             plan.fill_of(slab)
                                 .filter(|_| !is_filled)
                                 .map(|f| plan.shade(f)),
@@ -4300,7 +4369,7 @@ fn draw_slab(
     frame: &mut Frame,
     slab: &PlanSlab,
     view: Transform,
-    (ink, linework): (Ink, &Linework),
+    (ink, linework): (&dyn Fn(Option<ElementId>) -> Ink, &Linework),
     fill: Option<Color>,
 ) {
     let size = frame.size();
@@ -4308,17 +4377,19 @@ fn draw_slab(
     if is_slab && let Some(color) = fill {
         fill_slab(frame, slab, view, color);
     }
-    for points in &slab.loops {
+    for (i, points) in slab.loops.iter().enumerate() {
         let path = outline(points, view, size);
         if let Some(fill) = fill.filter(|_| !is_slab) {
             frame.fill(&path, fill);
         }
+        let ink = ink(slab.part(i));
         match linework.is_on(slab.id) {
             true => linework.draw(frame, slab.id, &closed(points), view, ink.stroke(1.0)),
             false => frame.stroke(&path, ink.stroke(1.0)),
         }
     }
-    for ridge in &slab.ridges {
+    for (i, ridge) in slab.ridges.iter().enumerate() {
+        let ink = ink(slab.ridge_part(i));
         linework.draw(frame, slab.id, &ridge.points(), view, ink.stroke(1.0));
     }
 }
@@ -4709,7 +4780,9 @@ fn draw_walls(frame: &mut Frame, plan: &Plan, view: Transform) {
         if opening.is_cut && visible(&points) {
             let ink = plan.ink(opening.id, INK);
             if !plan.linework.is_on(opening.id) {
-                draw_opening(frame, opening, view, ink);
+                draw_opening(frame, opening, view, &|part| {
+                    plan.part_ink(opening.id, part, INK)
+                });
                 continue;
             }
             for points in opening_lines(opening) {
@@ -4720,15 +4793,20 @@ fn draw_walls(frame: &mut Frame, plan: &Plan, view: Transform) {
 }
 
 /// A door as its open leaf and swing, or a window as its sill lines and glass.
-fn draw_opening(frame: &mut Frame, opening: &PlanOpening, view: Transform, ink: Ink) {
+fn draw_opening(
+    frame: &mut Frame,
+    opening: &PlanOpening,
+    view: Transform,
+    ink: &dyn Fn(OpeningPart) -> (Ink, bool),
+) {
     let size = frame.size();
     let screen = |p| view.to_screen(p, size);
     let line = |a, b| Path::line(a, b);
     let [near, far] = opening.ends.map(|end| end.map(screen));
-    let thin = ink.stroke(1.0);
+    let (leaf, swung) = (ink(OpeningPart::Leaf).0, ink(OpeningPart::Swing).0);
     for [hinge, tip, shut] in opening.swings() {
         let [hinge, tip, shut] = [hinge, tip, shut].map(screen);
-        frame.stroke(&line(hinge, tip), ink.stroke(2.5));
+        frame.stroke(&line(hinge, tip), leaf.stroke(2.5));
         let swing = Path::new(|path| {
             path.move_to(tip);
             // A quarter circle, as a curve close enough that the eye cannot tell.
@@ -4738,16 +4816,19 @@ fn draw_opening(frame: &mut Frame, opening: &PlanOpening, view: Transform, ink: 
             };
             path.bezier_curve_to(pull(tip, shut), pull(shut, tip), shut);
         });
-        frame.stroke(&swing, ink.stroke(0.8));
+        frame.stroke(&swing, swung.stroke(0.8));
     }
     // The edges, so that a door reads as one even when shut off from the room.
-    let edge = match opening.category {
-        Category::Windows => thin,
+    let edge = match ink(OpeningPart::Frame) {
+        (frame, own) if own || opening.category == Category::Windows => frame.stroke(1.0),
         _ => stroke(FAINT, 0.5),
     };
     frame.stroke(&line(near[0], far[0]), edge);
     frame.stroke(&line(near[1], far[1]), edge);
-    for pane in opening.panes() {
+    let panes = opening.lines().into_iter();
+    let panes = panes.filter(|(p, _)| matches!(p, OpeningPart::Glass | OpeningPart::Own(_)));
+    for (part, pane) in panes {
+        let thin = ink(part).0.stroke(1.0);
         let path = Path::new(|path| {
             for (i, point) in pane.into_iter().map(screen).enumerate() {
                 match i {
@@ -4803,7 +4884,7 @@ fn draw_new_opening(frame: &mut Frame, shape: &WallShape, view: Transform) {
     let body = outline(&shown.outline(), view, size);
     frame.fill(&body, tone(SHEET));
     frame.fill(&body, tone(ACCENT.scale_alpha(0.2)));
-    draw_opening(frame, &shown, view, ACCENT.into());
+    draw_opening(frame, &shown, view, &|_| (ACCENT.into(), false));
 }
 
 fn draw_wall_tool(frame: &mut Frame, tool: &WallTool, view: Transform) {

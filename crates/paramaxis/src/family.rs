@@ -20,6 +20,8 @@ use crate::family_plan::{self, Draws, Plan, Spot};
 use crate::properties::{self, Choice};
 use crate::viewport::{self, View};
 
+/// A part drawn as the rest of its category, rather than as a subcategory.
+const WHOLE: &str = "No subcategory";
 const TEXT_SIZE: f32 = 12.0;
 
 /// A field that is typed in.
@@ -91,6 +93,8 @@ pub enum Message {
     RemovePart(usize),
     Paint(usize, Paint),
     InPlan(usize, bool),
+    /// The subcategory that a part is drawn as, or none.
+    Subcategory(usize, String),
     WhenCut(usize, bool),
     InFront(usize, bool),
     InSide(usize, bool),
@@ -326,6 +330,7 @@ impl FamilyEditor {
             Message::Paint(i, paint) => solids[*i].color = paint.1,
             Message::OfMaterial(i, name) => solids[*i].material = name.clone(),
             Message::InPlan(i, on) => solids[*i].in_plan = *on,
+            Message::Subcategory(i, name) => solids[*i].part = name.clone(),
             Message::WhenCut(i, on) => solids[*i].when_cut = *on,
             Message::InFront(i, on) => solids[*i].in_front = *on,
             Message::InSide(i, on) => solids[*i].in_side = *on,
@@ -660,8 +665,16 @@ impl FamilyEditor {
         let names: Vec<String> = std::iter::once(COLOUR.into())
             .chain(names.map(|(_, name)| name))
             .collect();
+        let parts = doc
+            .category(self.id)
+            .map(|c| doc.subcategories(c))
+            .unwrap_or_default();
+        let mut parts: Vec<String> = parts.into_iter().map(String::from).collect();
+        parts.sort_by_key(|p| p.to_lowercase());
+        parts.insert(0, WHOLE.into());
         for (i, solid) in doc.solids(self.id).unwrap_or_default().iter().enumerate() {
-            rows = rows.push(self.part(i, solid, &names, self.has_writing(doc)));
+            let flat = self.has_writing(doc);
+            rows = rows.push(self.part(i, solid, (&names, &parts), flat));
         }
         rows.push(
             row![
@@ -731,7 +744,7 @@ impl FamilyEditor {
         &self,
         i: usize,
         solid: &'a Solid,
-        names: &[String],
+        (names, parts): (&[String], &[String]),
         is_flat: bool,
     ) -> Element<'a, Message> {
         let made = match solid.material.is_empty() {
@@ -853,6 +866,18 @@ impl FamilyEditor {
         .push((!solid.in_plan).then(|| view("If cut", solid.when_cut, Message::WhenCut)))
         .push(view("Front", solid.in_front, Message::InFront))
         .push(view("Sides", solid.in_side, Message::InSide))
+        .push((parts.len() > 1).then(|| {
+            let shown = match solid.part.is_empty() {
+                true => WHOLE.to_string(),
+                false => solid.part.clone(),
+            };
+            pick_list(parts.to_vec(), Some(shown), move |name| {
+                let name = if name == WHOLE { String::new() } else { name };
+                Message::Subcategory(i, name)
+            })
+            .text_size(TEXT_SIZE)
+            .padding([2, 6])
+        }))
         .spacing(8)
         .align_y(Center)
         .wrap();
@@ -1082,6 +1107,7 @@ fn new_part(kind: PartKind, n: usize, on_paper: bool) -> Solid {
         in_side: true,
         levels: Default::default(),
         void: false,
+        part: String::new(),
     }
 }
 

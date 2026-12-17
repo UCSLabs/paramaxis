@@ -423,7 +423,24 @@ impl<'a> Transaction<'a> {
                     Some(id),
                     |r| matches!(r, Record::Style(s) if s.category == category && s.subcategory.is_some()),
                 )?;
-                style.subcategory = Some(name.into());
+                let was = style.subcategory.replace(name.into());
+                let was = was.unwrap_or_default();
+                // The parts of families that are drawn as it still are.
+                let of =
+                    |f: &&Family| f.category == category && f.solids.iter().any(|s| s.part == was);
+                let families: Vec<_> = self
+                    .others()
+                    .filter_map(|(id, r)| match r {
+                        Record::Family(f) if of(&f) => Some((id, f.clone())),
+                        _ => None,
+                    })
+                    .collect();
+                for (family, mut f) in families {
+                    for solid in f.solids.iter_mut().filter(|s| s.part == was) {
+                        solid.part = name.into();
+                    }
+                    self.write(family, Some(Record::Family(f)));
+                }
             }
             Record::Assembly(assembly) => {
                 self.check_unique(name, Some(id), |r| matches!(r, Record::Assembly(_)))?;

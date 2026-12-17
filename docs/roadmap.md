@@ -269,6 +269,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 258. True north, survey points, coordinates from them, plans turned to true north on sheets, and links and IFC files that share them (2.13, 15.47)
 259. Plans, elevations, sections and callouts cropped to any outline of straight sides (4, 9.11)
 260. Colour schemes: chosen colours and patterns for each value or for ranges, for rooms and areas (15.40)
+261. Object styles for subcategories, such as the frames and glass of windows and parts of families, with materials by category and subcategory (15.18, 15.3)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -300,7 +301,7 @@ Views, sheets and documents:
 16. True north, a survey point and coordinates from it (done)
 17. Crops that are not rectangles (done)
 18. Colour schemes with chosen colours and ranges (done)
-19. Object styles for parts of categories, line patterns of one's own, and patterns by category
+19. Object styles for parts of categories, line patterns of one's own, and patterns by category (done)
 20. Views set to a design option, and phase filters of one's own
 21. Dimensions, layers by choice, and elevations in DWG and DXF files
 22. Contours with heights, and ground with areas of different materials
@@ -483,9 +484,12 @@ engineer to look at the results of the structural and energy checks.
 - Detail level cannot be changed for one category,
   nor the patterns and transparency of faces. Underlays show one whole level as it is usually cut, without its rooms, writing or grids,
   and only their walls are snapped to.
-- The five usual line patterns cannot be changed. A dot is a very short dash. Object
-  styles are for whole categories, not the parts of them such as frames and glass, and have no
-  materials. On screen a line is as thick however far in or out a view is zoomed. Half of a thick one can be hidden where a
+- The five usual line patterns cannot be changed. A dot is a very short dash. Subcategories
+  are drawn in their own way in plans only: elevations, sections and 3D views draw the parts
+  as the rest of their category, and views cannot hide or restyle one subcategory alone.
+  Families copied between projects, rather than loaded from files, leave out subcategories
+  the other project lacks. Materials of categories colour the parts of families, not walls,
+  floors and the like, which have their own. On screen a line is as thick however far in or out a view is zoomed. Half of a thick one can be hidden where a
   face in front of it meets it.
 - Legends show types in plan, from the front or from the side, as they usually are: not sloping,
   nor with what belongs to one that is built. Drafting views have no callouts.

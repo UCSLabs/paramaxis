@@ -1251,6 +1251,7 @@ impl<'a> Import<'a> {
                 in_side: true,
                 levels: Default::default(),
                 void: false,
+                part: String::new(),
             });
         }
         if solids.is_empty() {

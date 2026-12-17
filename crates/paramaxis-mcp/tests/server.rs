@@ -1443,3 +1443,48 @@ fn plans_are_coloured_by_schemes() {
     let now = call(&mut server, "list_views", json!({})).unwrap();
     assert!(now["plans"][0].get("color_scheme").is_none());
 }
+
+#[test]
+fn categories_and_their_parts_have_object_styles() {
+    let mut server = opened();
+    let all = json!([{"op": "set_object_style", "category": "Windows", "subcategory": "Glass",
+                      "color": "#0000C8", "weight": 1, "pattern": "Dashed"},
+                     {"op": "set_object_style", "category": "Furniture", "subcategory": "Cushions",
+                      "material": ""},
+                     {"op": "set_object_style", "category": "Furniture", "subcategory": "Cushions",
+                      "rename": "Seats"}]);
+    edit(&mut server, all).unwrap();
+    let now = call(&mut server, "overview", json!({})).unwrap();
+    let styles = now["object_styles"].as_array().unwrap();
+    let glass = styles.iter().find(|s| s["subcategory"] == "Glass").unwrap();
+    assert_eq!(
+        (&glass["color"], &glass["weight"], &glass["pattern"]),
+        (&json!("#0000C8"), &json!(1), &json!("Dashed"))
+    );
+    assert!(
+        styles
+            .iter()
+            .any(|s| s["subcategory"] == "Seats" && s["own"] == true)
+    );
+    for (change, why) in [
+        (
+            json!({"op": "set_object_style", "category": "Doors", "weight": 20}),
+            "1 to 16",
+        ),
+        (
+            json!({"op": "set_object_style", "category": "Doors", "pattern": "Wavy"}),
+            "Dashed",
+        ),
+        (
+            json!({"op": "set_object_style", "category": "Doors", "material": "Cheese"}),
+            "no material",
+        ),
+        (
+            json!({"op": "set_object_style", "category": "Things"}),
+            "no category",
+        ),
+    ] {
+        let said = edit(&mut server, json!([change])).unwrap_err();
+        assert!(said.contains(why), "{said}");
+    }
+}

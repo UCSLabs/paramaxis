@@ -18040,6 +18040,101 @@ mod tests {
     }
 
     #[test]
+    fn parts_of_categories_have_styles_of_their_own() {
+        use crate::drawing::Item;
+        use crate::object_styles::Message as M;
+        let (mut ui, _) = room();
+        ui.named(key::Named::Escape);
+        ui.0.run(Command::Select);
+        let send = |ui: &mut Ui, m| {
+            let _ = ui.0.update(Message::Review(review::Message::Styles(m)));
+        };
+        let host = *ui.0.model.walls().keys().next().unwrap();
+        ui.0.change("Window", |t| {
+            t.place_opening(&paramaxis_core::OpeningPlacement {
+                type_id: t.types_in(Category::Windows)[0],
+                host,
+                level: t.levels()[0],
+                along: 1500.0,
+                sill: 900.0,
+                opens_out: false,
+                hinge_far: false,
+            })
+        });
+        let plan = ui.0.active_plan().unwrap();
+        let viewport = paramaxis_core::Viewport {
+            view: paramaxis_core::Placed::Plan(plan),
+            at: paramaxis_core::Point2::new(0.0, 0.0),
+            scale: 100,
+            part: None,
+        };
+        let sheet = paramaxis_core::Sheet::default();
+        let ink = iced::Color::from_rgb8(200, 0, 0);
+        let lines = |ui: &Ui| {
+            let app = &ui.0;
+            let made = crate::drawing::of(&app.doc, &app.model, &app.scene, &sheet, &viewport);
+            let like = |i: &&Item| matches!(i, Item::Line { color, .. } if *color == ink);
+            made.items.iter().filter(like).count()
+        };
+        assert_eq!(lines(&ui), 0);
+        ui.0.run(Command::Review(review::Page::Styles));
+        ui.enter("Object Styles Search", "window");
+        send(&mut ui, M::Open(Category::Windows));
+        ui.centre_of("Frame/Mullion");
+        ui.centre_of("Glass");
+        let glass =
+            ui.0.doc
+                .object_style_id(Category::Windows, Some("Glass"))
+                .unwrap();
+        let red = Graphics {
+            color: Some(paramaxis_core::Color { r: 200, g: 0, b: 0 }),
+            ..Graphics::default()
+        };
+        send(&mut ui, M::DrawPart(glass, red));
+        // Only the glass, not its frame or the wall.
+        let glazed = lines(&ui);
+        assert!(glazed >= 1, "{}", ui.0.status());
+        let frame =
+            ui.0.doc
+                .object_style_id(Category::Windows, Some("Frame/Mullion"));
+        send(&mut ui, M::DrawPart(frame.unwrap(), red));
+        assert!(lines(&ui) > glazed);
+        // Ones of the project's own can be named and taken away.
+        ui.choose("New subcategory");
+        let own =
+            ui.0.doc
+                .object_style_id(Category::Windows, Some("Subcategory 1"));
+        let own = own.expect("a new subcategory");
+        let field: &'static str = format!("Subcategory {}", own.number()).leak();
+        ui.enter(field, "Sill board");
+        send(&mut ui, M::Enter);
+        assert!(
+            ui.0.doc
+                .subcategories(Category::Windows)
+                .contains(&"Sill board")
+        );
+        let windows = ui.0.doc.object_style_id(Category::Windows, None).unwrap();
+        let brick = ui.0.doc.materials()[0];
+        send(&mut ui, M::Made(windows, Some(brick)));
+        let made =
+            ui.0.doc
+                .object_style(Category::Windows, None)
+                .unwrap()
+                .material;
+        assert_eq!(made, Some(brick));
+        send(&mut ui, M::DeletePart(own));
+        assert!(
+            !ui.0
+                .doc
+                .subcategories(Category::Windows)
+                .contains(&"Sill board")
+        );
+        ui.choose("All as usual");
+        assert_eq!(lines(&ui), 0);
+        assert!(ui.0.doc.restyled_parts().is_empty());
+    }
+
+    #[test]
     fn lines_have_styles_to_choose_from() {
         use crate::object_styles::Message as M;
         let (mut ui, [a, b]) = room();

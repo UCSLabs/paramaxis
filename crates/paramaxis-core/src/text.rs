@@ -443,6 +443,7 @@ impl Lie {
         };
         Prism {
             inside: None,
+            part: None,
             outline,
             top,
             low,

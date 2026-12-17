@@ -218,6 +218,16 @@ fn everything() -> (Project, ElementId) {
                 g.set_panel(size, corner(2000.0, 1000.0), Panel::Wall(brick_panel))
             })?;
             let stool = t.load_family("Stool", Category::Furniture)?;
+            t.add_subcategory(Category::Furniture, "Cushion")?;
+            let cushion = Graphics {
+                color: Some(Color { r: 0, g: 90, b: 0 }),
+                ..Graphics::default()
+            };
+            let cushion = ObjectStyle {
+                graphics: cushion,
+                material: None,
+            };
+            t.set_object_style(Category::Furniture, Some("Cushion"), cushion)?;
             let seat = Solid {
                 name: "Seat".into(),
                 shape: SolidShape::Cylinder {
@@ -235,6 +245,7 @@ fn everything() -> (Project, ElementId) {
                 in_side: true,
                 levels: Levels::new([DetailLevel::Medium, DetailLevel::Fine]),
                 void: false,
+                part: "Cushion".into(),
             };
             let place = |x: &str, y: &str| [x.to_string(), y.to_string()];
             let path = vec![place("0", "0"), place("0.1 + 0.2", "90"), place("90", "90")];
@@ -2727,12 +2738,22 @@ fn files_saved_by_format_170_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_171_still_open() {
+    let doc = Document::from_file(include_str!("data/format-171.paramaxis")).unwrap();
+    assert!(
+        !doc.subcategories(paramaxis_core::Category::Furniture)
+            .is_empty()
+    );
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_171_still_open() {
-    assert_eq!(FORMAT_VERSION, 171);
-    let text = include_str!("data/format-171.paramaxis");
+fn files_saved_by_format_172_still_open() {
+    assert_eq!(FORMAT_VERSION, 172);
+    let text = include_str!("data/format-172.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

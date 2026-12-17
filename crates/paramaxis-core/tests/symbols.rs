@@ -218,6 +218,7 @@ fn detail_items_show_lines_and_writing_at_full_size() {
         in_side: true,
         levels: Default::default(),
         void: false,
+        part: String::new(),
     };
     let point = |x: &str, y: &str| [x.to_string(), y.to_string()];
     let id = p.doc.transact("Item", |t| {

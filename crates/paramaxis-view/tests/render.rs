@@ -436,6 +436,7 @@ fn parts_are_seen_only_at_their_levels_of_detail() {
         in_side: true,
         levels: Levels::new(levels),
         void: false,
+        part: String::new(),
     };
     // A plain block from afar, and a low box with a post on it from close to.
     let whole = part(["-500", "-500", "0"], ["500", "500", "1000"], vec![Coarse]);

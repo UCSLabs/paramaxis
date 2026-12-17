@@ -1256,7 +1256,7 @@ impl Review {
             Page::Tags => (560.0, 460.0),
             Page::Underlay => (480.0, 330.0),
             Page::Ifc => (500.0, 260.0),
-            Page::Styles => (820.0, 620.0),
+            Page::Styles => (980.0, 640.0),
             Page::LinePatterns => (720.0, 480.0),
             Page::LineWeights => (720.0, 640.0),
             Page::Revisions => (980.0, 460.0),

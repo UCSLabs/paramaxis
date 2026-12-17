@@ -497,6 +497,8 @@ pub struct Look<'a> {
     settings: Cow<'a, ViewSettings>,
     /// What the whole project says of each category.
     styles: BTreeMap<Category, Graphics>,
+    /// And of subcategories, by their object styles.
+    parts: BTreeMap<ElementId, (Category, Graphics)>,
     /// Whether any line has a style of its own.
     styled_lines: bool,
     hidden: &'a BTreeSet<ElementId>,
@@ -510,6 +512,17 @@ pub struct Look<'a> {
 impl Look<'_> {
     /// How an element is drawn, or `None` if it is hidden.
     pub fn of(&self, id: ElementId) -> Option<Graphics> {
+        self.of_part(id, None)
+    }
+
+    /// Whether any subcategory is drawn other than as usual.
+    pub fn has_parts(&self) -> bool {
+        !self.parts.is_empty()
+    }
+
+    /// The same for a part of it that is drawn as a subcategory, by its object
+    /// style.
+    pub fn of_part(&self, id: ElementId, part: Option<ElementId>) -> Option<Graphics> {
         let category = self.doc.category(id).ok()?;
         if self.hidden.contains(&id) || self.settings.hidden.contains(&category) {
             return None;
@@ -522,6 +535,12 @@ impl Look<'_> {
             return None;
         }
         let mut style = self.styles.get(&category).copied();
+        let part = part
+            .and_then(|p| self.parts.get(&p))
+            .filter(|(of, _)| *of == category);
+        if let Some((_, part)) = part {
+            style = Some(style.unwrap_or_default().under(*part));
+        }
         // That of a region is for its edges alone.
         if self.styled_lines
             && category != Category::FilledRegions
@@ -562,6 +581,7 @@ impl Look<'_> {
             && self.settings.hidden.is_empty()
             && self.settings.graphics.is_empty()
             && self.styles.is_empty()
+            && self.parts.is_empty()
             && !self.styled_lines
     }
 
@@ -752,6 +772,7 @@ impl Document {
             settings: Cow::Owned(upright.settings()),
             styled_lines: self.has_styled_lines(),
             styles: self.restyled(),
+            parts: self.restyled_parts(),
             derived: Derived::new(self, Some(model), false),
         })
     }
@@ -771,6 +792,7 @@ impl Document {
             settings,
             styled_lines: self.has_styled_lines(),
             styles: self.restyled(),
+            parts: self.restyled_parts(),
             hidden: self.hidden_in(view)?,
             filters: filters
                 .map(|used| self.filter(used.filter).map(|f| (used, f)))

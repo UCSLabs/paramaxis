@@ -231,6 +231,13 @@ impl Transaction<'_> {
         let symbols = self.part_symbols(family, &planes)?;
         for solid in &solids {
             check_name(&solid.name)?;
+            if !solid.part.is_empty() && self.part_style(record.category, &solid.part).is_none() {
+                return Err(Error::InvalidValue(format!(
+                    "{} has no subcategory called {:?}",
+                    record.category.name(),
+                    solid.part
+                )));
+            }
             let is_one = |s: &Symbol| s.data_type == DataType::Material && s.name == solid.material;
             if !solid.material.is_empty() && !symbols.iter().any(is_one) {
                 return Err(Error::InvalidValue(format!(

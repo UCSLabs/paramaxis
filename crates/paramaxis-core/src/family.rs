@@ -52,6 +52,10 @@ pub struct Solid {
     /// Whether it is taken out of the parts before it, rather than added.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub void: bool,
+    /// The subcategory of its family's category that it is drawn as, if any,
+    /// by its name.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub part: String,
 }
 
 fn yes() -> bool {
@@ -130,6 +134,8 @@ pub struct SymbolLine {
     /// The elevation of what it is for.
     pub at: f64,
     pub levels: Levels,
+    /// The object style of the subcategory that it is drawn as, if any.
+    pub part: Option<ElementId>,
 }
 
 /// An upright solid with the same outline all the way up. Its bottom and top
@@ -160,6 +166,8 @@ pub struct Prism {
     pub inside: Option<Inside>,
     /// The levels of detail that show it.
     pub levels: Levels,
+    /// The object style of the subcategory that it is drawn as, if any.
+    pub part: Option<ElementId>,
 }
 
 /// The look of the sides of a solid that face one way in plan.
@@ -799,6 +807,7 @@ impl Document {
                 line,
                 at: 0.0,
                 levels: part.levels,
+                part: self.part_style(family.category, &part.part),
             }));
         }
         Ok(lines)
@@ -870,10 +879,12 @@ impl Document {
             }
             let mut made = symbols.iter().filter(|s| s.data_type == DataType::Material);
             let made = made.find(|s| s.name == solid.material);
-            let coat = match made.map(|s| resolve(s.id)) {
-                Some(Ok(Value::Material(Some(id)))) => self.material(id).ok().map(|m| m.coat),
-                _ => None,
+            let made = match made.map(|s| resolve(s.id)) {
+                Some(Ok(Value::Material(Some(id)))) => Some(id),
+                // Otherwise that of its subcategory, or of its category.
+                _ => self.style_material(family.category, &solid.part),
             };
+            let coat = made.and_then(|id| self.material(id).ok()).map(|m| m.coat);
             let round = matches!(
                 solid.shape,
                 SolidShape::Cylinder { .. } | SolidShape::Turned { .. }
@@ -897,6 +908,7 @@ impl Document {
                 is_round: round,
                 is_bare: false,
                 levels: solid.levels,
+                part: self.part_style(family.category, &solid.part),
                 texture: coat.map_or(crate::finish::texture_of(solid.color), |c| c.texture),
             });
             if !solid.void {
@@ -932,6 +944,20 @@ impl Document {
             )));
         }
         Ok(prisms)
+    }
+
+    /// What parts of a category or subcategory are made of where their family
+    /// does not say.
+    pub fn style_material(&self, category: Category, part: &str) -> Option<ElementId> {
+        let part = Some(part).filter(|n| !n.is_empty());
+        let own = part.and_then(|p| self.style(category, Some(p))?.1.style.material);
+        own.or_else(|| self.style(category, None)?.1.style.material)
+    }
+
+    /// The object style of a subcategory, by its name.
+    pub fn part_style(&self, category: Category, name: &str) -> Option<ElementId> {
+        let name = Some(name).filter(|n| !n.is_empty())?;
+        self.style(category, Some(name)).map(|(id, _)| id)
     }
 
     /// Families with parts whose parameters can differ between things of one type.
@@ -1159,8 +1185,8 @@ const FORMAT: &str = "paramaxis-family";
 /// 2 has blends, turned parts, strips and voids, 3 reference
 /// planes, 4 parts that only show at some levels of detail, 5
 /// parts that some sides or plans do not show, 6 materials and frames, 7
-/// lines for plans, and 8 writing.
-const VERSION: u32 = 8;
+/// lines for plans, 8 writing, and 9 parts drawn as subcategories.
+const VERSION: u32 = 9;
 
 #[derive(Serialize, Deserialize)]
 struct FamilyFile {
@@ -1374,6 +1400,15 @@ impl Transaction<'_> {
                 let data_type = self.user_parameter(*id)?.def.data_type;
                 let value = self.read_saved(data_type, value)?;
                 self.set_parameter(kind, *id, value)?;
+            }
+        }
+        // Subcategories that its parts are drawn as come along, drawn as usual.
+        let mut wanted: Vec<_> = file.solids.iter().map(|s| s.part.as_str()).collect();
+        wanted.retain(|p| !p.is_empty());
+        wanted.dedup();
+        for part in wanted {
+            if self.part_style(file.category, part).is_none() {
+                self.add_subcategory(file.category, part)?;
             }
         }
         self.set_parts(family, file.planes, file.solids)?;

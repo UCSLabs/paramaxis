@@ -30,6 +30,36 @@ pub struct PlanOpening {
     pub hinge_far: bool,
     /// What its family shows in plans instead of what is usual.
     pub own: Option<Vec<Vec<Point2>>>,
+    /// The subcategory that each of those is drawn as, if any.
+    pub own_parts: Vec<Option<ElementId>>,
+}
+
+/// What a line of a door or window in plan stands for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum OpeningPart {
+    Frame,
+    Glass,
+    /// The way a leaf swings.
+    Swing,
+    /// A leaf, open.
+    Leaf,
+    /// Drawn as part of its family, as a subcategory or not.
+    Own(Option<ElementId>),
+}
+
+impl OpeningPart {
+    /// The subcategory that every project has for it, if it is one.
+    pub fn name(self) -> Option<&'static str> {
+        match self {
+            Self::Frame => Some("Frame/Mullion"),
+            Self::Glass => Some("Glass"),
+            Self::Swing => Some("Opening"),
+            Self::Leaf => Some("Panel"),
+            Self::Own(_) => None,
+        }
+    }
+
+    pub const NAMED: [Self; 4] = [Self::Frame, Self::Glass, Self::Swing, Self::Leaf];
 }
 
 impl PlanOpening {
@@ -47,6 +77,7 @@ impl PlanOpening {
             opens_out: o.opens_out,
             hinge_far: o.hinge_far,
             own: None,
+            own_parts: vec![],
         }
     }
 
@@ -82,6 +113,28 @@ impl PlanOpening {
     }
 
     /// Lines for glass, and for leaves that do not swing.
+    /// Every line that shows it, and what each stands for.
+    pub fn lines(&self) -> Vec<(OpeningPart, Vec<Point2>)> {
+        let [near, far] = self.ends;
+        let edges = [vec![near[0], far[0]], vec![near[1], far[1]]];
+        let mut lines: Vec<_> = edges.into_iter().map(|l| (OpeningPart::Frame, l)).collect();
+        for [hinge, tip, shut] in self.swings() {
+            lines.push((OpeningPart::Leaf, vec![hinge, tip]));
+            let left = Line2::new(hinge, tip).left_of(shut) > 0.0;
+            let swing = Line2::around(hinge, tip, shut, left).points();
+            lines.push((OpeningPart::Swing, swing));
+        }
+        match &self.own {
+            Some(own) => {
+                let parts = (0..own.len()).map(|i| self.own_parts.get(i).copied().flatten());
+                let own = parts.zip(own.iter().cloned());
+                lines.extend(own.map(|(part, l)| (OpeningPart::Own(part), l)));
+            }
+            None => lines.extend(self.panes().into_iter().map(|l| (OpeningPart::Glass, l))),
+        }
+        lines
+    }
+
     pub fn panes(&self) -> Vec<Vec<Point2>> {
         if let Some(own) = &self.own {
             return own.clone();
@@ -241,9 +294,11 @@ pub fn with_symbols(
         let parts = parts.map(|p| {
             let mut outline = p.outline.clone();
             outline.extend(outline.first().copied());
-            outline
+            (outline, p.part)
         });
-        opening.own = Some(lines.map(|l| l.line.points()).chain(parts).collect());
+        let lines = lines.map(|l| (l.line.points(), l.part));
+        let (own, parts) = lines.chain(parts).unzip();
+        (opening.own, opening.own_parts) = (Some(own), parts);
     }
     walls
 }
@@ -326,6 +381,21 @@ pub struct PlanSlab {
     pub loops: Vec<Vec<Point2>>,
     /// Hips, valleys and ridges of a sloping roof.
     pub ridges: Vec<Line2>,
+    /// The subcategory of each loop and ridge, by its object style, where
+    /// any has one.
+    pub parts: Vec<Option<ElementId>>,
+    pub ridge_parts: Vec<Option<ElementId>>,
+}
+
+impl PlanSlab {
+    /// The subcategory of a loop, if it has one.
+    pub fn part(&self, loop_at: usize) -> Option<ElementId> {
+        self.parts.get(loop_at).copied().flatten()
+    }
+
+    pub fn ridge_part(&self, at: usize) -> Option<ElementId> {
+        self.ridge_parts.get(at).copied().flatten()
+    }
 }
 
 /// What has been placed from families, as a plan cut at a height shows it: the
@@ -357,28 +427,31 @@ pub fn components_on(
             overhead(c) || low <= bottom + cut_height && high >= bottom - DEPTH
         });
         parts.sort_by(|a, b| a.high.total_cmp(&b.high));
+        let (loops, parts) = match doc.terrain_outline(c.id) {
+            // Its contours say the rest.
+            Some(outline) => (vec![outline], vec![]),
+            None => {
+                let climbs = matches!(c.category, Category::Stairs | Category::Ramps);
+                let cut = bottom + cut_height;
+                let outline = |p: &Prism| match climbs {
+                    true => below_cut(p, cut),
+                    false => p.outline.clone(),
+                };
+                let loops = parts.into_iter().map(|p| (outline(p), p.part));
+                loops.filter(|(l, _)| l.len() > 2).unzip()
+            }
+        };
+        let lines = c.lines.iter().filter(|l| l.levels.has(detail));
+        let lines = lines.map(|l| (l.line, l.part));
+        let symbol = c.symbol.iter().map(|l| (*l, None));
+        let (ridges, ridge_parts) = symbol.chain(lines).unzip();
         PlanSlab {
             id: c.id,
             category: c.category,
-            loops: match doc.terrain_outline(c.id) {
-                // Its contours say the rest.
-                Some(outline) => vec![outline],
-                None => {
-                    let climbs = matches!(c.category, Category::Stairs | Category::Ramps);
-                    let cut = bottom + cut_height;
-                    let outline = |p: &Prism| match climbs {
-                        true => below_cut(p, cut),
-                        false => p.outline.clone(),
-                    };
-                    let loops = parts.into_iter().map(outline);
-                    loops.filter(|l| l.len() > 2).collect()
-                }
-            },
-            ridges: {
-                let lines = c.lines.iter().filter(|l| l.levels.has(detail));
-                let lines = lines.map(|l| l.line);
-                c.symbol.iter().copied().chain(lines).collect()
-            },
+            loops,
+            ridges,
+            parts,
+            ridge_parts,
         }
     });
     // Doors and windows are drawn with their walls.
@@ -730,6 +803,8 @@ fn plan_shaft(s: &ShaftShape) -> PlanSlab {
             .filter_map(|l| <[Point2; 4]>::try_from(l.clone()).ok())
             .flat_map(|[a, b, c, d]| [Line2::new(a, c), Line2::new(b, d)])
             .collect(),
+        parts: vec![],
+        ridge_parts: vec![],
     }
 }
 
@@ -764,6 +839,8 @@ fn plan_slab(s: &SlabShape) -> PlanSlab {
         category: s.category,
         loops: s.top_loops(),
         ridges: s.ridges(),
+        parts: vec![],
+        ridge_parts: vec![],
     }
 }
 

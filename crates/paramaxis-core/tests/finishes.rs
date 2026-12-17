@@ -149,6 +149,7 @@ fn parts_of_families_are_of_what_each_type_says() {
         in_side: true,
         levels: Default::default(),
         void: false,
+        part: String::new(),
     };
     let solids = vec![
         part("Leg", "0", "700", ""),

@@ -297,6 +297,35 @@ pub const OPERATIONS: &[Operation] = &[
         ],
     },
     Operation {
+        name: "set_object_style",
+        about: "How every view draws a category, or a subcategory of one such as the Glass of \
+                Windows, unless a view says otherwise, and what its parts are made of where \
+                their family does not say. A subcategory that is not there yet is added. Parts \
+                of families are drawn as a subcategory by their own subcategory.",
+        required: &[("category", Text, "Such as Doors, Windows or Furniture.")],
+        optional: &[
+            (
+                "subcategory",
+                Text,
+                "Such as Frame/Mullion, Glass, or a name of one's own.",
+            ),
+            ("rename", Text, "A new name for a subcategory of one's own."),
+            ("color", Text, "Such as \"#A65844\", or \"\" for as usual."),
+            (
+                "weight",
+                Number,
+                "The pen of its lines, from 1 to 16, or 0 for as usual.",
+            ),
+            ("cut_weight", Number, "The same where it is cut."),
+            (
+                "pattern",
+                Text,
+                "A line pattern, such as Dashed or one of the project's own, or \"\" for solid.",
+            ),
+            ("material", Text, "A material by name, or \"\" for none."),
+        ],
+    },
+    Operation {
         name: "create_text",
         about: "Writes a note on a view, or on a sheet itself for what is about all of it.",
         required: &[
@@ -617,6 +646,80 @@ fn own(doc: &Document, of: Listed) -> Map<String, Json> {
 fn corners(a: &Args<'_>, key: &str) -> Result<[Point2; 2], Problem> {
     let points = <[Point2; 2]>::try_from(a.points(key)?);
     Ok(points.map_err(|_| format!("{key:?} needs two points"))?)
+}
+
+fn set_object_style(t: &mut Transaction<'_>, a: &Args<'_>) -> Result<ElementId, Problem> {
+    let category = a.category("category")?.ok_or("say which category")?;
+    let part = a
+        .optional("subcategory")?
+        .map(str::trim)
+        .filter(|p| !p.is_empty());
+    let id = match (t.object_style_id(category, part), part) {
+        (Some(id), _) => id,
+        (None, Some(part)) => t.add_subcategory(category, part)?,
+        (None, None) => return Err(format!("{} has no object style", category.name()).into()),
+    };
+    let mut style = t
+        .object_style_of(id)
+        .map(|s| s.2.clone())
+        .unwrap_or_default();
+    if let Some(typed) = a.optional("color")? {
+        style.graphics.color = match typed.trim() {
+            "" => None,
+            typed => Some(
+                Color::read_hex(typed)
+                    .ok_or_else(|| format!("{typed:?} is not a colour such as \"#A65844\""))?,
+            ),
+        };
+    }
+    let pen = |key| -> Result<Option<Option<u8>>, Problem> {
+        if a.get(key).is_none() {
+            return Ok(None);
+        }
+        let n = a.number(key)?;
+        if !(0.0..=16.0).contains(&n) || n.fract() != 0.0 {
+            return Err(format!("{key} is a pen from 1 to 16, or 0").into());
+        }
+        Ok(Some((n > 0.0).then_some(n as u8)))
+    };
+    if let Some(weight) = pen("weight")? {
+        style.graphics.weight = weight;
+    }
+    if let Some(weight) = pen("cut_weight")? {
+        style.graphics.cut_weight = weight;
+    }
+    if let Some(name) = a.optional("pattern")? {
+        style.graphics.pattern = match name.trim() {
+            "" => None,
+            name => {
+                let all = t.line_patterns();
+                let found = all.iter().find(|(_, d)| d.name.eq_ignore_ascii_case(name));
+                let found = found.ok_or_else(|| {
+                    let names: Vec<_> = all.iter().map(|(_, d)| d.name).collect();
+                    format!(
+                        "there is no line pattern {name:?}. There are: {}",
+                        names.join(", ")
+                    )
+                })?;
+                Some(found.0)
+            }
+        };
+    }
+    if let Some(name) = a.optional("material")? {
+        style.material = match name.trim() {
+            "" => None,
+            name => {
+                let mut all = t.materials().into_iter();
+                let found = all.find(|m| t.name(*m).is_ok_and(|n| n.eq_ignore_ascii_case(name)));
+                Some(found.ok_or_else(|| format!("there is no material {name:?}"))?)
+            }
+        };
+    }
+    t.set_object_style(category, part, style)?;
+    if let Some(name) = a.optional("rename")? {
+        t.rename(id, name.trim())?;
+    }
+    Ok(id)
 }
 
 fn color_scheme(doc: &Document, name: &str) -> Option<ElementId> {
@@ -1072,6 +1175,7 @@ pub fn run(
             Ok(vec![])
         }
         "set_color_scheme" => one(set_color_scheme(t, names, a)?),
+        "set_object_style" => one(set_object_style(t, a)?),
         "create_text" => {
             let mut note = Note::new(a.point("at")?, a.text("text")?.trim());
             if a.get("width").is_some() {

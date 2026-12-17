@@ -18,6 +18,7 @@ fn part(name: &str, shape: SolidShape) -> Solid {
         in_side: true,
         levels: Levels::default(),
         void: false,
+        part: String::new(),
     }
 }
 

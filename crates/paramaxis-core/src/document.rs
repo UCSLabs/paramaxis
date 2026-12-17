@@ -1403,6 +1403,24 @@ impl Document {
         self.style(category, subcategory).map(|(_, s)| &s.style)
     }
 
+    /// An object style by its id: its category, its subcategory if it is of
+    /// one, and what it says.
+    pub fn object_style_of(&self, id: ElementId) -> Option<(Category, Option<&str>, &ObjectStyle)> {
+        match self.record(id).ok()? {
+            Record::Style(s) => Some((s.category, s.subcategory.as_deref(), &s.style)),
+            _ => None,
+        }
+    }
+
+    /// The id of the object style of a category or a subcategory of it.
+    pub fn object_style_id(
+        &self,
+        category: Category,
+        subcategory: Option<&str>,
+    ) -> Option<ElementId> {
+        self.style(category, subcategory).map(|(id, _)| id)
+    }
+
     pub(crate) fn style(
         &self,
         category: Category,
@@ -1416,6 +1434,40 @@ impl Document {
             }
             _ => None,
         })
+    }
+
+    /// Subcategories that the whole project draws other than as usual, by
+    /// their object styles.
+    pub fn restyled_parts(&self) -> BTreeMap<ElementId, (Category, Graphics)> {
+        let styles = self.others().filter_map(|(id, r)| match r {
+            // Line styles are drawn as lines say, not as parts of things.
+            Record::Style(s)
+                if s.subcategory.is_some() && !s.is_of_lines() && !s.style.graphics.is_usual() =>
+            {
+                Some((id, (s.category, s.style.graphics)))
+            }
+            _ => None,
+        });
+        styles.collect()
+    }
+
+    /// The object style of a subcategory, and its name.
+    pub fn subcategory_styles(&self, category: Category) -> Vec<(ElementId, &str)> {
+        let all = self.others().filter_map(|(id, r)| match r {
+            // Line styles have a page of their own.
+            Record::Style(s) if s.category == category && !s.is_of_lines() => {
+                Some((id, s.subcategory.as_deref()?))
+            }
+            _ => None,
+        });
+        let mut all: Vec<_> = all.collect();
+        all.sort_by_key(|(_, name)| name.to_lowercase());
+        all
+    }
+
+    /// Whether a subcategory is one that every project has.
+    pub fn is_built_in_style(&self, id: ElementId) -> bool {
+        matches!(self.record(id), Ok(Record::Style(s)) if s.built_in)
     }
 
     /// Categories that the whole project draws other than as usual.
@@ -3128,6 +3180,17 @@ impl Document {
                 let column = rule.column;
                 !matches!(column, crate::Column::Parameter(ParameterId::User(id)) if deleted.contains(&id))
             }),
+            Record::Family(f) => {
+                // Parts drawn as a subcategory that is gone are as the rest.
+                let gone = deleted.iter().filter_map(|id| match self.record(*id) {
+                    Ok(Record::Style(s)) if s.category == f.category => s.subcategory.clone(),
+                    _ => None,
+                });
+                let gone: Vec<_> = gone.collect();
+                for solid in f.solids.iter_mut().filter(|s| gone.contains(&s.part)) {
+                    solid.part.clear();
+                }
+            }
             Record::Material(m) => {
                 if matches!(m.coat.hatch, crate::Hatch::Own(id) if deleted.contains(&id)) {
                     m.coat.hatch = crate::Hatch::None;
@@ -3157,8 +3220,7 @@ impl Document {
             Record::Assembly(a) => a.members.retain(|id| !deleted.contains(id)),
             Record::Circuit(c) => c.members.retain(|id| !deleted.contains(id)),
             Record::Combination(c) => c.factors.retain(|(id, _)| !deleted.contains(id)),
-            Record::Family(_)
-            | Record::Pattern(_)
+            Record::Pattern(_)
             | Record::LinePattern(_)
             | Record::AreaScheme(_)
             | Record::Phase(_)

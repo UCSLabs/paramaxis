@@ -146,10 +146,49 @@ pub fn overview(project: &mut Project) -> Outcome {
             let Hatch::Own(id) = hatch else { return None };
             Some(json!({"id": id.number(), "name": name}))
         }).collect::<Vec<_>>(),
+        "object_styles": object_styles(doc),
         "library": starter::LIBRARY.iter().map(|e| e.name).collect::<Vec<_>>(),
         "symbols": starter::SYMBOLS.iter().map(|e| e.name).collect::<Vec<_>>(),
         "can_undo": doc.undo_names().take(10).collect::<Vec<_>>(),
     }))
+}
+
+/// Object styles that are not as usual, and subcategories of the project's
+/// own.
+fn object_styles(doc: &Document) -> Vec<Json> {
+    let mut all = vec![];
+    for category in Category::ALL {
+        let parts = doc
+            .subcategory_styles(*category)
+            .into_iter()
+            .map(|(id, n)| (id, Some(n)));
+        let whole = doc.object_style_id(*category, None).map(|id| (id, None));
+        for (id, part) in whole.into_iter().chain(parts) {
+            let Some((_, _, style)) = doc.object_style_of(id) else {
+                continue;
+            };
+            let own = part.is_some() && !doc.is_built_in_style(id);
+            if !own && style.graphics.is_usual() && style.material.is_none() {
+                continue;
+            }
+            let g = style.graphics;
+            let patterns = doc.line_patterns();
+            let pattern = g
+                .pattern
+                .and_then(|p| patterns.iter().find(|(q, _)| *q == p));
+            all.push(json!({
+                "category": category.name(),
+                "subcategory": part,
+                "own": own,
+                "color": g.color.map(|c| c.hex()),
+                "weight": g.weight,
+                "cut_weight": g.cut_weight,
+                "pattern": pattern.map(|(_, d)| d.name),
+                "material": style.material.and_then(|m| doc.name(m).ok()),
+            }));
+        }
+    }
+    all
 }
 
 /// Clashes between two sets of categories, and faults in the services.

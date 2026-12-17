@@ -56,6 +56,7 @@ pub fn create(t: &mut Transaction<'_>, name: &str, category: Category) -> Result
         in_side: true,
         levels: Default::default(),
         void: false,
+        part: String::new(),
     };
     let planes = |t: &mut Transaction<'_>, others: [(&str, FamilyAxis, &str); 2]| {
         let sides = [
@@ -122,6 +123,7 @@ fn start_symbol(t: &mut Transaction<'_>, family: ElementId) -> Result<()> {
         in_side: true,
         levels: Default::default(),
         void: false,
+        part: String::new(),
     };
     let edge = SolidShape::Line {
         path: corners.map(|c| c.map(String::from)).to_vec(),

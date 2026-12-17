@@ -27,6 +27,7 @@ fn block(name: &str, from: [&str; 3], to: [&str; 3]) -> Solid {
         in_side: true,
         levels: Default::default(),
         void: false,
+        part: String::new(),
     }
 }
 
@@ -660,4 +661,85 @@ fn parts_can_be_for_some_sides_and_plans() {
         .transact("Load", |t| t.load_family_file(&file))
         .unwrap();
     assert_eq!(other.solids(loaded), d.p.doc.solids(d.family));
+}
+
+#[test]
+fn parts_are_drawn_as_subcategories() {
+    let mut d = desk();
+    let family = d.family;
+    let red = Color {
+        r: 200,
+        g: 10,
+        b: 10,
+    };
+    let (style, felt) =
+        d.p.doc
+            .transact("Drawers", |t| {
+                let style = t.add_subcategory(Category::Furniture, "Tops")?;
+                let felt = t.add_material("Felt")?;
+                let mut made = t.material(felt)?.clone();
+                made.coat.color = red;
+                t.set_material(felt, made)?;
+                let mut solids = t.solids(family)?.to_vec();
+                solids[0].part = "Tops".into();
+                t.set_solids(family, solids)?;
+                Ok((style, felt))
+            })
+            .unwrap();
+    let prisms = |d: &Desk| d.p.doc.prisms(d.kind, Some(d.desk), 200.0).unwrap();
+    assert_eq!(prisms(&d)[0].part, Some(style));
+    assert_eq!(prisms(&d)[0].color, WOOD);
+    // What the subcategory is made of, as its parts do not say.
+    let made = ObjectStyle {
+        material: Some(felt),
+        ..ObjectStyle::default()
+    };
+    d.p.doc
+        .transact("Felt", |t| {
+            t.set_object_style(Category::Furniture, Some("Tops"), made)
+        })
+        .unwrap();
+    assert_eq!(prisms(&d)[0].color, red);
+    // One that is not there cannot be used.
+    let mut solids = d.p.doc.solids(family).unwrap().to_vec();
+    solids[0].part = "Legs".into();
+    assert!(
+        d.p.doc
+            .transact("Bad", |t| t.set_solids(family, solids))
+            .is_err()
+    );
+    // A new name follows it into its families.
+    d.p.doc
+        .transact("Rename", |t| t.rename(style, "Desk tops"))
+        .unwrap();
+    assert_eq!(d.p.doc.solids(family).unwrap()[0].part, "Desk tops");
+    // Families take theirs to other projects.
+    let file = d.p.doc.family_to_file(family).unwrap();
+    let mut other = project();
+    let loaded = other
+        .doc
+        .transact("Load", |t| t.load_family_file(&file))
+        .unwrap();
+    assert!(
+        other
+            .doc
+            .subcategories(Category::Furniture)
+            .contains(&"Desk tops")
+    );
+    assert_eq!(other.doc.solids(loaded).unwrap()[0].part, "Desk tops");
+    // Without it, the part is as the rest.
+    d.p.doc
+        .transact("Delete", |t| t.delete(style).map(drop))
+        .unwrap();
+    assert_eq!(d.p.doc.solids(family).unwrap()[0].part, "");
+    assert_eq!(prisms(&d)[0].part, None);
+    let built_in =
+        d.p.doc
+            .object_style_id(Category::Doors, Some("Glass"))
+            .unwrap();
+    assert!(
+        d.p.doc
+            .transact("Delete", |t| t.delete(built_in).map(drop))
+            .is_err()
+    );
 }

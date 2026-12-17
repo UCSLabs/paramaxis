@@ -99,7 +99,7 @@ impl Document {
 }
 
 impl Style {
-    fn is_of_lines(&self) -> bool {
+    pub(crate) fn is_of_lines(&self) -> bool {
         self.category == Category::Lines && self.subcategory.is_some()
     }
 }
