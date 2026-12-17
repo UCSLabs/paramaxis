@@ -230,3 +230,29 @@ fn it_follows_the_face_of_a_thicker_wall() {
     h.p.doc.transact("Flip", |t| t.flip_wall(wall)).unwrap();
     assert_eq!(h.corners(h.slab)[0], (-half, -half - 50));
 }
+
+#[test]
+fn a_split_wall_is_followed_by_both_parts() {
+    let mut h = House::floor();
+    let before = h.corners(h.slab);
+    let half = -before[0].0;
+    let wall = h.walls[0];
+    let rest =
+        h.p.doc
+            .transact("Split", |t| t.split_wall(wall, Point2::new(2000.0, 0.0)))
+            .unwrap();
+    // The edge along it is in two, each following its own part.
+    assert_eq!(h.followed(h.slab), 5);
+    let followed = h.p.doc.slab_walls(h.slab).unwrap();
+    assert_eq!(followed[0][..2], [Some(wall), Some(rest)]);
+    let corners = h.corners(h.slab);
+    assert_eq!(corners.len(), 5);
+    assert_eq!(corners[1], (2000, -half));
+    // And it still goes along with the other walls.
+    h.slide(&[h.walls[2]], 0.0, 1000.0);
+    assert_eq!(h.corners(h.slab)[3], (5000 + half, 5000 + half));
+    // Undone, it is one edge again.
+    h.p.doc.undo(2);
+    assert_eq!(h.corners(h.slab), before);
+    assert_eq!(h.followed(h.slab), 4);
+}

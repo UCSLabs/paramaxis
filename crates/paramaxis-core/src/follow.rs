@@ -334,3 +334,72 @@ impl Transaction<'_> {
         Ok(())
     }
 }
+
+impl Transaction<'_> {
+    /// Splits each edge that follows a wall where the wall is split, at `cut`
+    /// along its old line, so that the part beyond follows the wall made
+    /// there, `rest`.
+    pub(crate) fn split_edges(
+        &mut self,
+        wall: ElementId,
+        rest: ElementId,
+        line: Line2,
+        cut: f64,
+    ) -> Result<()> {
+        let follows = |s: &Slab| s.walls.iter().flatten().flatten().any(|w| w.wall == wall);
+        let slabs = self.instances().filter_map(|(id, i)| match &i.shape {
+            Shape::Slab(slab) if follows(slab) => Some((id, slab.walls.clone())),
+            _ => None,
+        });
+        let at = line.at(cut);
+        for (id, mut walls) in slabs.collect::<Vec<_>>() {
+            let mut boundary = self.slab_boundary(id)?;
+            let mut changed = false;
+            for (l, points) in boundary.loops.iter_mut().enumerate() {
+                let Some(own) = walls.get_mut(l).filter(|w| w.len() == points.len()) else {
+                    continue;
+                };
+                // From the last, so that what is added does not move the rest.
+                for i in (0..points.len()).rev() {
+                    let Some(follow) = own[i].filter(|w| w.wall == wall) else {
+                        continue;
+                    };
+                    let curved = boundary.bulges.get(l).and_then(|b| b.get(i));
+                    if curved.is_some_and(|b| *b != 0.0) {
+                        continue;
+                    }
+                    let (a, b) = (points[i], points[(i + 1) % points.len()]);
+                    let edge = Line2::new(a, b);
+                    let along = edge.distance_along(at);
+                    if along <= JOINED || along >= edge.length() - JOINED {
+                        continue;
+                    }
+                    points.insert(i + 1, edge.at(along));
+                    if let Some(slopes) = boundary.slopes.get_mut(l) {
+                        let slope = slopes.get(i).copied().flatten();
+                        slopes.insert(i + 1, slope);
+                    }
+                    if let Some(bulges) = boundary.bulges.get_mut(l) {
+                        bulges.insert(i + 1, 0.0);
+                    }
+                    let other = EdgeWall {
+                        wall: rest,
+                        ..follow
+                    };
+                    let (first, second) = match line.distance_along(a) > cut {
+                        true => (other, follow),
+                        false => (follow, other),
+                    };
+                    own[i] = Some(first);
+                    own.insert(i + 1, Some(second));
+                    changed = true;
+                }
+            }
+            if changed {
+                self.set_slab_boundary(id, boundary)?;
+                self.update_slab(id, |s| s.walls = walls)?;
+            }
+        }
+        Ok(())
+    }
+}

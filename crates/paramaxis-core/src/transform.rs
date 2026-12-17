@@ -937,6 +937,7 @@ impl Transaction<'_> {
         self.set_wall_join(rest, 0, WallJoin::Miter)?;
         self.set_wall_join(wall, 1, WallJoin::Miter)?;
         self.set_wall_line(wall, line.with_end(1, at))?;
+        self.split_edges(wall, rest, line, cut)?;
         Ok(rest)
     }
 }

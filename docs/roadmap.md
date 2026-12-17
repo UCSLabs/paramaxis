@@ -302,6 +302,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 291. Tabs of a pane that do not fit are listed under ▾ instead of cut off
 292. Detail levels by scale are for new views; views there already keep theirs
 293. A cut height typed in a template for plans
+294. Edges of floors and roofs follow both parts of a wall that is split
 
 Cloud features are excluded, as in the spec (21).
 
@@ -415,7 +416,7 @@ engineer to look at the results of the structural and energy checks.
   a leaf opens.
 - Edges of floors, ceilings, roofs and soffits follow walls that they were picked from, but not other
   things they were picked along. If a wall leaves an edge no room, the boundary stays as it was and
-  nothing says so. Splitting a wall leaves its edge following the first part. Shafts and extruded roofs
+  nothing says so. Splitting a wall splits a straight edge that follows it, each part following its own wall, but not a curved one. Shafts and extruded roofs
   follow nothing, and an assistant cannot ask for it. A shaft
   that stops part way through a floor still cuts all of it, and shafts are not
   shown in 3D or elevations. A roof
