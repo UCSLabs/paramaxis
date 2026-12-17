@@ -83,6 +83,8 @@ pub enum Page {
     ElementGraphics,
     /// What nothing uses, to take out.
     Purge,
+    /// The keys typed for commands.
+    Shortcuts,
     Revisions,
     /// Choosing one, and the file that they are from.
     Keynotes,
@@ -146,6 +148,7 @@ pub struct Review {
     pub line_weights: crate::line_weights::Draft,
     pub element_graphics: crate::element_graphics::Draft,
     pub purge: crate::purge::Draft,
+    pub shortcuts: crate::shortcuts::Draft,
     pub revisions: crate::revisions::Draft,
     pub keynotes: crate::keynotes::Draft,
     pub print: crate::print::Draft,
@@ -175,6 +178,7 @@ pub enum Message {
     LineWeights(crate::line_weights::Message),
     ElementGraphics(crate::element_graphics::Message),
     Purge(crate::purge::Message),
+    Shortcuts(crate::shortcuts::Message),
     Revisions(crate::revisions::Message),
     Keynotes(crate::keynotes::Message),
     Print(crate::print::Message),
@@ -1165,6 +1169,7 @@ impl Review {
             line_weights: Default::default(),
             element_graphics: Default::default(),
             purge: Default::default(),
+            shortcuts: Default::default(),
             underlay: Default::default(),
             ifc: Default::default(),
             page: None,
@@ -1255,6 +1260,16 @@ impl Review {
             Page::LineWeights => {
                 crate::line_weights::view(&self.line_weights).map(Message::LineWeights)
             }
+            Page::Shortcuts => column![
+                dialog::title(
+                    "Keyboard Shortcuts",
+                    Some(Message::Close),
+                    Some(Message::Help)
+                ),
+                crate::shortcuts::view(&self.shortcuts).map(Message::Shortcuts),
+            ]
+            .spacing(12)
+            .into(),
             Page::Purge => column![
                 dialog::title("Purge Unused", Some(Message::Close), Some(Message::Help)),
                 crate::purge::view(&self.purge, doc).map(Message::Purge),
@@ -1309,6 +1324,7 @@ impl Review {
             Page::LineWeights => (720.0, 640.0),
             Page::ElementGraphics => (560.0, 330.0),
             Page::Purge => (560.0, 560.0),
+            Page::Shortcuts => (720.0, 600.0),
             Page::Revisions => (980.0, 460.0),
             Page::Keynotes => (680.0, 600.0),
             Page::Print => (860.0, 560.0),

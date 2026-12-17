@@ -507,6 +507,7 @@ impl App {
                 Page::LinePatterns | Page::LineWeights => "Line weights and patterns",
                 Page::ElementGraphics => "What views show",
                 Page::Purge => "Purge unused",
+                Page::Shortcuts => "Keyboard shortcuts",
                 Page::ModelText => "Model text",
                 Page::Note | Page::Tags => "Tags, text",
                 Page::Keynotes => "Keynotes",

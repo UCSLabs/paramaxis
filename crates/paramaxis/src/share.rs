@@ -257,6 +257,7 @@ impl App {
             Message::LineWeights(message) => self.update_line_weights(message),
             Message::ElementGraphics(message) => self.update_element_graphics(message),
             Message::Purge(message) => self.update_purge(message),
+            Message::Shortcuts(message) => return self.update_shortcuts(message),
             Message::ModelText(message) => self.update_model_text(message),
             Message::Note(message) => self.update_note(message),
             Message::Referring(message) => self.update_referring(message),
@@ -509,6 +510,7 @@ impl App {
             }
             Page::ElementGraphics => self.open_element_graphics(),
             Page::Purge => self.open_purge(),
+            Page::Shortcuts => self.open_shortcuts(),
             Page::LineWeights => {
                 let weights = self.doc.line_weights();
                 self.review.line_weights = crate::line_weights::Draft::new(weights);

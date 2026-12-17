@@ -287,6 +287,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 276. Elements drawn otherwise in one view: a colour, faded, thicknesses seen and cut through, and a line pattern for what is selected, from the right-click menu, in plans, elevations, sections and 3D views, over its category and filters
 277. Assistants draw elements otherwise in one view too: a colour, faded, pens and a line pattern, in a plan, an elevation, a section or 3D, and read back where each element is drawn otherwise
 278. Purge unused: families, types, materials, fill and line patterns, view templates, filters, phase filters, colour schemes and group types that nothing uses, listed by kind and checked to take out, with what that frees found again
+279. Keyboard shortcuts: commands searched and filtered, with their keys and where they are on the ribbon; keys assigned, moved from another command, refused where they would be confused, removed, put back as usual, written to and read from XML, and kept in settings
 
 Cloud features are excluded, as in the spec (21).
 

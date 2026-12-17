@@ -72,6 +72,7 @@ mod section_box;
 mod settings;
 mod share;
 mod sheet;
+mod shortcuts;
 mod sketch_options;
 #[cfg(test)]
 mod soak;

@@ -534,8 +534,7 @@ impl Command {
     }
 
     fn shortcut(self) -> String {
-        let found = SHORTCUTS.iter().find(|(_, c)| *c == self);
-        found.map_or(String::new(), |(keys, _)| (*keys).into())
+        crate::shortcuts::keys_of(self)
     }
 }
 
@@ -559,85 +558,127 @@ const LEGENDS: u32 = 50;
 const ROOMS_ON_PLANS: &str = "Plans say what every room is by themselves. Tag rooms on sections.";
 
 /// Shortcuts are typed one letter after another, with no modifier key.
-const SHORTCUTS: [(&str, Command); 72] = [
-    ("MA", Command::MatchType),
-    ("LW", Command::Linework),
-    ("CG", Command::Curtain),
-    ("WT", Command::Tile),
-    ("BX", Command::SectionBox(Boxed::Selection)),
-    ("DT", Command::Services(RunKind::Duct)),
-    ("PI", Command::Services(RunKind::Pipe)),
-    ("CT", Command::Services(RunKind::CableTray)),
-    ("CN", Command::Services(RunKind::Conduit)),
-    ("BM", Command::Structure(StructureKind::Beam)),
-    ("CL", Command::Structure(StructureKind::Column)),
-    ("GP", Command::Group),
-    ("WA", Command::Wall),
-    ("DR", Command::Opening(Category::Doors)),
-    ("WN", Command::Opening(Category::Windows)),
-    ("FL", Command::Slab(Category::Floors)),
-    ("RF", Command::Slab(Category::Roofs)),
-    ("CE", Command::Slab(Category::Ceilings)),
-    ("GR", Command::Line(LineKind::Grid)),
-    ("RP", Command::Line(LineKind::Plane)),
-    ("LL", Command::Level),
-    ("LI", Command::ModelLine),
-    ("RM", Command::Room),
-    ("CM", Command::Component),
-    ("DI", Command::Dimension),
-    ("VG", Command::Visibility),
-    ("EH", Command::HideSelection(true)),
-    ("VH", Command::HideCategory),
-    ("RH", Command::Reveal),
-    ("HH", Command::Temporary(Temporary::Hide)),
-    ("HI", Command::Temporary(Temporary::Isolate)),
-    ("HC", Command::Temporary(Temporary::HideCategory)),
-    ("IC", Command::Temporary(Temporary::IsolateCategory)),
-    ("HR", Command::Temporary(Temporary::Reset)),
-    ("WF", Command::Style(VisualStyle::Wireframe)),
-    ("HL", Command::Style(VisualStyle::HiddenLine)),
-    ("SD", Command::Style(VisualStyle::Shaded)),
-    ("TG", Command::Tag),
-    ("RT", Command::TagRoom),
-    ("TX", Command::Note),
-    ("MD", Command::Select),
-    ("MV", Command::Modify(Op::Move)),
-    ("CO", Command::Modify(Op::Copy)),
-    ("RO", Command::Modify(Op::Rotate)),
-    ("MM", Command::Modify(Op::MirrorPick)),
-    ("DM", Command::Modify(Op::MirrorDraw)),
-    ("OF", Command::Modify(Op::Offset)),
-    ("AL", Command::Modify(Op::Align)),
-    ("TR", Command::Modify(Op::TrimCorner)),
-    ("SL", Command::Modify(Op::Split)),
-    ("AR", Command::Modify(Op::Array)),
-    ("RE", Command::Modify(Op::Scale)),
-    ("PN", Command::Pin(true)),
-    ("UP", Command::Pin(false)),
-    ("ZF", Command::Fit),
-    ("ZR", Command::Zoom(Zoom::Region)),
-    ("ZO", Command::Zoom(Zoom::Out)),
-    ("ZP", Command::Zoom(Zoom::Previous)),
-    ("FF", Command::Find),
-    ("FR", Command::FindText),
-    ("DE", Command::Delete),
-    ("RC", Command::Repeat),
-    ("CS", Command::CreateSimilar),
-    ("SA", Command::SelectAll(None)),
-    ("SE", Command::Snap(SnapOverride::Only(SnapKind::Endpoint))),
-    ("SM", Command::Snap(SnapOverride::Only(SnapKind::Midpoint))),
+pub const SHORTCUTS: [(&str, Command, &str); 72] = [
+    ("MA", Command::MatchType, "Match type"),
+    ("LW", Command::Linework, "Linework"),
+    ("CG", Command::Curtain, "Curtain grid"),
+    ("WT", Command::Tile, "Tile views"),
+    (
+        "BX",
+        Command::SectionBox(Boxed::Selection),
+        "Section box around selection",
+    ),
+    ("DT", Command::Services(RunKind::Duct), "Duct"),
+    ("PI", Command::Services(RunKind::Pipe), "Pipe"),
+    ("CT", Command::Services(RunKind::CableTray), "Cable tray"),
+    ("CN", Command::Services(RunKind::Conduit), "Conduit"),
+    ("BM", Command::Structure(StructureKind::Beam), "Beam"),
+    ("CL", Command::Structure(StructureKind::Column), "Column"),
+    ("GP", Command::Group, "Group"),
+    ("WA", Command::Wall, "Wall"),
+    ("DR", Command::Opening(Category::Doors), "Door"),
+    ("WN", Command::Opening(Category::Windows), "Window"),
+    ("FL", Command::Slab(Category::Floors), "Floor"),
+    ("RF", Command::Slab(Category::Roofs), "Roof"),
+    ("CE", Command::Slab(Category::Ceilings), "Ceiling"),
+    ("GR", Command::Line(LineKind::Grid), "Grid"),
+    ("RP", Command::Line(LineKind::Plane), "Reference plane"),
+    ("LL", Command::Level, "Level"),
+    ("LI", Command::ModelLine, "Model line"),
+    ("RM", Command::Room, "Room"),
+    ("CM", Command::Component, "Component"),
+    ("DI", Command::Dimension, "Dimension"),
+    ("VG", Command::Visibility, "Visibility/Graphics"),
+    ("EH", Command::HideSelection(true), "Hide in view"),
+    ("VH", Command::HideCategory, "Hide category in view"),
+    ("RH", Command::Reveal, "Reveal hidden"),
+    ("HH", Command::Temporary(Temporary::Hide), "Temporary hide"),
+    (
+        "HI",
+        Command::Temporary(Temporary::Isolate),
+        "Temporary isolate",
+    ),
+    (
+        "HC",
+        Command::Temporary(Temporary::HideCategory),
+        "Temporary hide category",
+    ),
+    (
+        "IC",
+        Command::Temporary(Temporary::IsolateCategory),
+        "Temporary isolate category",
+    ),
+    (
+        "HR",
+        Command::Temporary(Temporary::Reset),
+        "Reset temporary hide",
+    ),
+    ("WF", Command::Style(VisualStyle::Wireframe), "Wireframe"),
+    ("HL", Command::Style(VisualStyle::HiddenLine), "Hidden line"),
+    ("SD", Command::Style(VisualStyle::Shaded), "Shaded"),
+    ("TG", Command::Tag, "Tag"),
+    ("RT", Command::TagRoom, "Room tag"),
+    ("TX", Command::Note, "Text"),
+    ("MD", Command::Select, "Modify"),
+    ("MV", Command::Modify(Op::Move), "Move"),
+    ("CO", Command::Modify(Op::Copy), "Copy"),
+    ("RO", Command::Modify(Op::Rotate), "Rotate"),
+    ("MM", Command::Modify(Op::MirrorPick), "Mirror"),
+    ("DM", Command::Modify(Op::MirrorDraw), "Mirror line"),
+    ("OF", Command::Modify(Op::Offset), "Offset"),
+    ("AL", Command::Modify(Op::Align), "Align"),
+    ("TR", Command::Modify(Op::TrimCorner), "Corner"),
+    ("SL", Command::Modify(Op::Split), "Split"),
+    ("AR", Command::Modify(Op::Array), "Array"),
+    ("RE", Command::Modify(Op::Scale), "Scale"),
+    ("PN", Command::Pin(true), "Pin"),
+    ("UP", Command::Pin(false), "Unpin"),
+    ("ZF", Command::Fit, "Zoom to fit"),
+    ("ZR", Command::Zoom(Zoom::Region), "Zoom region"),
+    ("ZO", Command::Zoom(Zoom::Out), "Zoom out"),
+    ("ZP", Command::Zoom(Zoom::Previous), "Previous zoom"),
+    ("FF", Command::Find, "Find in Project Browser"),
+    ("FR", Command::FindText, "Find and replace text"),
+    ("DE", Command::Delete, "Delete"),
+    ("RC", Command::Repeat, "Repeat last command"),
+    ("CS", Command::CreateSimilar, "Create similar"),
+    ("SA", Command::SelectAll(None), "Select all instances"),
+    (
+        "SE",
+        Command::Snap(SnapOverride::Only(SnapKind::Endpoint)),
+        "Snap to endpoints",
+    ),
+    (
+        "SM",
+        Command::Snap(SnapOverride::Only(SnapKind::Midpoint)),
+        "Snap to midpoints",
+    ),
     (
         "SI",
         Command::Snap(SnapOverride::Only(SnapKind::Intersection)),
+        "Snap to intersections",
     ),
     (
         "SP",
         Command::Snap(SnapOverride::Only(SnapKind::Perpendicular)),
+        "Snap perpendicular",
     ),
-    ("SN", Command::Snap(SnapOverride::Only(SnapKind::Nearest))),
-    ("SC", Command::Snap(SnapOverride::Only(SnapKind::Centre))),
-    ("PC", Command::Snap(SnapOverride::Only(SnapKind::Scanned))),
-    ("SO", Command::Snap(SnapOverride::Off)),
+    (
+        "SN",
+        Command::Snap(SnapOverride::Only(SnapKind::Nearest)),
+        "Snap to nearest",
+    ),
+    (
+        "SC",
+        Command::Snap(SnapOverride::Only(SnapKind::Centre)),
+        "Snap to centres",
+    ),
+    (
+        "PC",
+        Command::Snap(SnapOverride::Only(SnapKind::Scanned)),
+        "Snap to scanned points",
+    ),
+    ("SO", Command::Snap(SnapOverride::Off), "Snaps off"),
 ];
 
 pub struct App {
@@ -835,6 +876,7 @@ impl App {
         }
         app.assistant.on = assistant;
         app.preferences = Settings::load();
+        crate::shortcuts::choose(&app.preferences.shortcuts);
         app.notice = app.updated(crate::help::VERSION);
         app.shared = crate::pasting::Shared::usual();
         if !bench {
@@ -5532,7 +5574,8 @@ impl App {
             return;
         }
         self.keys.extend(c.to_uppercase());
-        let starts = |keys: &str| SHORTCUTS.iter().any(|(s, _)| s.starts_with(keys));
+        let shortcuts = crate::shortcuts::current();
+        let starts = |keys: &str| shortcuts.iter().any(|(s, _)| s.starts_with(keys));
         if !starts(&self.keys) {
             // Not a shortcut after all; this key may begin another.
             self.keys = c.to_uppercase().collect();
@@ -5540,7 +5583,7 @@ impl App {
                 self.keys.clear();
             }
         }
-        if let Some((_, command)) = SHORTCUTS.iter().find(|(s, _)| *s == self.keys) {
+        if let Some((_, command)) = shortcuts.iter().find(|(s, _)| *s == self.keys) {
             self.run(*command);
         }
     }
@@ -7511,6 +7554,15 @@ impl App {
                             palette(i::HISTORY, "History", Panel::History),
                             open(i::FILTER, "Sort browser…", review::Page::Browsing),
                         ],
+                    ),
+                    P::new(
+                        "User Interface",
+                        vec![open(
+                            i::KEYS,
+                            "Keyboard shortcuts…",
+                            review::Page::Shortcuts,
+                        )],
+                        vec![],
                     ),
                 ]
             }
@@ -11546,6 +11598,46 @@ mod tests {
     }
 
     #[test]
+    fn keyboard_shortcuts_are_changed() {
+        use crate::shortcuts::Message as K;
+        let (mut ui, _) = room();
+        ui.choose("View");
+        ui.act(|s| drop(s.click("Keyboard shortcuts…").unwrap()));
+        assert_eq!(ui.0.review.page, Some(review::Page::Shortcuts));
+        // Where each is on the ribbon is said.
+        let draft = &ui.0.review.shortcuts;
+        let wall = SHORTCUTS.iter().position(|(u, _, _)| *u == "WA").unwrap();
+        assert!(
+            draft.paths[wall].contains("Architecture > Build"),
+            "{:?}",
+            draft.paths[wall]
+        );
+        ui.enter("shortcut search", "wall");
+        ui.act(|s| drop(s.click("Wall").unwrap()));
+        ui.enter("shortcut keys", "w2");
+        ui.act(|s| drop(s.click("Assign").unwrap()));
+        ui.act(|s| drop(s.click("Remove WA").unwrap()));
+        ui.act(|s| drop(s.click("OK").unwrap()));
+        assert!(ui.0.review.page.is_none());
+        assert_eq!(ui.0.preferences.shortcuts["WA"], ["W2"]);
+        // Menus and buttons say the new keys, and they start a wall.
+        assert_eq!(Command::Wall.shortcut(), "W2");
+        ui.type_keys("WA");
+        assert!(ui.0.tool.is_none());
+        ui.type_keys("W2");
+        assert!(ui.0.tool.is_some());
+        ui.named(key::Named::Escape);
+        // And all back as usual.
+        ui.0.run(Command::Review(review::Page::Shortcuts));
+        let _ =
+            ui.0.update(Message::Review(review::Message::Shortcuts(K::Usual)));
+        let _ =
+            ui.0.update(Message::Review(review::Message::Shortcuts(K::Apply)));
+        assert!(ui.0.preferences.shortcuts.is_empty());
+        assert_eq!(Command::Wall.shortcut(), "WA");
+    }
+
+    #[test]
     fn what_nothing_uses_is_purged() {
         use crate::purge::Message as P;
         let (mut ui, _) = room();
@@ -11581,7 +11673,7 @@ mod tests {
         assert!(ui.0.doc.unused().len() < all);
         // The room is as it was, and everything can still be placed.
         assert_eq!(ui.0.model.walls().len(), 4);
-        for (keys, _) in SHORTCUTS {
+        for (keys, _, _) in SHORTCUTS {
             ui.named(key::Named::Escape);
             ui.named(key::Named::Escape);
             ui.type_keys(keys);
@@ -14407,7 +14499,7 @@ mod tests {
             Tab::Analyse => "Structure…",
             Tab::Site => "From bearings…",
             Tab::Collaborate => "Assistant",
-            Tab::View => "History",
+            Tab::View => "Keyboard shortcuts…",
             Tab::Manage => "Disassemble",
             Tab::Modify => "Hide in view",
         };

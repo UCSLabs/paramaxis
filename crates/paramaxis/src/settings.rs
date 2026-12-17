@@ -101,6 +101,8 @@ pub struct Settings {
     pub shared: Option<PathBuf>,
     /// The version that last ran, to say when it is a new one.
     pub version: Option<String>,
+    /// Keyboard shortcuts that are not as usual.
+    pub shortcuts: crate::shortcuts::Chosen,
 }
 
 impl Settings {
@@ -134,7 +136,16 @@ impl Settings {
             find_repeated: rule("find repeated", usual.find_repeated),
             words: words.filter_map(|v| Some(v.as_str()?.into())).collect(),
         };
+        let shortcuts = said["shortcuts"].as_object().cloned().unwrap_or_default();
+        let shortcuts = shortcuts.into_iter().filter_map(|(usual, keys)| {
+            let keys = keys
+                .as_array()?
+                .iter()
+                .map(|k| Some(k.as_str()?.to_string()));
+            Some((usual, keys.collect::<Option<Vec<_>>>()?))
+        });
         Self {
+            shortcuts: shortcuts.collect(),
             selecting,
             measures,
             spelling,
@@ -169,6 +180,7 @@ impl Settings {
             "folded ribbon": self.folded,
             "hidden tabs": self.hidden,
             "quick buttons": self.quick,
+            "shortcuts": self.shortcuts,
         })
         .to_string()
     }
@@ -229,6 +241,7 @@ mod tests {
             },
             shared: Some("/Office/Shared.txt".into()),
             version: Some("0.1.0".into()),
+            shortcuts: [("WA".into(), vec!["W2".into()]), ("DR".into(), vec![])].into(),
         };
         assert_eq!(Settings::read(&all.write()), all);
         // As written before there was anything else to remember.

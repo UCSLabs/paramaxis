@@ -65,6 +65,12 @@ pub struct Panel<'a, M> {
 }
 
 impl<M> Panel<'_, M> {
+    /// Whether a button here does what `does` says, or is called `name`.
+    pub fn runs(&self, does: impl Fn(&M) -> bool, name: &str) -> bool {
+        let mut all = self.large.iter().chain(&self.small);
+        all.any(|b| b.message.as_ref().is_some_and(&does) || b.label == name)
+    }
+
     /// Finds a button by its name.
     pub fn take(self, label: &str) -> Option<Button<M>> {
         let mut all = self.large.into_iter().chain(self.small);
