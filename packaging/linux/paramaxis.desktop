@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Paramaxis
+GenericName=Building design
+Comment=Design buildings as models, and draw them
+Exec=paramaxis %f
+Icon=paramaxis
+Terminal=false
+Categories=Graphics;Engineering;
+MimeType=application/x-paramaxis;model/ifc;
+StartupWMClass=paramaxis

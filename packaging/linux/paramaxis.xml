@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-paramaxis">
+    <comment>Paramaxis project</comment>
+    <sub-class-of type="application/json"/>
+    <icon name="paramaxis"/>
+    <glob pattern="*.paramaxis"/>
+  </mime-type>
+  <mime-type type="model/ifc">
+    <comment>IFC model</comment>
+    <glob pattern="*.ifc"/>
+  </mime-type>
+</mime-info>

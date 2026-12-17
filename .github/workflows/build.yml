@@ -1,0 +1,48 @@
+# Builds and tests Paramaxis on macOS, Windows and Linux, and keeps what each
+# installs from. Nothing is published.
+name: Build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - name: Libraries for Linux
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libvulkan-dev
+      - name: Formatting
+        run: cargo fmt --all --check
+      - name: Lints
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Tests
+        run: cargo test --workspace
+      - name: Mac app
+        if: runner.os == 'macOS'
+        run: cargo build --release -p paramaxis -p paramaxis-mcp && sh packaging/mac/build.sh
+      - name: Windows installer
+        if: runner.os == 'Windows'
+        run: powershell -ExecutionPolicy Bypass -File packaging\windows\build.ps1
+      - name: Linux package
+        if: runner.os == 'Linux'
+        run: sh packaging/linux/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: paramaxis-${{ runner.os }}
+          path: |
+            target/mac/*.dmg
+            target/windows/*.exe
+            target/linux/*.tar.gz
+          if-no-files-found: error

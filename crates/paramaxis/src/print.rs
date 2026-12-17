@@ -319,9 +319,74 @@ fn find_printers() -> Printers {
         told.map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
             .unwrap_or_default()
     };
-    match cfg!(target_os = "windows") {
-        true => Printers::default(),
+    match cfg!(windows) {
+        true => windows_printers(),
         false => printers_in(&ask("-e"), &ask("-d")),
+    }
+}
+
+/// PowerShell running a few lines, with no window of its own.
+fn powershell(script: &str) -> Process {
+    let mut command = Process::new("powershell");
+    command.args(["-NoProfile", "-NonInteractive", "-Command", script]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(NO_WINDOW);
+    }
+    command
+}
+
+/// What Windows says it has: a printer on each line, and then the usual one.
+const WINDOWS_PRINTERS: &str = "Get-Printer | ForEach-Object { $_.Name }; \
+    $usual = Get-CimInstance Win32_Printer -Filter 'Default=TRUE'; \
+    if ($usual) { 'usual: ' + $usual.Name }";
+
+fn windows_printers() -> Printers {
+    let told = powershell(WINDOWS_PRINTERS).output();
+    let told = told.map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+    windows_printers_in(&told.unwrap_or_default())
+}
+
+/// The printers in what [`WINDOWS_PRINTERS`] says. Their names can have spaces.
+fn windows_printers_in(said: &str) -> Printers {
+    let mut names = vec![];
+    let mut usual = None;
+    for line in said.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        match line.strip_prefix("usual: ") {
+            Some(name) => usual = Some(name.to_string()),
+            None => names.push(line.to_string()),
+        }
+    }
+    Printers {
+        usual: usual.filter(|u| names.contains(u)),
+        names,
+    }
+}
+
+/// Text in single quotes for PowerShell, where a quote is written twice.
+fn quoted(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "''"))
+}
+
+/// Windows prints a PDF with whatever reads them there, if that can print to
+/// a printer that it is told.
+fn send_on_windows(printer: &str, path: &Path) -> Result<(), String> {
+    let script = format!(
+        "Start-Process -FilePath {} -Verb PrintTo -ArgumentList {} -Wait",
+        quoted(&path.to_string_lossy()),
+        quoted(&format!("\"{printer}\""))
+    );
+    let told = powershell(&script).output();
+    let told = told.map_err(|e| format!("Windows did not answer: {e}"))?;
+    match told.status.success() {
+        true => Ok(()),
+        false => Err(format!(
+            "{} could not be printed to: nothing on this computer prints PDFs to a printer \
+             that it is told. Use Preview, and print from what opens it.",
+            To::Printer(printer.into())
+        )),
     }
 }
 
@@ -364,6 +429,13 @@ fn send(
         let size = sizes[job.pages.start];
         let bytes = pdf::write_pages(name, &pages[job.pages], inks);
         let path = write_new(&std::env::temp_dir(), "paramaxis print", &bytes)?;
+        if cfg!(windows) {
+            // Each copy by itself, as the reader is not told how many.
+            let sent = (0..job.copies).try_for_each(|_| send_on_windows(printer, &path));
+            let _ = std::fs::remove_file(&path);
+            sent?;
+            continue;
+        }
         let mut tell = Process::new("lp");
         tell.args(arguments(printer, size, job.copies, collated));
         // It takes a copy, so this one is no longer wanted.
@@ -1185,6 +1257,22 @@ mod tests {
         assert_eq!(
             told,
             "-d Plotter -n 2 -o media=iso_a3_297x420mm -o collate=false -o print-scaling=none"
+        );
+    }
+
+    #[test]
+    fn printers_are_read_from_what_windows_says() {
+        let said = "Microsoft Print to PDF\r\nOffice Laser (Floor 2)\r\n\r\nusual: Office Laser (Floor 2)\r\n";
+        let found = windows_printers_in(said);
+        assert_eq!(
+            found.names,
+            ["Microsoft Print to PDF", "Office Laser (Floor 2)"]
+        );
+        assert_eq!(found.usual.as_deref(), Some("Office Laser (Floor 2)"));
+        assert_eq!(windows_printers_in("usual: Gone\n").usual, None);
+        assert_eq!(
+            quoted(r"C:\Users\O'Neil\a.pdf"),
+            r"'C:\Users\O''Neil\a.pdf'"
         );
     }
 

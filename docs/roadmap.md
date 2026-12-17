@@ -279,6 +279,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 268. Version and change notes: About Paramaxis in Help, a notice when a new version first runs, and --version for the app and the command line
 269. A starter house to look round and change, and a guide to the first hour in Help and docs/first-hour.md
 270. Pictures in Help of the starter house, for the first hour, walls, doors and windows, rooms, site, schedules, elevations and sheets, which the app makes of itself
+271. Windows and Linux: printers found and printed to on Windows, an installer for it with the file type, a package for Linux with its menu entry and file type, and a build of all three on GitHub
 
 Cloud features are excluded, as in the spec (21).
 
@@ -323,8 +324,8 @@ Release:
 26. A version that says which it is, and notes of what changed (done)
 27. A project to start from that shows what there is, and a guide to the first hour (done)
 28. Help with pictures (done)
-29. A Windows build, its installer and a printing window there
-30. A Linux build
+29. A Windows build, its installer and a printing window there (written; not yet built)
+30. A Linux build (written; not yet built)
 31. Signed and notarised installers
 32. A week of use on varied, large projects, and what that turns up
 
@@ -753,6 +754,12 @@ engineer to look at the results of the structural and energy checks.
 - Only levels and grids can be copied and watched, not walls, columns or floors. A change of
   name there is not reported, and differences can be accepted or no longer watched, but not
   put off or commented on.
+- Windows and Linux have not been built yet: this Mac has no Rust for them, so the code for them
+  is checked only by the build on GitHub once the branch is pushed, or on a computer with them.
+  On Windows, printing to a printer needs a PDF reader that can print to a chosen one; without
+  one, Preview opens the PDF to print from there. Double-clicking a second project there opens
+  another window rather than going to the first. The Linux package is a folder with an install
+  script, not a Flatpak, AppImage or .deb.
 - Help has pictures for eight topics only, and none of dialogs. They are made by the ignored test
   `help_pictures` and kept in `docs/help`; they are not made again by themselves when the
   window changes, so that test has to be run before a release.

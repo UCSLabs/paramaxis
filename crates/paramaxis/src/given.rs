@@ -20,6 +20,8 @@ pub fn listen() {
     mac::listen();
 }
 
+// Only the Mac is told of files this way; elsewhere they come on the command line.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn asked(path: PathBuf) {
     if let Ok(mut waiting) = WAITING.lock() {
         waiting.push(path);

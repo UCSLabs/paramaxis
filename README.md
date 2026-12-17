@@ -30,6 +30,21 @@ For a Mac app in a disk image, after `cargo build --release`:
 It goes in `target/mac`, for the kind of processor that it was built on, and is signed for that
 Mac only until there is a developer account to sign it for others. The icon is `packaging/icon.svg`.
 
+For a Windows installer, on Windows with Rust and Inno Setup 6:
+
+    powershell -ExecutionPolicy Bypass -File packaging\windows\build.ps1
+
+It goes in `target\windows`, installs for one user unless they choose everyone, and opens
+`.paramaxis` files when they are double-clicked. Printing there sends a PDF through whatever
+reads PDFs, if it can print to a chosen printer; otherwise use Preview. For Linux, with Rust and
+the development files of xkbcommon and Wayland:
+
+    packaging/linux/build.sh
+
+It packs the program in `target/linux` with `install.sh`, which puts it in `~/.local` with a menu
+entry and the `.paramaxis` file type. `.github/workflows/build.yml` builds and tests all three on
+GitHub, and keeps what each installs from.
+
 | | |
 |---|---|
 | First hour | Starter house, under File, opens a small house with rooms, doors, windows, a roof, ground with a path, and its plan on a sheet, to look round and change. First-hour guide, at the foot of Help, takes you through the first hour: looking round, walls, doors and windows, floors, roofs and rooms, dimensions and tags, and a sheet to print. It is also in `docs/first-hour.md`. |

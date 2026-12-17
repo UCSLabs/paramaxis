@@ -1,5 +1,8 @@
 //! Desktop application.
 
+// On Windows it has no console window of its own beside it.
+#![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
+
 mod app;
 mod assistant;
 mod bench;
