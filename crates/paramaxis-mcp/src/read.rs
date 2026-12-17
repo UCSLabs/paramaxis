@@ -598,6 +598,32 @@ pub fn get(project: &mut Project, args: &Args<'_>) -> Outcome {
         out["parameters"] = parameters.collect();
         if is_element {
             out["geometry"] = geometry(model, doc, id);
+            let otherwise = doc.drawn_otherwise(id);
+            if !otherwise.is_empty() {
+                out["drawn_otherwise"] = otherwise
+                    .into_iter()
+                    .map(|(view, g)| {
+                        let named = |id| doc.name(id).unwrap_or_default().to_string();
+                        let view = match view {
+                            Ok(plan) => named(plan),
+                            Err(None) => "3D".into(),
+                            Err(Some(paramaxis_core::Side::Facing(f))) => format!("{f:?}"),
+                            Err(Some(
+                                paramaxis_core::Side::Section(v)
+                                | paramaxis_core::Side::Model(v)
+                                | paramaxis_core::Side::Sheet(v),
+                            )) => named(v),
+                        };
+                        let patterns = doc.line_patterns();
+                        let pattern = g
+                            .pattern
+                            .and_then(|p| patterns.into_iter().find(|(q, _)| *q == p));
+                        json!({"view": view, "color": g.color.map(|c| c.hex()),
+                            "halftone": g.halftone, "weight": g.weight, "cut_weight": g.cut_weight,
+                            "pattern": pattern.map(|(_, d)| d.name)})
+                    })
+                    .collect();
+            }
         }
         Ok(out)
     });

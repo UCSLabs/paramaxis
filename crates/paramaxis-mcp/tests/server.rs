@@ -1512,8 +1512,36 @@ fn elements_are_drawn_otherwise_in_one_view() {
     ] {
         assert!(saved.contains(&wanted), "{wanted} in {saved}");
     }
+    // It can read them back, view by view.
+    let got = call(&mut server, "get_elements", json!({"ids": [first]})).unwrap();
+    let otherwise = got["elements"][0]["drawn_otherwise"]
+        .as_array()
+        .unwrap()
+        .clone();
+    let views: Vec<_> = otherwise
+        .iter()
+        .map(|o| o["view"].as_str().unwrap())
+        .collect();
+    assert_eq!(views.len(), 3, "{otherwise:?}");
+    assert!(
+        views.contains(&"3D") && views.contains(&"South"),
+        "{views:?}"
+    );
+    let plan = otherwise.iter().find(|o| o["halftone"] == true).unwrap();
+    assert_eq!(
+        (&plan["color"], &plan["weight"]),
+        (&json!("#C80000"), &json!(8))
+    );
     // All as usual takes it off.
     set(&mut server, json!({"view": "3D", "pattern": ""})).unwrap();
+    let got = call(&mut server, "get_elements", json!({"ids": [first]})).unwrap();
+    assert_eq!(
+        got["elements"][0]["drawn_otherwise"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
     for (given, why) in [
         (json!({"view": "L1", "weight": 30}), "1 to 16"),
         (json!({"view": "L1", "halftone": "yes"}), "true or false"),

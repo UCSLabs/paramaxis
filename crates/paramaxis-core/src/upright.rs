@@ -547,6 +547,23 @@ impl Document {
     }
 
     /// What an elevation, section or 3D view draws other than as usual.
+    /// The views that draw an element otherwise, by itself: plans by their
+    /// number, and elevations, sections and 3D views by what they look at.
+    pub fn drawn_otherwise(
+        &self,
+        id: ElementId,
+    ) -> Vec<(std::result::Result<ElementId, Option<Side>>, Graphics)> {
+        let plans = self.views().into_iter().filter_map(|(view, _)| {
+            let own = self.element_graphics_in(view).ok()?.get(&id)?;
+            Some((Ok(view), *own))
+        });
+        let uprights = self.uprights().filter_map(|(_, u)| {
+            let own = u.element_graphics.get(&id)?;
+            Some((Err(u.on), *own))
+        });
+        plans.chain(uprights).collect()
+    }
+
     pub fn painted(&self, upright: &Upright, model: &BuildingModel) -> Painted {
         self.paint(upright, model, false)
     }
