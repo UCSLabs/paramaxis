@@ -174,6 +174,8 @@ icons! {
 
     // Site.
     GROUND = "f M2 17c5-7 7-2 10-6s6-4 10-2v12H2z|a M6 9l2-3 2 3M16 6l2-3 2 3";
+    GROUND_AREA = "f M2 17c5-7 7-2 10-6s6-4 10-2v12H2z|s M8 15l4-3 5 2 1 5H9z";
+    CONTOURS = "i M3 18c4-3 8-3 18-1M3 12c5-4 10-4 18-2M3 6c5-3 12-3 18 0|a M14 3v18";
     CUT_FILL = "f M2 14c5-5 6 5 10 0s6-4 10 0v7H2z|a M8 3v6M5.500 6.500L8 9l2.500-2.500M16 9V3M13.500 5.500L16 3l2.500 2.500";
     MASS = "f M5 8l7-5 7 5 2 10-9 4-9-4z|i M5 8l7 4 7-4M12 12v10";
     PROPERTY = "h M4 5l15-1 1 15-14 1z|d M4 5h.01M19 4h.01M20 19h.01M6 20h.01";
@@ -275,6 +277,8 @@ pub fn of(category: Category) -> &'static str {
         | C::Equipment => EQUIPMENT,
         C::Rooms | C::Areas => ROOM,
         C::Topography => GROUND,
+        C::GroundAreas => GROUND_AREA,
+        C::ContourLabels => CONTOURS,
         C::Mass => MASS,
         C::Parts => PARTS,
         C::PropertyLines => PROPERTY,

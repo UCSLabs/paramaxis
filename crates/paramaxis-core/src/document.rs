@@ -218,6 +218,8 @@ impl Document {
             (Category::FilledRegions, "Hatched Region"),
             (Category::ImportedDrawings, "Imported Drawing"),
             (Category::Topography, "Ground"),
+            (Category::GroundAreas, "Ground Area"),
+            (Category::ContourLabels, "Contour Label"),
             (Category::Mass, "Mass"),
             (Category::Links, "Linked Project"),
             (Category::PointClouds, "Point Cloud"),
@@ -2036,6 +2038,8 @@ impl Document {
                 PhaseDemolished,
             ],
             Category::Topography => crate::site::GROUND_BUILT_INS,
+            Category::GroundAreas => crate::site::AREA_BUILT_INS,
+            Category::ContourLabels => crate::site::LABEL_BUILT_INS,
             Category::Links | Category::PointClouds => crate::site::LINK_BUILT_INS,
             Category::Mass => crate::site::MASS_BUILT_INS,
             Category::PropertyLines => crate::site::PROPERTY_BUILT_INS,
@@ -2750,6 +2754,7 @@ impl Document {
             | B::TopSize
             | B::GrossFloorArea
             | B::ContourInterval
+            | B::GroundMaterial
             | B::WalkingTime
             | B::StartOffset
             | B::EndOffset
@@ -3062,6 +3067,11 @@ impl Document {
                     && gone(&shaft.dormer)
                 {
                     shaft.dormer = None;
+                }
+                if let Shape::Site(crate::site::Site::Region { material, .. }) = &mut i.shape
+                    && gone(material)
+                {
+                    *material = None;
                 }
                 if let Shape::Wall(wall) = &mut i.shape {
                     if gone(&wall.attached) {
@@ -3503,7 +3513,10 @@ impl Record {
                         Shape::Stair(s) => ids.contains(&s.level),
                         Shape::Railing(s) => ids.contains(&s.level),
                         Shape::Run(r) => ids.contains(&r.level) || ids.contains(&r.system),
-                        Shape::Site(s) => ids.contains(&s.level()),
+                        Shape::Site(s) => {
+                            ids.contains(&s.level())
+                                || s.terrain().is_some_and(|t| ids.contains(&t))
+                        }
                         Shape::Structural(s) => {
                             let needs = [s.host(), s.level()];
                             needs.into_iter().flatten().any(|id| ids.contains(&id))

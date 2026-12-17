@@ -272,6 +272,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 261. Object styles for subcategories, such as the frames and glass of windows and parts of families, with materials by category and subcategory (15.18, 15.3)
 262. Views and templates set to a design option, phase filters of one's own, and how phases are drawn (2.6, 2.7, 15.3, 15.48)
 263. Dimensions kept whole, layers and colours by named setups, and elevations and sections in DWG and DXF files (15.29)
+264. Areas of ground in materials of their own, and lines that label contours with their heights (9.9)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -306,7 +307,7 @@ Views, sheets and documents:
 19. Object styles for parts of categories, line patterns of one's own, and patterns by category (done)
 20. Views set to a design option, and phase filters of one's own (done)
 21. Dimensions, layers by choice, and elevations in DWG and DXF files (done)
-22. Contours with heights, and ground with areas of different materials
+22. Contours with heights, and ground with areas of different materials (done)
 23. Schedules with heights of rows, and lettering for each part
 
 Release:
@@ -695,8 +696,11 @@ engineer to look at the results of the structural and energy checks.
   lines in plans, from each device to the nearest.
 - The systems are a fixed set in the app, though the core can add more. Systems are not
   zoned, and there are no spaces, loads or system browser.
-- Ground is measured heights joined by triangles, with one colour and no layers or material, split
-  lines, sub-regions or contour labels. It is dug out for every floor and
+- Ground is measured heights joined by triangles, in one colour, with no layers, material of its own or split
+  lines. Areas on it can each have a material, shown in 3D in its colour but not filled or patterned in
+  plans, and are not cut out of the ground beneath, so they add nothing to cut and fill. Contour labels
+  are in millimetres above the project's zero, along each contour where a line crosses it, on every
+  plan of the ground's level; the line itself shows only where it crosses none. It is dug out for every floor and
   foundation below its surface, straight down, with no sloped sides or working space. Cut and
   fill is taken from 22,500 sample points, so it is an estimate, and shows only in the
   status bar. Surveys are read as metres.

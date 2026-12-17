@@ -410,3 +410,85 @@ fn buildings_are_made_from_masses() {
 fn on_edge(v: f64) -> bool {
     v.abs() < 1e-6 || (v - 10_000.0).abs() < 1e-6
 }
+
+#[test]
+fn areas_of_ground_follow_it_and_contours_say_their_heights() {
+    let mut p = project();
+    let ground = slope(&mut p, 2000.0);
+    let brick = p
+        .doc
+        .transact("Material", |t| t.add_material("Paving"))
+        .unwrap();
+    let color = p.doc.material(brick).unwrap().coat.color;
+    let path = square(3000.0, 3000.0, 6000.0);
+    let area = p
+        .doc
+        .transact("Area", |t| t.create_ground_area(ground, path, Some(brick)))
+        .unwrap();
+    assert_eq!(
+        p.value(area, BuiltIn::GroundMaterial),
+        Value::Material(Some(brick))
+    );
+    assert!(matches!(p.value(area, BuiltIn::Area), Value::Area(a) if (a - 36e6).abs() < 1.0));
+    let tops = |p: &Project| {
+        let model = BuildingModel::new(&p.doc);
+        let shape = model.components()[&area].clone();
+        let covered: f64 = shape
+            .prisms
+            .iter()
+            .map(|q| {
+                let o = &q.outline;
+                let sum: f64 = (0..o.len())
+                    .map(|i| {
+                        let (a, b) = (o[i], o[(i + 1) % o.len()]);
+                        a.x * b.y - b.x * a.y
+                    })
+                    .sum();
+                sum / 2.0
+            })
+            .sum();
+        assert!((covered - 36e6).abs() < 1000.0, "{covered}");
+        let corners = shape.prisms.iter().flat_map(|q| {
+            assert_eq!(q.color, color);
+            q.outline.iter().map(move |c| (c.x, q.high + q.rise_at(*c)))
+        });
+        corners.collect::<Vec<_>>()
+    };
+    // Just over the ground, wherever it is.
+    for (x, top) in tops(&p) {
+        assert!((top - (x / 10.0 + 20.0)).abs() < 1e-3, "{top} at {x}");
+    }
+    p.set(ground, BuiltIn::HeightOffset, Value::Length(500.0))
+        .unwrap();
+    for (x, top) in tops(&p) {
+        assert!((top - (x / 10.0 + 520.0)).abs() < 1e-3, "{top} at {x}");
+    }
+    p.set(ground, BuiltIn::HeightOffset, Value::Length(0.0))
+        .unwrap();
+
+    // Contours each half metre, crossed every 5 m.
+    let labels = p
+        .doc
+        .transact("Labels", |t| {
+            t.create_contour_labels(ground, [at(1000.0, 10_000.0), at(19_000.0, 12_000.0)])
+        })
+        .unwrap();
+    let said = p.doc.contour_labels(labels);
+    let heights: Vec<_> = said.iter().map(|(_, _, z)| z.round()).collect();
+    assert_eq!(heights, [500.0, 1000.0, 1500.0]);
+    for (place, angle, z) in &said {
+        assert!((place.x - z * 10.0).abs() < 1.0, "{place:?}");
+        assert!(
+            (angle.abs() - std::f64::consts::FRAC_PI_2).abs() < 1e-6,
+            "{angle}"
+        );
+    }
+    let short = p.doc.transact("Labels", |t| {
+        t.create_contour_labels(ground, [at(0.0, 0.0), at(0.0, 0.0)])
+    });
+    assert!(short.is_err());
+
+    // They go with the ground.
+    p.doc.transact("Delete", |t| t.delete(ground)).unwrap();
+    assert!(p.doc.category(area).is_err() && p.doc.category(labels).is_err());
+}

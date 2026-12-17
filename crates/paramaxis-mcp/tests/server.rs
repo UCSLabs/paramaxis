@@ -1595,3 +1595,25 @@ fn cad_files_are_written_with_setups_of_ones_own() {
         assert!(said.contains(why), "{said}");
     }
 }
+
+#[test]
+fn ground_has_areas_and_labelled_contours() {
+    let mut server = opened();
+    let made = edit(
+        &mut server,
+        json!([
+            {"op": "create_terrain", "level": "L1", "outline": [[0, 0], [20000, 0], [20000, 20000], [0, 20000]],
+             "points": [[10000, 10000]], "heights": [2000], "height": 0, "as": "ground"},
+            {"op": "create_ground_area", "ground": "$ground", "outline": [[2000, 2000], [6000, 2000], [6000, 6000]],
+             "material": "Gravel path"},
+            {"op": "label_contours", "ground": "$ground", "from": [1000, 10000], "to": [9000, 10000]},
+        ]),
+    )
+    .unwrap();
+    assert_eq!(made["results"].as_array().unwrap().len(), 3, "{made}");
+    let overview = call(&mut server, "overview", json!({})).unwrap();
+    assert_eq!(overview["elements"]["Ground Areas"], 1, "{overview}");
+    assert_eq!(overview["elements"]["Contour Labels"], 1);
+    let nowhere = json!([{"op": "label_contours", "ground": "L1", "from": [0, 0], "to": [1, 0]}]);
+    assert!(edit(&mut server, nowhere).is_err());
+}

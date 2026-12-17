@@ -92,12 +92,35 @@ pub(crate) enum Site {
         level: ElementId,
         points: Vec<Point2>,
     },
+    /// Part of some ground that is of another material.
+    Region {
+        terrain: ElementId,
+        level: ElementId,
+        outline: Loop,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        material: Option<ElementId>,
+    },
+    /// A line across some ground, by which the height of each contour that it
+    /// crosses is written.
+    Labels {
+        terrain: ElementId,
+        level: ElementId,
+        /// Its two ends.
+        ends: Vec<Point2>,
+    },
 }
 
 const BLOCK: Color = Color {
     r: 205,
     g: 190,
     b: 225,
+};
+
+/// Areas of ground of no material in particular.
+const REGION: Color = Color {
+    r: 200,
+    g: 180,
+    b: 140,
 };
 
 const EARTH: Color = Color {
@@ -120,6 +143,14 @@ pub(crate) const GROUND_BUILT_INS: &[BuiltIn] = &[
     BuiltIn::PhaseCreated,
     BuiltIn::PhaseDemolished,
 ];
+pub(crate) const AREA_BUILT_INS: &[BuiltIn] = &[
+    BuiltIn::GroundMaterial,
+    BuiltIn::Area,
+    BuiltIn::Perimeter,
+    BuiltIn::Mark,
+    BuiltIn::Comments,
+];
+pub(crate) const LABEL_BUILT_INS: &[BuiltIn] = &[BuiltIn::Comments];
 pub(crate) const LINK_BUILT_INS: &[BuiltIn] = &[
     BuiltIn::Level,
     BuiltIn::HeightOffset,
@@ -307,6 +338,65 @@ fn height_on(triangle: &[Corner; 3], at: Point2) -> Option<f64> {
     inside.then(|| (parts[0] * a.1 + parts[1] * b.1 + parts[2] * c.1) / whole)
 }
 
+/// The height of the plane of a triangle at a place, over it or not.
+fn height_on_plane(triangle: &[Corner; 3], at: Point2) -> Option<f64> {
+    let [a, b, c] = triangle;
+    let whole = turn(a.0, b.0, c.0);
+    if whole.abs() < 1e-9 {
+        return None;
+    }
+    let parts = [turn(b.0, c.0, at), turn(c.0, a.0, at), turn(a.0, b.0, at)];
+    Some((parts[0] * a.1 + parts[1] * b.1 + parts[2] * c.1) / whole)
+}
+
+/// What of an outline is inside a triangle.
+fn clip_to_triangle(outline: &[Point2], triangle: &[Point2; 3]) -> Vec<Point2> {
+    let way = turn(triangle[0], triangle[1], triangle[2]).signum();
+    let mut kept = outline.to_vec();
+    for i in 0..3 {
+        let (p, q) = (triangle[i], triangle[(i + 1) % 3]);
+        let inside = |v: Point2| turn(p, q, v) * way >= 0.0;
+        let all = std::mem::take(&mut kept);
+        for (j, &v) in all.iter().enumerate() {
+            let w = all[(j + 1) % all.len()];
+            let (vi, wi) = (inside(v), inside(w));
+            if vi {
+                kept.push(v);
+            }
+            if vi != wi {
+                let (dv, dw) = (turn(p, q, v), turn(p, q, w));
+                let t = dv / (dv - dw);
+                kept.push(Point2::new(v.x + (w.x - v.x) * t, v.y + (w.y - v.y) * t));
+            }
+        }
+        if kept.is_empty() {
+            break;
+        }
+    }
+    kept
+}
+
+/// Where two lines cross, if they do.
+fn crossing(one: Line2, other: Line2) -> Option<Point2> {
+    let (p, r) = (
+        one.start,
+        (one.end.x - one.start.x, one.end.y - one.start.y),
+    );
+    let (q, s) = (
+        other.start,
+        (other.end.x - other.start.x, other.end.y - other.start.y),
+    );
+    let across = r.0 * s.1 - r.1 * s.0;
+    if across.abs() < 1e-9 {
+        return None;
+    }
+    let (dx, dy) = (q.x - p.x, q.y - p.y);
+    let t = (dx * s.1 - dy * s.0) / across;
+    let u = (dx * r.1 - dy * r.0) / across;
+    ((0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u))
+        .then(|| Point2::new(p.x + r.0 * t, p.y + r.1 * t))
+}
+
 /// Lines where a surface is at whole multiples of an interval.
 fn contours(surface: &[[Corner; 3]], interval: f64) -> Vec<Line2> {
     let mut lines = vec![];
@@ -343,7 +433,18 @@ impl Site {
             Self::Terrain(terrain) => terrain.level,
             Self::Mass(mass) => mass.level,
             Self::Link(link) => link.level,
-            Self::Property { level, .. } | Self::Travel { level, .. } => *level,
+            Self::Property { level, .. }
+            | Self::Travel { level, .. }
+            | Self::Region { level, .. }
+            | Self::Labels { level, .. } => *level,
+        }
+    }
+
+    /// The ground that it is part of, or on.
+    pub fn terrain(&self) -> Option<ElementId> {
+        match self {
+            Self::Region { terrain, .. } | Self::Labels { terrain, .. } => Some(*terrain),
+            _ => None,
         }
     }
 
@@ -352,7 +453,10 @@ impl Site {
             Self::Terrain(terrain) => &mut terrain.level,
             Self::Mass(mass) => &mut mass.level,
             Self::Link(link) => &mut link.level,
-            Self::Property { level, .. } | Self::Travel { level, .. } => level,
+            Self::Property { level, .. }
+            | Self::Travel { level, .. }
+            | Self::Region { level, .. }
+            | Self::Labels { level, .. } => level,
         }
     }
 
@@ -364,6 +468,8 @@ impl Site {
             Self::Link(_) => Category::Links,
             Self::Property { .. } => Category::PropertyLines,
             Self::Travel { .. } => Category::PathsOfTravel,
+            Self::Region { .. } => Category::GroundAreas,
+            Self::Labels { .. } => Category::ContourLabels,
         }
     }
 
@@ -374,6 +480,8 @@ impl Site {
             Self::Link(link) => std::slice::from_ref(&link.position),
             Self::Property { outline, .. } => outline,
             Self::Travel { points, .. } => points,
+            Self::Region { outline, .. } => outline,
+            Self::Labels { ends, .. } => ends,
         }
     }
 
@@ -394,6 +502,10 @@ impl Site {
             | Self::Property {
                 outline: points, ..
             }
+            | Self::Region {
+                outline: points, ..
+            }
+            | Self::Labels { ends: points, .. }
             | Self::Travel { points, .. } => {
                 for p in points {
                     *p = by.apply(*p);
@@ -428,7 +540,18 @@ impl Site {
                     )),
                 }
             }
-            Self::Property { outline, .. } => check_loops(std::slice::from_ref(outline)),
+            Self::Property { outline, .. } | Self::Region { outline, .. } => {
+                check_loops(std::slice::from_ref(outline))
+            }
+            Self::Labels { ends, .. } => {
+                check_points(ends)?;
+                match ends.len() == 2 && Line2::new(ends[0], ends[1]).length() >= MIN_SIZE {
+                    true => Ok(()),
+                    false => Err(Error::InvalidValue(
+                        "a line of labels needs two ends".into(),
+                    )),
+                }
+            }
             Self::Travel { points, .. } => {
                 check_points(points)?;
                 match points.len() >= 2 {
@@ -488,7 +611,11 @@ impl Document {
         let lines = sites.flat_map(|(id, site)| {
             let lines: Vec<_> = match site {
                 Site::Terrain(_) | Site::Mass(_) | Site::Link(_) => vec![],
-                Site::Property { outline, .. } => edges(outline).collect(),
+                Site::Property { outline, .. } | Site::Region { outline, .. } => {
+                    edges(outline).collect()
+                }
+                // Drawn with what they say instead.
+                Site::Labels { .. } => vec![],
                 Site::Travel { points, .. } => {
                     points.windows(2).map(|w| Line2::new(w[0], w[1])).collect()
                 }
@@ -530,6 +657,18 @@ impl Document {
                 cloud: None,
             };
             return Some((shape, 0.0));
+        }
+        if let Site::Region {
+            terrain,
+            outline,
+            material,
+            ..
+        } = self.site(id).ok()?
+        {
+            return Some((
+                self.ground_area_shape(id, *terrain, outline, *material, diggers)?,
+                0.0,
+            ));
         }
         let terrain = self.terrain(id).ok()?;
         let base = self.level(terrain.level).ok()?.elevation;
@@ -593,6 +732,130 @@ impl Document {
         Some((shape, dug))
     }
 
+    /// Part of some ground, as a skin over it in the colour of its material.
+    fn ground_area_shape(
+        &self,
+        id: ElementId,
+        terrain: ElementId,
+        outline: &Loop,
+        material: Option<ElementId>,
+        diggers: &[Digger],
+    ) -> Option<ComponentShape> {
+        let ground = self.terrain(terrain).ok()?;
+        let base = self.level(ground.level).ok()?.elevation;
+        let coat = material.and_then(|m| self.material(m).ok()).map(|m| m.coat);
+        let color = coat.map_or(REGION, |c| c.color);
+        let mut prisms = vec![];
+        for triangle in ground.surface() {
+            let [a, ..] = triangle;
+            let corners = triangle.map(|(p, _)| p);
+            let piece = clip_to_triangle(outline, &corners);
+            if piece.len() < 3 || signed_area(&piece).abs() < 1.0 {
+                continue;
+            }
+            let mut piece = piece;
+            if signed_area(&piece) < 0.0 {
+                piece.reverse();
+            }
+            let Some(height) = height_on_plane(&triangle, piece[0]) else {
+                continue;
+            };
+            let whole = turn(corners[0], corners[1], corners[2]);
+            let [b, c] = [triangle[1], triangle[2]];
+            let rise = |of: fn(Point2) -> f64, sign: f64| {
+                let d = |p: &Corner, q: &Corner| of(p.0) - of(q.0);
+                sign * ((b.1 - a.1) * d(&c, &a) - (c.1 - a.1) * d(&b, &a)) / whole
+            };
+            let top = base + height;
+            let made = Prism {
+                tilt: (rise(|p| p.y, 1.0), rise(|p| p.x, -1.0)),
+                in_plan: false,
+                is_round: true,
+                // Its pieces are one surface.
+                is_bare: true,
+                texture: Texture::Grass,
+                ..prism(piece, top - 20.0, top + 20.0, color)
+            };
+            match diggers.is_empty() {
+                true => prisms.push(made),
+                false => prisms.extend(crate::dig::dig(&made, diggers, color).0),
+            }
+        }
+        Some(ComponentShape {
+            id,
+            category: Category::GroundAreas,
+            position: outline[0],
+            prisms,
+            symbol: vec![],
+            strokes: vec![],
+            lines: vec![],
+            cloud: None,
+        })
+    }
+
+    /// Where a line of labels crosses the contours of its ground: the place,
+    /// which way the contour runs there, and its elevation.
+    pub fn contour_labels(&self, id: ElementId) -> Vec<(Point2, f64, f64)> {
+        let Ok(Site::Labels { terrain, ends, .. }) = self.site(id) else {
+            return vec![];
+        };
+        let Ok(ground) = self.terrain(*terrain) else {
+            return vec![];
+        };
+        let Ok(base) = self.level(ground.level).map(|l| l.elevation) else {
+            return vec![];
+        };
+        let across = Line2::new(ends[0], ends[1]);
+        let surface = ground.surface();
+        let mut found = vec![];
+        for contour in contours(&surface, ground.interval) {
+            if let Some(at) = crossing(across, contour) {
+                let middle = surface.iter().find_map(|t| height_on(t, at));
+                let Some(z) = middle else { continue };
+                // The nearest whole contour, as the line is a hair up.
+                let z = (z / ground.interval).round() * ground.interval;
+                let (x, y) = contour.direction_at(0.0);
+                let near = |q: &(Point2, f64, f64)| Line2::new(q.0, at).length() < 1.0;
+                if !found.iter().any(near) {
+                    found.push((at, y.atan2(x), base + z));
+                }
+            }
+        }
+        found.sort_by(|a, b| {
+            let along = |q: Point2| Line2::new(ends[0], q).length();
+            along(a.0).total_cmp(&along(b.0))
+        });
+        found
+    }
+
+    /// A line of labels as a plan shows it: the heights where it crosses
+    /// contours, along them, or the line itself if it crosses none.
+    pub(crate) fn contour_drawn(&self, id: ElementId, ends: &[Point2]) -> crate::Drawn {
+        let words = self.contour_labels(id).into_iter().map(|(at, angle, z)| {
+            // Read from below or from the right.
+            let angle = match angle.rem_euclid(std::f64::consts::PI) {
+                a if a > std::f64::consts::FRAC_PI_2 + 1e-6 => a - std::f64::consts::PI,
+                a => a,
+            };
+            crate::Words {
+                at,
+                height: 2.0,
+                angle,
+                says: format!("{}", z.round()),
+            }
+        });
+        let words: Vec<_> = words.collect();
+        let lines = match words.is_empty() {
+            true => vec![(ends.to_vec(), true)],
+            false => vec![],
+        };
+        crate::Drawn {
+            words,
+            lines,
+            ..crate::Drawn::default()
+        }
+    }
+
     pub(crate) fn site_value(&self, id: ElementId, b: BuiltIn) -> Result<Option<Value>> {
         use BuiltIn as B;
         let site = self.site(id)?;
@@ -611,6 +874,7 @@ impl Document {
             (B::TopSize, Site::Mass(m)) => Value::Number(m.top * 100.0),
             (B::Volume, Site::Mass(m)) => Value::Volume(m.volume()),
             (B::ContourInterval, Site::Terrain(t)) => Value::Length(t.interval),
+            (B::GroundMaterial, Site::Region { material, .. }) => Value::Material(*material),
             (B::HeightOffset, Site::Link(l)) => Value::Length(l.offset),
             (B::Rotation, Site::Link(l)) => Value::Angle(l.rotation),
             (B::Area, _) => Value::Area(signed_area(outline()).abs()),
@@ -964,6 +1228,40 @@ impl Transaction<'_> {
         self.add_site(Site::Property { level, outline })
     }
 
+    /// Part of some ground, of the material given, if any.
+    pub fn create_ground_area(
+        &mut self,
+        terrain: ElementId,
+        outline: Loop,
+        material: Option<ElementId>,
+    ) -> Result<ElementId> {
+        let level = self.terrain(terrain)?.level;
+        if let Some(m) = material {
+            self.material(m)?;
+        }
+        self.add_site(Site::Region {
+            terrain,
+            level,
+            outline,
+            material,
+        })
+    }
+
+    /// A line across some ground, which says the height of each contour that it
+    /// crosses.
+    pub fn create_contour_labels(
+        &mut self,
+        terrain: ElementId,
+        ends: [Point2; 2],
+    ) -> Result<ElementId> {
+        let level = self.terrain(terrain)?.level;
+        self.add_site(Site::Labels {
+            terrain,
+            level,
+            ends: ends.to_vec(),
+        })
+    }
+
     pub fn create_travel(&mut self, level: ElementId, points: Vec<Point2>) -> Result<ElementId> {
         self.add_site(Site::Travel { level, points })
     }
@@ -991,6 +1289,12 @@ impl Transaction<'_> {
             (B::HeightOffset, Site::Link(l), Value::Length(v)) => l.offset = *v,
             (B::Rotation, Site::Link(l), Value::Angle(v)) => l.rotation = *v,
             (B::ContourInterval, Site::Terrain(t), Value::Length(v)) => t.interval = *v,
+            (B::GroundMaterial, Site::Region { material, .. }, Value::Material(m)) => {
+                if let Some(m) = m {
+                    self.material(*m)?;
+                }
+                *material = *m;
+            }
             _ => return Ok(false),
         }
         site.check()?;

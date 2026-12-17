@@ -17,6 +17,10 @@ pub enum SiteKind {
     Property,
     /// The shortest walk between two places.
     Travel,
+    /// Part of some ground, of another material.
+    Area,
+    /// A line across ground, with the height of each contour it crosses.
+    Labels,
 }
 
 impl SiteKind {
@@ -27,6 +31,8 @@ impl SiteKind {
             Self::Mass => "Mass",
             Self::Property => "Property line",
             Self::Travel => "Path of travel",
+            Self::Area => "Ground area",
+            Self::Labels => "Label contours",
         }
     }
 
@@ -36,6 +42,8 @@ impl SiteKind {
             Self::Mass => Category::Mass,
             Self::Property => Category::PropertyLines,
             Self::Travel => Category::PathsOfTravel,
+            Self::Area => Category::GroundAreas,
+            Self::Labels => Category::ContourLabels,
         }
     }
 
@@ -78,6 +86,9 @@ impl SiteTool {
             (SiteKind::Spot, _) => "Set the height in Properties, then click on the ground.",
             (SiteKind::Travel, 0) => "Click where the walk starts.",
             (SiteKind::Travel, _) => "Click where it leads.",
+            (SiteKind::Labels, 0) => "Click on one side of the contours to label.",
+            (SiteKind::Labels, _) => "Click on the other side.",
+            (SiteKind::Area, 0) => "Click the first corner, on some ground.",
             (_, 0) => "Click the first corner.",
             (_, 1 | 2) => "Click the next corner.",
             _ => "Click the next corner, or press Enter to close it.",
@@ -95,7 +106,7 @@ impl SiteTool {
             .map(|s| s.point)
             .filter(|_| !self.points.is_empty());
         let mut points: Vec<_> = self.points.iter().copied().chain(next).collect();
-        if self.kind != SiteKind::Travel && points.len() > 2 {
+        if !matches!(self.kind, SiteKind::Travel | SiteKind::Labels) && points.len() > 2 {
             points.push(points[0]);
         }
         let lines = points.windows(2).map(|p| Line2::new(p[0], p[1]));
@@ -156,6 +167,22 @@ impl SiteTool {
             let made = doc.transact("Path of Travel", |t| t.create_travel(level, way));
             return made.map(Some);
         }
+        if self.kind == SiteKind::Labels
+            && let Some(from) = self.points.first().copied()
+        {
+            self.escape();
+            let middle = Point2::new((from.x + at.x) / 2.0, (from.y + at.y) / 2.0);
+            let under = [middle, from, at]
+                .into_iter()
+                .find_map(|p| doc.ground_under(p));
+            let ground = under.ok_or(Error::InvalidValue(
+                "the line has to cross some ground".into(),
+            ))?;
+            let made = doc.transact("Label Contours", |t| {
+                t.create_contour_labels(ground, [from, at])
+            });
+            return made.map(Some);
+        }
         self.level = Some(level);
         let near = |p: &Point2| Line2::new(*p, at).length() <= pointer.reach;
         if self.points.len() > 2 && self.points.first().is_some_and(near) {
@@ -173,12 +200,28 @@ impl SiteTool {
 
     /// Closes the shape.
     pub fn finish(&mut self, doc: &mut Document) -> Result<Option<ElementId>> {
-        let closed = !matches!(self.kind, SiteKind::Spot | SiteKind::Travel);
+        let closed = !matches!(
+            self.kind,
+            SiteKind::Spot | SiteKind::Travel | SiteKind::Labels
+        );
         let Some(level) = self.level.filter(|_| closed && self.points.len() > 2) else {
             return Ok(None);
         };
         let outline = std::mem::take(&mut self.points);
         self.escape();
+        if self.kind == SiteKind::Area {
+            let x = outline.iter().map(|p| p.x).sum::<f64>() / outline.len() as f64;
+            let y = outline.iter().map(|p| p.y).sum::<f64>() / outline.len() as f64;
+            let places = std::iter::once(Point2::new(x, y)).chain(outline.iter().copied());
+            let under = places.into_iter().find_map(|p| doc.ground_under(p));
+            let ground = under.ok_or(Error::InvalidValue(
+                "an area of ground has to be drawn on some ground".into(),
+            ))?;
+            let made = doc.transact("Ground Area", |t| {
+                t.create_ground_area(ground, outline, None)
+            });
+            return made.map(Some);
+        }
         let made = doc.transact(self.kind.name(), |t| match self.kind {
             SiteKind::Property => t.create_property_line(level, outline),
             SiteKind::Mass => t.create_mass(level, outline, self.height),

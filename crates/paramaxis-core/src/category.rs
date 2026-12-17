@@ -115,6 +115,8 @@ categories! {
     Areas, "Areas", Model, true, false, ["Interior Fill"];
     AreaBoundaries, "Area Boundaries", Model, true, false, [];
     Topography, "Topography", Model, true, true, [];
+    GroundAreas, "Ground Areas", Model, true, false, [];
+    ContourLabels, "Contour Labels", Annotation, true, false, [];
     Mass, "Mass", Model, true, true, [];
     Parts, "Parts", Model, true, true, [];
     PropertyLines, "Property Lines", Model, true, false, [];

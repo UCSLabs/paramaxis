@@ -1353,6 +1353,7 @@ impl Plan {
                 Category::AreaBoundaries => d.line(points, MEDIUM, ink),
                 Category::PropertyLines => d.dashed(points, THICK, ink),
                 Category::PathsOfTravel => d.dashed(points, MEDIUM, ink),
+                Category::GroundAreas => d.line(points, THIN, ink),
                 Category::Lines if mark.dashed => d.dashed(points, THIN, ink),
                 Category::Lines | Category::ModelText => d.line(points, THIN, ink),
                 Category::Grids => {
@@ -3277,6 +3278,7 @@ impl canvas::Program<Message> for Canvas<'_> {
                         Category::AreaBoundaries => BOUNDARY,
                         Category::PropertyLines => PROPERTY,
                         Category::PathsOfTravel => TRAVEL,
+                        Category::GroundAreas => INK,
                         _ => FAINT,
                     };
                     if matches!(line.category, Category::Lines | Category::ModelText) {
@@ -4207,6 +4209,10 @@ fn draw_line(frame: &mut Frame, mark: NamedLine<'_>, view: Transform, ink: Ink) 
     }
     if category == Category::AreaBoundaries {
         frame.stroke(&Path::line(a, b), ink.stroke(2.0));
+        return;
+    }
+    if category == Category::GroundAreas {
+        frame.stroke(&Path::line(a, b), ink.stroke(1.0));
         return;
     }
     // On screen y runs down, so the left of the line is this way.

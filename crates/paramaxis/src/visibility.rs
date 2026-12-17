@@ -17,7 +17,7 @@ use crate::schedule_options;
 const TEXT_SIZE: f32 = 12.0;
 
 /// What plans can show, in the order listed.
-pub const CATEGORIES: [Category; 70] = [
+pub const CATEGORIES: [Category; 72] = [
     Category::Walls,
     Category::Doors,
     Category::Windows,
@@ -61,6 +61,7 @@ pub const CATEGORIES: [Category; 70] = [
     Category::Equipment,
     Category::GenericModels,
     Category::Topography,
+    Category::GroundAreas,
     Category::Mass,
     Category::PropertyLines,
     Category::PathsOfTravel,
@@ -79,6 +80,7 @@ pub const CATEGORIES: [Category; 70] = [
     Category::Tags,
     Category::TextNotes,
     Category::SpotElevations,
+    Category::ContourLabels,
     Category::Lines,
     Category::ModelText,
     Category::DetailLines,

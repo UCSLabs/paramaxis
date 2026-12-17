@@ -290,6 +290,7 @@ built_ins! {
     Slant, "Slant", Angle, Constraints, Instance;
     GrossFloorArea, "Gross Floor Area", Area, Dimensions, Instance;
     ContourInterval, "Contour Interval", Length, Graphics, Instance;
+    GroundMaterial, "Material", Material, Construction, Instance;
     WalkingTime, "Walking Time (s)", Number, Dimensions, Instance;
     PlanLength, "Plan Length", Length, Construction, Type;
     Diameter, "Diameter", Length, Construction, Type;

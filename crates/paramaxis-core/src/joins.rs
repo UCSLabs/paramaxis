@@ -2337,7 +2337,9 @@ impl BuildingModel {
     /// Digs all ground out again if there is any, and what it is dug out for or
     /// the ground itself has changed.
     fn refresh_ground(&mut self, doc: &Document, touched: &mut BTreeSet<ElementId>) {
-        let ground = |c: &&ComponentShape| c.category == Category::Topography;
+        let ground = |c: &&ComponentShape| {
+            matches!(c.category, Category::Topography | Category::GroundAreas)
+        };
         let all: Vec<_> = self
             .components
             .values()
@@ -2352,7 +2354,9 @@ impl BuildingModel {
         let same = diggers == self.diggers;
         self.diggers = diggers;
         for id in all {
-            if same && !touched.contains(&id) {
+            // Areas of ground follow the ground.
+            let under = doc.site(id).ok().and_then(|s| s.terrain());
+            if same && !touched.contains(&id) && !under.is_some_and(|t| touched.contains(&t)) {
                 continue;
             }
             let Some((shape, dug)) = doc.site_shape(id, &self.diggers) else {

@@ -393,6 +393,13 @@ impl Document {
                 Shape::Note(n) if n.view == whole => {
                     Annotation::Note(self.note_shape(&n.note, i.type_id))
                 }
+                Shape::Site(crate::site::Site::Labels { level, ends, .. })
+                    if self
+                        .view_kind(view)
+                        .is_ok_and(|k| k.level() == *level && k.scheme().is_none()) =>
+                {
+                    Annotation::Drawn(Category::ContourLabels, self.contour_drawn(id, ends))
+                }
                 _ => return None,
             };
             Some((id, annotation))

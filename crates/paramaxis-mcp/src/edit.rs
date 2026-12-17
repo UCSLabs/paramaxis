@@ -500,6 +500,23 @@ const OPERATIONS: &[Operation] = &[
         optional: &[],
     },
     Operation {
+        name: "create_ground_area",
+        about: "Marks out part of some ground as being of another material, such as a path or a \
+                lawn. It follows the ground up and down.",
+        required: &[
+            ("ground", Id, "The ground it is part of."),
+            ("outline", Points, ""),
+        ],
+        optional: &[("material", Text, "Made if there is none of that name.")],
+    },
+    Operation {
+        name: "label_contours",
+        about: "Writes the height of each contour of some ground where a line between two places \
+                crosses it, on the plans of its level.",
+        required: &[("ground", Id, ""), ("from", Point, ""), ("to", Point, "")],
+        optional: &[],
+    },
+    Operation {
         name: "create_terrain",
         about: "Adds ground with an outline. It slopes between any heights given.",
         required: &[LEVEL, ("outline", Points, "")],
@@ -1751,6 +1768,18 @@ fn run(
             let spots = points.iter().copied().zip(heights).chain(corners);
             let spots = spots.collect();
             one(t.create_terrain(level, outline, spots)?)
+        }
+        "create_ground_area" => {
+            let ground = a.id(t, names, "ground")?;
+            let material = match a.optional("material")? {
+                Some(name) => Some(material(t, name)?),
+                None => None,
+            };
+            one(t.create_ground_area(ground, a.points("outline")?, material)?)
+        }
+        "label_contours" => {
+            let ground = a.id(t, names, "ground")?;
+            one(t.create_contour_labels(ground, [a.point("from")?, a.point("to")?])?)
         }
         "create_mass" => {
             let level = a.level(t, names, "level")?;

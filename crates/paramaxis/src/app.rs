@@ -5028,6 +5028,8 @@ impl App {
                 self.run(Command::Review(review::Page::Links));
             }
             Category::Topography => self.run(Command::Site(SiteKind::Ground)),
+            Category::GroundAreas => self.run(Command::Site(SiteKind::Area)),
+            Category::ContourLabels => self.run(Command::Site(SiteKind::Labels)),
             Category::Mass => self.run(Command::Site(SiteKind::Mass)),
             Category::PropertyLines => self.run(Command::Site(SiteKind::Property)),
             Category::PathsOfTravel => self.run(Command::Site(SiteKind::Travel)),
@@ -7367,6 +7369,8 @@ impl App {
                         ],
                         vec![
                             site(i::SPOT, "Spot height", SiteKind::Spot),
+                            site(i::GROUND_AREA, "Ground area", SiteKind::Area),
+                            site(i::CONTOURS, "Label contours", SiteKind::Labels),
                             exchange(
                                 i::SURVEY,
                                 "Ground from survey…",
@@ -16299,6 +16303,89 @@ mod tests {
         let message = properties::Message::Chose(BuiltIn::System.into(), Value::Element(Some(ret)));
         let _ = ui.0.update(Message::Properties(message));
         assert!(ducts.iter().all(|d| ui.0.doc.system_of(*d) == Some(ret)));
+    }
+
+    #[test]
+    fn ground_has_areas_of_materials_and_labelled_contours() {
+        let mut ui = Ui::with(sample::empty().unwrap());
+        let of = |ui: &Ui, category| -> Vec<ElementId> {
+            let types = ui.0.doc.types_in(category).into_iter();
+            types.flat_map(|t| ui.0.doc.instances_of(t)).collect()
+        };
+        ui.act(|s| drop(s.click("Massing & Site").unwrap()));
+        ui.act(|s| drop(s.click("Ground").unwrap()));
+        for (x, y) in [
+            (400.0, 331.0),
+            (900.0, 331.0),
+            (900.0, 781.0),
+            (400.0, 781.0),
+        ] {
+            ui.click(Point::new(x, y));
+        }
+        ui.named(key::Named::Enter);
+        ui.act(|s| drop(s.click("Spot height").unwrap()));
+        ui.enter("site height", "2000");
+        ui.click(Point::new(650.0, 556.0));
+        ui.named(key::Named::Escape);
+
+        // An area drawn on the ground is part of it.
+        ui.act(|s| drop(s.click("Ground area").unwrap()));
+        for (x, y) in [(450.0, 381.0), (600.0, 381.0), (600.0, 481.0)] {
+            ui.click(Point::new(x, y));
+        }
+        ui.named(key::Named::Enter);
+        let areas = of(&ui, Category::GroundAreas);
+        assert_eq!(areas.len(), 1, "{}", ui.0.status());
+        let paving = ui.0.doc.materials()[0];
+        ui.0.select(Some(areas[0]));
+        let message = properties::Message::Chose(
+            BuiltIn::GroundMaterial.into(),
+            Value::Material(Some(paving)),
+        );
+        let _ = ui.0.update(Message::Properties(message));
+        let color = ui.0.doc.material(paving).unwrap().coat.color;
+        let shape = &ui.0.model.components()[&areas[0]];
+        assert!(!shape.prisms.is_empty());
+        assert!(shape.prisms.iter().all(|p| p.color == color));
+        ui.0.select(None);
+        // Not on any ground, it is not made.
+        ui.act(|s| drop(s.click("Ground area").unwrap()));
+        for (x, y) in [(100.0, 331.0), (200.0, 331.0), (200.0, 431.0)] {
+            ui.click(Point::new(x, y));
+        }
+        ui.named(key::Named::Enter);
+        assert!(
+            ui.0.status().contains("on some ground"),
+            "{}",
+            ui.0.status()
+        );
+        assert_eq!(of(&ui, Category::GroundAreas).len(), 1);
+        ui.named(key::Named::Escape);
+
+        // A line across the contours says their heights.
+        ui.act(|s| drop(s.click("Label contours").unwrap()));
+        ui.click(Point::new(420.0, 556.0));
+        ui.click(Point::new(640.0, 556.0));
+        let labels = of(&ui, Category::ContourLabels);
+        assert_eq!(labels.len(), 1, "{}", ui.0.status());
+        let said = ui.0.doc.contour_labels(labels[0]);
+        assert!(said.len() >= 2, "{said:?}");
+        let plan = ui.0.front_plan().unwrap();
+        let drawing = ui.0.plans[&plan].drawing();
+        let words: Vec<_> = drawing
+            .items
+            .iter()
+            .filter_map(|i| match i {
+                crate::drawing::Item::Text { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .collect();
+        for (_, _, z) in &said {
+            let text = format!("{}", z.round());
+            assert!(words.contains(&text), "{text} {words:?}");
+        }
+        let layers: Vec<_> = drawing.layers().collect();
+        assert!(layers.contains(&"Contour Labels") && layers.contains(&"Ground Areas"));
     }
 
     #[test]
