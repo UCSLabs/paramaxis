@@ -303,6 +303,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 292. Detail levels by scale are for new views; views there already keep theirs
 293. A cut height typed in a template for plans
 294. Edges of floors and roofs follow both parts of a wall that is split
+295. Shafts shown in 3D and elevations, as lines round them
 
 Cloud features are excluded, as in the spec (21).
 
@@ -418,8 +419,8 @@ engineer to look at the results of the structural and energy checks.
   things they were picked along. If a wall leaves an edge no room, the boundary stays as it was and
   nothing says so. Splitting a wall splits a straight edge that follows it, each part following its own wall, but not a curved one. Shafts and extruded roofs
   follow nothing, and an assistant cannot ask for it. A shaft
-  that stops part way through a floor still cuts all of it, and shafts are not
-  shown in 3D or elevations. A roof
+  that stops part way through a floor still cuts all of it, and shafts show in 3D and elevations as lines round them,
+  not as solids. A roof
   that stops at another keeps only its largest part, ends upright there, and is not made longer to reach it; fascias and
   gutters on it still go all the way along. The opening of a dormer follows its walls and roofs until it is moved or its
   boundary is edited by hand; those made before format 98 do not. Openings in one floor, ceiling or roof are

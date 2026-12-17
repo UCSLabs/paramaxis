@@ -989,6 +989,32 @@ impl Document {
         Ok(())
     }
 
+    /// A shaft as lines round where it is: its outline at the bottom and the
+    /// top, and up each corner. Openings in one thing have none.
+    pub(crate) fn shaft_lines(&self, id: ElementId) -> Option<ComponentShape> {
+        let shape = self.shaft_shape(id).ok().filter(|s| s.through.is_none())?;
+        let (low, high) = (shape.bottom, shape.top);
+        let mut strokes = vec![];
+        for points in &shape.loops {
+            for (i, a) in points.iter().enumerate() {
+                let b = points[(i + 1) % points.len()];
+                strokes.push([(*a, low), (b, low)]);
+                strokes.push([(*a, high), (b, high)]);
+                strokes.push([(*a, low), (*a, high)]);
+            }
+        }
+        Some(ComponentShape {
+            id,
+            category: Category::Shafts,
+            position: *shape.loops.first()?.first()?,
+            prisms: vec![],
+            symbol: vec![],
+            lines: vec![],
+            strokes,
+            cloud: None,
+        })
+    }
+
     /// Something placed from a family with parts. `None` for anything else.
     /// `built` remembers parts that are the same for everything of a type.
     pub(crate) fn component_shape(
@@ -1009,6 +1035,9 @@ impl Document {
         }
         if matches!(instance.shape, Shape::Line(_)) {
             return self.model_line_shape(id);
+        }
+        if matches!(instance.shape, Shape::Shaft(_)) {
+            return self.shaft_lines(id);
         }
         if matches!(instance.shape, Shape::Text(_)) {
             return self.model_text_shape(id);

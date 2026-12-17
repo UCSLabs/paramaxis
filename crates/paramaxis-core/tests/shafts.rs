@@ -133,3 +133,42 @@ fn levels_come_with_plans() {
     h.edit(|t| t.delete(l2));
     assert!(h.p.doc.name(view).is_err());
 }
+
+#[test]
+fn shafts_are_lines_in_3d() {
+    let mut h = tower();
+    let (l1, l2) = (h.p.l1, h.p.l2);
+    let up = TopConstraint::Level {
+        level: l2,
+        offset: 0.0,
+    };
+    let shaft = h.edit(|t| t.create_shaft(l1, 0.0, up, vec![square(1000.0, 1000.0, 2000.0)]));
+    let shape = h
+        .model
+        .components()
+        .get(&shaft)
+        .cloned()
+        .expect("it is in the model");
+    // Four sides at the bottom and the top, and four corners up.
+    assert_eq!(shape.strokes.len(), 12);
+    let heights: Vec<f64> = shape.strokes.iter().flatten().map(|(_, z)| *z).collect();
+    let (low, high) = (
+        h.p.doc.elevation(l1).unwrap(),
+        h.p.doc.elevation(l2).unwrap(),
+    );
+    assert!(
+        heights.iter().all(|z| *z == low || *z == high),
+        "{heights:?}"
+    );
+    assert!(heights.contains(&low) && heights.contains(&high));
+    // Taller, and so are its lines.
+    h.edit(|t| t.set_parameter(shaft, BuiltIn::TopOffset, Value::Length(500.0)));
+    let shape = &h.model.components()[&shaft];
+    let top = shape
+        .strokes
+        .iter()
+        .flatten()
+        .map(|(_, z)| *z)
+        .fold(f64::MIN, f64::max);
+    assert_eq!(top, high + 500.0);
+}
