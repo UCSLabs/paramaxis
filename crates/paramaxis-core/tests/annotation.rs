@@ -430,10 +430,13 @@ fn global_parameters_drive_dimensions() {
 
     let again = Document::from_file(&h.p.doc.to_file()).unwrap();
     assert_eq!(again.held_lengths(id), h.p.doc.held_lengths(id));
-    // Without it, the length stays.
+    // Without it, the length stays as it is, and is free.
     h.edit(|t| t.delete(half));
-    assert_eq!(h.p.doc.held_lengths(id)[1].hold, Hold::Locked);
+    assert_eq!(h.p.doc.held_lengths(id)[1].hold, Hold::Free);
     assert_eq!(apart(&h), [4000.0, 2000.0]);
+    assert_eq!(h.p.doc.held_lengths(id)[0].hold, Hold::By(bay));
+    shift(&mut h, a, 100.0).unwrap();
+    assert_eq!(apart(&h)[0], 4000.0, "what is left still holds");
 }
 
 #[test]

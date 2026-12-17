@@ -16,6 +16,19 @@ use paramaxis_core::{
 
 use crate::properties::{self, Choice};
 
+/// How much of the colour of stripes shows on the screen.
+const TINT: f32 = 0.45;
+
+/// One colour, seen through, over another.
+fn over(top: iced::Color, under: iced::Color) -> iced::Color {
+    let mix = |a: f32, b: f32| a * top.a + b * (1.0 - top.a);
+    iced::Color::from_rgb(
+        mix(top.r, under.r),
+        mix(top.g, under.g),
+        mix(top.b, under.b),
+    )
+}
+
 const ROW_HEIGHT: f32 = 22.0;
 const TEXT_SIZE: f32 = 12.0;
 /// Leaves room on the right for the scrollbar.
@@ -399,6 +412,10 @@ impl Schedule {
         let schedule = doc.schedule(self.id).ok();
         let fields = schedule.map_or(&[][..], |s| &s.fields);
         let stripes = schedule.is_some_and(|s| s.look.stripes) && index % 2 == 1;
+        // Stripes of a colour of their own are that, lighter, so that what is
+        // written on them still reads in a dark theme.
+        let tint = schedule.and_then(|s| s.look.tint).filter(|_| stripes);
+        let tint = tint.map(|c| iced::Color::from_rgb8(c.r, c.g, c.b).scale_alpha(TINT));
         let cells = fields.iter().zip(&self.kinds).zip(widths).enumerate();
         let cells = cells.filter(|(_, ((f, _), _))| !f.hidden);
         let cells = cells.map(|(i, ((field, kind), width))| {
@@ -462,8 +479,12 @@ impl Schedule {
                     _ if stripes => palette.background.weakest,
                     _ => palette.background.base,
                 };
+                let color = match (is_selected, status, tint) {
+                    (false, button::Status::Active, Some(tint)) => over(tint, pair.color),
+                    _ => pair.color,
+                };
                 button::Style {
-                    background: Some(pair.color.into()),
+                    background: Some(color.into()),
                     text_color: pair.text,
                     ..Default::default()
                 }
@@ -818,4 +839,19 @@ fn cell<'a>(align: CellAlign, width: f32, label: text::Text<'a>) -> Element<'a, 
         CellAlign::Right => cell.align_x(Right),
     }
     .into()
+}
+
+#[cfg(test)]
+mod colour_tests {
+    use super::*;
+
+    #[test]
+    fn stripes_show_through_to_what_is_under_them() {
+        let red = iced::Color::from_rgb(1.0, 0.0, 0.0).scale_alpha(TINT);
+        let mixed = over(red, iced::Color::WHITE);
+        assert!((mixed.r - 1.0).abs() < 1e-6);
+        assert!((mixed.g - (1.0 - TINT)).abs() < 1e-6);
+        let dark = over(red, iced::Color::BLACK);
+        assert!((dark.r - TINT).abs() < 1e-6 && dark.g.abs() < 1e-6);
+    }
 }

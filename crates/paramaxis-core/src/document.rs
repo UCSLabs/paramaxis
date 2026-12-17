@@ -3249,10 +3249,9 @@ impl Document {
                     references.retain(|r| !deleted.contains(&r.element));
                     let is_left = |r: &crate::Reference| !deleted.contains(&r.element);
                     dimension.locks.retain(|l| l.between.iter().all(is_left));
-                    // Without what drove it, it stays as long as it is.
-                    for lock in &mut dimension.locks {
-                        lock.by = lock.by.filter(|id| !deleted.contains(id));
-                    }
+                    // Without what drove it, it is free.
+                    let is_driven = |l: &crate::lock::Lock| l.by.is_some_and(|id| deleted.contains(&id));
+                    dimension.locks.retain(|l| !is_driven(l));
                 }
                 if let Shape::Stair(stair) = &mut i.shape
                     && let TopConstraint::Level { level, .. } = stair.top

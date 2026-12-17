@@ -342,6 +342,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 331. Arrowheads on the lines of tags
 332. Leaders kept whole in print where a note or tag starts inside a crop
 333. A sentence on every button, and arrowheads in the tag preview
+334. Deleted global parameters free their dimensions, and stripes keep their colour on screen
 
 Cloud features are excluded, as in the spec (21).
 
@@ -621,7 +622,7 @@ engineer to look at the results of the structural and energy checks.
 - Calculated columns cannot refer to totals or to percentages, and schedules cannot be filtered
   by a percentage. Taking a
   parameter away from a category leaves formulas that used it blank. Columns of schedules are dragged to a width only once they are open by themselves, not on the sheet, and one that is too narrow shows less on the screen where paper has more lines. Headings are not turned, go across columns one level deep only, and those that do are left out of what is exported for spreadsheets; rows of headings and the rest each have one height and lettering, in one typeface, which can be bold,
-  italic or underlined but not of another face, and stripes are always grey on the screen. The schedule
+  italic or underlined but not of another face, and stripes of a colour are lighter on the screen than on paper. The schedule
   on the screen keeps its usual lettering. Parts of a schedule all have about as many rows, with no height typed for each, and a group that goes on into the next part does not say its heading again there. One split over several sheets is split on each of them by itself. Cells showing families, materials, calculations, and totals of several things cannot be changed in the table. One that belongs to a type changes everything of that type at once, and says so only afterwards.
 - Room volumes stop at ceilings, floors and roofs, but not at beams, stairs or walls that lean or
   stop short, and are always to the faces of the walls. A room that goes up past another floor is
@@ -657,7 +658,7 @@ engineer to look at the results of the structural and energy checks.
   file instead, and an assistant cannot copy any.
 - Global parameters drive dimensions on plans, one length at a time, and nothing else: not
   parameters of elements, families or schedules. Those that say how long something is, and any worked out from them, cannot drive
-  dimensions. Deleting one leaves what it drove locked.
+  dimensions. Deleting one frees what it drove, which stays as long as it was.
 - Formulas lack `size_lookup`, and there are no discipline-specific units.
 - IFC import makes native levels, grids, walls, floors, ceilings, roofs, doors,
   windows, openings and rooms. Everything else, stairs included, becomes a family
