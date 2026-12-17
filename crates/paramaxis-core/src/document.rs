@@ -2332,7 +2332,7 @@ impl Document {
                 TypeComments,
                 Keynote,
             ],
-            Category::Tags => &[TagLabel, TypeMark, TypeComments, Keynote],
+            Category::Tags => &[TagLabel, TagArrow, TypeMark, TypeComments, Keynote],
             Category::Connections => &[Thickness, Diameter, TypeMark, TypeComments, Keynote],
             Category::FilledRegions => &[
                 FillPattern,
@@ -2495,7 +2495,7 @@ impl Document {
                 Keynote,
             ],
             Record::Type(t) if self.category(t.family) == Ok(Category::Tags) => {
-                &[TagLabel, TypeMark, TypeComments, Keynote]
+                &[TagLabel, TagArrow, TypeMark, TypeComments, Keynote]
             }
             Record::Type(_) => &[TypeMark, TypeComments, Keynote],
             Record::Instance(i) => match i.shape {
@@ -2708,6 +2708,7 @@ impl Document {
             B::TagLabel | B::TypeMark | B::TypeComments | B::Keynote => {
                 text_value(&self.type_record(target)?.values, parameter)
             }
+            B::TagArrow => Value::YesNo(self.tag_arrow(Some(target))),
             B::Width => Value::Length(match self.type_record(target)?.size {
                 Some(size) => size.width,
                 None => self.wall_structure(target)?.width(),

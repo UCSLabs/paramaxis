@@ -17172,6 +17172,34 @@ mod tests {
     }
 
     #[test]
+    fn lines_of_tags_can_end_in_arrowheads() {
+        use crate::drawing::Item;
+        let (mut ui, _) = room();
+        ui.named(key::Named::Escape);
+        let view = ui.0.front_plan().unwrap();
+        let wall = *ui.0.model.walls().keys().next().unwrap();
+        let at = paramaxis_core::Point2::new(-2000.0, -2000.0);
+        let mut tag = None;
+        ui.0.change("Tag", |t| {
+            tag = Some(t.create_tag(view, wall, at, true)?);
+            Ok(())
+        });
+        let kind = ui.0.doc.type_of(tag.unwrap()).unwrap();
+        let fills = |ui: &Ui| {
+            let drawn = ui.0.plans[&view].drawing();
+            let tags = Category::Tags.name();
+            let all = drawn.items.iter().zip(drawn.layers());
+            let fills = all.filter(|(i, l)| *l == tags && matches!(i, Item::Fill { .. }));
+            fills.count()
+        };
+        let was = fills(&ui);
+        ui.0.change("Arrow", |t| {
+            t.set_parameter(kind, BuiltIn::TagArrow, Value::YesNo(true))
+        });
+        assert_eq!(fills(&ui), was + 1, "its head");
+    }
+
+    #[test]
     fn plans_can_show_where_walls_meet() {
         use crate::drawing::Item;
         let (mut ui, _) = room();

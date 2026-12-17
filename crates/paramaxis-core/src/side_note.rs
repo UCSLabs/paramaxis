@@ -339,6 +339,7 @@ impl Document {
             ends,
             leader,
             angle: self.side_tag_angle(side, turn, target, model),
+            arrow: self.tag_arrow(kind),
         })
     }
 

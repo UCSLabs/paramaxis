@@ -2281,6 +2281,7 @@ pub(crate) fn is_stored(b: BuiltIn) -> bool {
             | BuiltIn::Department
             | BuiltIn::Occupancy
             | BuiltIn::TagLabel
+            | BuiltIn::TagArrow
             | BuiltIn::FrameWidth
             | BuiltIn::FrameDepth
             | BuiltIn::FrameSetback

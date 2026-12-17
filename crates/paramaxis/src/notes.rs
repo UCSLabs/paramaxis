@@ -314,7 +314,7 @@ pub fn leaders(shape: &NoteShape, paper: f64) -> Vec<Leader> {
 }
 
 /// A leader by those points, the first of which is its tip.
-fn pointing(points: Vec<Point2>, paper: f64) -> Leader {
+pub fn pointing(points: Vec<Point2>, paper: f64) -> Leader {
     let tip = points[0];
     let first = Line2::new(tip, points[1]);
     let (x, y) = match first.length() > 1e-6 {

@@ -76,6 +76,8 @@ pub enum Annotation {
         ends: Vec<crate::TagEnd>,
         /// Which way it runs, in radians. Never upside down.
         angle: f64,
+        /// Whether its lines end in arrowheads.
+        arrow: bool,
     },
     Note(crate::NoteShape),
     /// Lines and writing, with the category they belong to.
@@ -172,6 +174,15 @@ impl Document {
             Value::Text(label) => Some(label.as_str()).filter(|l| !l.is_empty()),
             _ => None,
         }
+    }
+
+    /// Whether the lines of a type of tag end in arrowheads.
+    pub(crate) fn tag_arrow(&self, kind: Option<ElementId>) -> bool {
+        let values = kind
+            .and_then(|k| self.type_record(k).ok())
+            .map(|t| &t.values);
+        let value = values.and_then(|v| v.get(&BuiltIn::TagArrow.into()));
+        matches!(value, Some(Value::YesNo(true)))
     }
 
     pub(crate) fn has_tag_label(&self, kind: Option<ElementId>) -> bool {
@@ -353,6 +364,7 @@ impl Document {
                         ends,
                         leader: tag.leader,
                         angle: self.tag_angle(tag.turn, tag.target),
+                        arrow: self.tag_arrow(Some(i.type_id)),
                     }
                 }
                 Shape::Drafting(d)

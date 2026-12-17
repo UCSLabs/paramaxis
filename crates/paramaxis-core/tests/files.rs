@@ -391,6 +391,7 @@ fn everything() -> (Project, ElementId) {
             let kind = t.duplicate_type(t.type_of(tag)?, "Type and mark")?;
             let label = Value::Text("{Type}{New line}{Mark}".into());
             t.set_parameter(kind, BuiltIn::TagLabel, label)?;
+            t.set_parameter(kind, BuiltIn::TagArrow, Value::YesNo(true))?;
             t.change_type(tag, kind)?;
             let note = Draft::Text(paramaxis_core::Note::new(corner(0.1 + 0.2, 0.0), "Upright"));
             t.create_draft_on(Side::Facing(Facing::West), note)?;
@@ -3051,12 +3052,19 @@ fn files_saved_by_format_197_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_198_still_open() {
+    let doc = Document::from_file(include_str!("data/format-198.paramaxis")).unwrap();
+    assert!(doc.levels().len() >= 2);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_198_still_open() {
-    assert_eq!(FORMAT_VERSION, 198);
-    let text = include_str!("data/format-198.paramaxis");
+fn files_saved_by_format_199_still_open() {
+    assert_eq!(FORMAT_VERSION, 199);
+    let text = include_str!("data/format-199.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

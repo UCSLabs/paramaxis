@@ -1605,6 +1605,8 @@ pub enum Mark {
         /// What it points at, if it has lines to that.
         leaders: Vec<TagEnd>,
         angle: f64,
+        /// Whether those end in arrowheads.
+        arrow: bool,
     },
     Note(NoteShape),
     Drawn(Category, Drawn),
@@ -1753,8 +1755,13 @@ impl Mark {
                 category,
                 leaders,
                 angle,
+                arrow,
             } => {
-                let paths = leaders.iter().map(|l| l.line.path(*at, l.anchor));
+                let paths: Vec<_> = leaders.iter().map(|l| l.line.path(*at, l.anchor)).collect();
+                for path in paths.iter().filter(|_| *arrow) {
+                    let head = tag_head(path, scale);
+                    d.fill(vec![head.iter().map(paper).collect()], color);
+                }
                 let at = paper(at);
                 let place = |x: f64, y: f64| {
                     let (sin, cos) = angle.sin_cos();
@@ -1862,6 +1869,7 @@ impl Mark {
                 ends,
                 leader,
                 angle,
+                arrow,
                 ..
             } => {
                 let text = crate::properties::shown(doc, value.as_ref());
@@ -1871,6 +1879,7 @@ impl Mark {
                     category,
                     leaders: if leader { ends } else { vec![] },
                     angle,
+                    arrow,
                 }
             }
             Annotation::Note(note) => Self::Note(note),
@@ -1974,8 +1983,18 @@ impl Mark {
                 category,
                 leaders,
                 angle,
+                arrow,
             } => {
-                let paths = leaders.iter().map(|l| l.line.path(*at, l.anchor));
+                let paths: Vec<_> = leaders.iter().map(|l| l.line.path(*at, l.anchor)).collect();
+                for path in paths.iter().filter(|_| *arrow) {
+                    let head = tag_head(path, f64::from(scale));
+                    let head = Path::new(|p| {
+                        p.move_to(screen(head[0]));
+                        head[1..].iter().for_each(|q| p.line_to(screen(*q)));
+                        p.close();
+                    });
+                    frame.fill(&head, tone(color));
+                }
                 let at = screen(*at);
                 // Upwards is the other way on the screen.
                 let turn = -*angle as f32;
@@ -2185,6 +2204,13 @@ pub fn draw_note(frame: &mut Frame, note: &NoteShape, view: Transform, scale: u3
         });
         frame.fill(&head, tone(color));
     }
+}
+
+/// The arrowhead at the far end of the line of a tag, so many millimetres to
+/// each on paper.
+fn tag_head(path: &[Point2], paper: f64) -> [Point2; 3] {
+    let back: Vec<_> = path.iter().rev().copied().collect();
+    notes::pointing(back, paper).head
 }
 
 /// Writes text to scale, at an angle in radians. Too small to read, it is left out.
@@ -3553,6 +3579,7 @@ impl canvas::Program<Message> for Canvas<'_> {
                             .into_iter()
                             .collect(),
                         angle: self.doc.tag_angle(tool.turn, target),
+                        arrow: false,
                     };
                     mark.draw(&mut overlay, view, self.plan.scale, ACCENT);
                 }

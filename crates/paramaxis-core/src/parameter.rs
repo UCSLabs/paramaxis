@@ -333,6 +333,7 @@ built_ins! {
     Width, "Width", Length, Construction, Type;
     Height, "Height", Length, Construction, Type;
     TagLabel, "Label", Text, Graphics, Type;
+    TagArrow, "Leader Arrowhead", YesNo, Graphics, Type;
     TypeMark, "Type Mark", Text, IdentityData, Type;
     TypeComments, "Type Comments", Text, IdentityData, Type;
     Keynote, "Keynote", Text, IdentityData, Type;

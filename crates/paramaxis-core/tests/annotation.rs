@@ -744,6 +744,20 @@ fn lines_of_tags_bend_and_end_anywhere() {
     // It follows its wall again.
     h.edit(|t| t.set_parameter(tag, BuiltIn::FreeEnd, Value::YesNo(false)));
     assert_eq!(path(&h)[2], h.p.doc.anchor(wall).unwrap());
+
+    // Its type says whether the line ends in an arrowhead, which it does not
+    // usually.
+    let arrow = |h: &Plan| matches!(h.annotation(tag), Some(Annotation::Tag { arrow: true, .. }));
+    assert!(!arrow(&h));
+    let kind = h.p.doc.type_of(tag).unwrap();
+    assert_eq!(h.p.value(kind, BuiltIn::TagArrow), Value::YesNo(false));
+    h.edit(|t| t.set_parameter(kind, BuiltIn::TagArrow, Value::YesNo(true)));
+    assert!(arrow(&h));
+    let again = Document::from_file(&h.p.doc.to_file()).unwrap();
+    assert_eq!(
+        again.parameter(kind, BuiltIn::TagArrow).unwrap().value,
+        Some(Value::YesNo(true))
+    );
 }
 
 #[test]
