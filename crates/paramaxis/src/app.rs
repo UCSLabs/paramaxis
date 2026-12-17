@@ -14781,6 +14781,23 @@ mod tests {
         ui.centre_of("Modify");
         let _ = ui.0.update(Message::Preference(Preference::RemoveQuick(0)));
         assert!(ui.0.preferences.quick.is_empty());
+
+        // A single panel is put away from any of its buttons, and brought
+        // back from the tabs.
+        ui.0.tab = Tab::Architecture;
+        let at = ui.centre_of("Ref plane");
+        ui.right_click(at);
+        ui.choose("Put away the Datum panel");
+        let gone = ("Architecture".to_string(), "Datum".to_string());
+        assert_eq!(ui.0.preferences.hidden_panels, [gone]);
+        let mut seen = Simulator::with_size(Settings::default(), SIZE, ui.0.view());
+        assert!(seen.find("Ref plane").is_err(), "its buttons are gone too");
+        drop(seen);
+        ui.centre_of("Wall");
+        let _ = ui.0.update(Message::Strip(Strip::Choose));
+        ui.choose("Architecture: Datum");
+        assert!(ui.0.preferences.hidden_panels.is_empty());
+        ui.centre_of("Ref plane");
     }
 
     #[test]

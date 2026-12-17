@@ -297,6 +297,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 286. Model lines drawn in the 3D view, where each click meets the work plane
 287. The model line being drawn in 3D follows the pointer
 288. The work plane shown as a grid in the 3D view
+289. Single panels of the ribbon put away and brought back
 
 Cloud features are excluded, as in the spec (21).
 
@@ -359,8 +360,8 @@ engineer to look at the results of the structural and energy checks.
   are drawn in the 3D view without snaps, and there the line being drawn and the grid of the work plane show over the model, not behind it. Model text is in Fira Sans
   only, without kerning or letters that join, and reads from left to right. Its material is a colour
   from a short list, not one of the project's materials.
-- Whole tabs of the ribbon can be put away, but not single panels, and buttons added to the top
-  bar go in the order they were added. Only the large buttons that place things have a
+- Buttons added to the top
+  bar go in the order they were added. Panels put away stay away when the window is wide enough for them. Only the large buttons that place things have a
   list of types under them. Tabs of palettes and views are cut off when there are too many for
   their pane. Changing which
   scales a detail level is for changes every plan that follows its scale, not only new ones. Pipes as single lines follow it in plans only.

@@ -39,6 +39,8 @@ pub enum Preference {
     /// Folds the ribbon away, or brings it back.
     Fold,
     ShowTab(Tab, bool),
+    /// Puts a panel of a tab away, or brings it back.
+    ShowPanel(Tab, String, bool),
     AddQuick(String),
     RemoveQuick(usize),
     Switch(Switch),
@@ -49,6 +51,11 @@ impl Settings {
     fn shows(&self, tab: Tab) -> bool {
         // What is selected always needs somewhere to say what can be done.
         tab == Tab::Modify || !self.hidden.iter().any(|name| name == tab.name())
+    }
+
+    pub fn shows_panel(&self, tab: Tab, panel: &str) -> bool {
+        let hidden = |(t, p): &(String, String)| t == tab.name() && p == panel;
+        !self.hidden_panels.iter().any(hidden)
     }
 }
 
@@ -92,7 +99,8 @@ impl App {
 
     pub fn ribbon(&self) -> Element<'_, Message> {
         let fitted = responsive(|size| {
-            let panels = self.panels(self.tab);
+            let mut panels = self.panels(self.tab);
+            panels.retain(|p| self.preferences.shows_panel(self.tab, p.title));
             ribbon::view(&self.theme(), panels, size.width, Self::about())
         });
         container(fitted).height(ribbon::HEIGHT).into()
@@ -140,6 +148,13 @@ impl App {
                 let shown = |tab: &Tab| preferences.shows(*tab);
                 if !shown(&self.tab) {
                     self.tab = Tab::ALL.into_iter().find(shown).unwrap_or(Tab::Modify);
+                }
+            }
+            Preference::ShowPanel(tab, panel, show) => {
+                let pair = (tab.name().to_string(), panel);
+                preferences.hidden_panels.retain(|p| *p != pair);
+                if !show {
+                    preferences.hidden_panels.push(pair);
                 }
             }
             Preference::AddQuick(label) => {
@@ -355,17 +370,41 @@ impl App {
                         let change = Preference::ShowTab(tab, !shown);
                         Item::Toggle(tab.name().into(), shown, Message::Preference(change))
                     };
-                    all.map(item).collect()
+                    let mut items: Vec<_> = all.map(item).collect();
+                    // Panels put away come back from here.
+                    let hidden = self.preferences.hidden_panels.iter();
+                    let hidden = hidden.filter_map(|(tab, panel)| {
+                        let change = Preference::ShowPanel(named(tab)?, panel.clone(), true);
+                        let label = format!("{tab}: {panel}");
+                        Some(Item::Toggle(label, false, Message::Preference(change)))
+                    });
+                    let hidden: Vec<_> = hidden.collect();
+                    if !hidden.is_empty() {
+                        items.push(Item::Rule);
+                        items.extend(hidden);
+                    }
+                    items
                 };
                 menu::overlay(*at, items, close)
             }
             Strip::Button(label) => {
                 let items = move || {
                     let add = Preference::AddQuick(label.clone());
-                    vec![action(
+                    let mut items = vec![action(
                         format!("Add {label} to the top bar"),
                         Message::Preference(add),
-                    )]
+                    )];
+                    let panels = self.panels(self.tab).into_iter();
+                    let mut panels = panels.filter(|p| p.runs(|_| false, label));
+                    if let Some(panel) = panels.next() {
+                        let title = panel.title;
+                        let hide = Preference::ShowPanel(self.tab, title.into(), false);
+                        items.push(action(
+                            format!("Put away the {title} panel"),
+                            Message::Preference(hide),
+                        ));
+                    }
+                    items
                 };
                 menu::overlay(*at, items, close)
             }

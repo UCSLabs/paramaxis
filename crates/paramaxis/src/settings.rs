@@ -93,6 +93,8 @@ pub struct Settings {
     pub hidden: Vec<String>,
     /// Buttons added to the bar along the top: the tab each is on, and its name.
     pub quick: Vec<(String, String)>,
+    /// Panels of the ribbon that are not wanted: the tab each is on, and its name.
+    pub hidden_panels: Vec<(String, String)>,
     pub selecting: Selecting,
     /// What distances beside what is selected go to.
     pub measures: Measures,
@@ -112,6 +114,10 @@ impl Settings {
         let list = |name: &str| said[name].as_array().cloned().unwrap_or_default();
         let hidden = list("hidden tabs").into_iter();
         let quick = list("quick buttons").into_iter();
+        let pairs = |all: Vec<Value>| {
+            let pair = |v: Value| Some((v[0].as_str()?.into(), v[1].as_str()?.into()));
+            all.into_iter().filter_map(pair).collect()
+        };
         let mut selecting = Selecting::default();
         for switch in Selecting::ALL {
             if let Some(on) = said["selecting"][switch.key()].as_bool() {
@@ -154,9 +160,8 @@ impl Settings {
             dark: said["dark"].as_bool().unwrap_or_default(),
             folded: said["folded ribbon"].as_bool().unwrap_or_default(),
             hidden: hidden.filter_map(|v| Some(v.as_str()?.into())).collect(),
-            quick: quick
-                .filter_map(|v| Some((v[0].as_str()?.into(), v[1].as_str()?.into())))
-                .collect(),
+            quick: pairs(quick.collect()),
+            hidden_panels: pairs(list("hidden panels")),
         }
     }
 
@@ -180,6 +185,7 @@ impl Settings {
             "folded ribbon": self.folded,
             "hidden tabs": self.hidden,
             "quick buttons": self.quick,
+            "hidden panels": self.hidden_panels,
             "shortcuts": self.shortcuts,
         })
         .to_string()
@@ -224,6 +230,7 @@ mod tests {
             folded: true,
             hidden: vec!["Systems".into()],
             quick: vec![("View".into(), "History".into())],
+            hidden_panels: vec![("Architecture".into(), "Datum".into())],
             selecting: Selecting {
                 pinned: false,
                 drags: true,
