@@ -2510,10 +2510,15 @@ impl Document {
         self.uncut_slab(roof).ok().map(Box::new)
     }
 
+    /// What a wall's foot follows: a roof, floor or ceiling, or the ground.
+    fn standing_shape(&self, id: ElementId) -> Option<SlabShape> {
+        self.uncut_slab(id).ok().or_else(|| self.ground_slab(id))
+    }
+
     fn wall_candidate(&self, id: ElementId) -> Option<Candidate> {
         let layers = self.made_of(self.type_of(id).ok()?);
         let standing = self.wall(id).ok()?.standing;
-        let standing = standing.and_then(|s| self.uncut_slab(s).ok());
+        let standing = standing.and_then(|s| self.standing_shape(s));
         Some(Candidate {
             coats: crate::material::coats(&layers),
             layers,
@@ -2577,7 +2582,7 @@ impl Document {
             over: self.roof_over(wall),
             standing: self
                 .stands_on(wall)?
-                .and_then(|s| Some(Box::new(self.uncut_slab(s).ok()?))),
+                .and_then(|s| Some(Box::new(self.standing_shape(s)?))),
             profile: self.wall(wall)?.profile.clone(),
             bounding: self.wall(wall)?.room_bounding,
             coats: crate::material::coats(&layers),

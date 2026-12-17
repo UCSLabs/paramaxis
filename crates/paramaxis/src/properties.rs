@@ -422,11 +422,13 @@ fn followed<'a>(doc: &Document, selected: &BTreeSet<ElementId>) -> Option<Elemen
         shared(selected.iter().map(|id| doc.attached_to(*id).ok())),
         |c| Message::FollowTop(c.id),
     );
+    let mut under = doc.slabs_in_line(first);
+    under.extend(doc.ground_under_wall(first));
     let base = follow_row(
         doc,
         "Base follows",
         "(its own base)",
-        doc.slabs_in_line(first),
+        under,
         shared(selected.iter().map(|id| doc.stands_on(*id).ok())),
         |c| Message::FollowBase(c.id),
     );

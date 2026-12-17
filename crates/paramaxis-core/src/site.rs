@@ -968,6 +968,96 @@ impl Document {
             .map(|z| base + z)
     }
 
+    /// Pieces of ground that are under some of a wall, to stand it on.
+    pub fn ground_under_wall(&self, wall: ElementId) -> Vec<ElementId> {
+        let Ok(g) = self.wall_geometry(wall) else {
+            return vec![];
+        };
+        let line = g.location_line;
+        let length = line.length();
+        let places: Vec<_> = (0..=8)
+            .map(|i| line.at(length * f64::from(i) / 8.0))
+            .collect();
+        let all = self.instances().filter_map(|(id, i)| match &i.shape {
+            Shape::Site(Site::Terrain(_)) => Some(id),
+            _ => None,
+        });
+        all.filter(|id| places.iter().any(|p| self.ground_at(*id, *p).is_some()))
+            .collect()
+    }
+
+    /// Ground as a slab with a face for each of its triangles, for walls to
+    /// stand on. Its thickness lets the foot of a wall go down to where the
+    /// ground is lowest across it.
+    pub(crate) fn ground_slab(&self, id: ElementId) -> Option<crate::SlabShape> {
+        const DEEP: f64 = 2000.0;
+        let ground = self.terrain(id).ok()?;
+        let base = self.level(ground.level).ok()?.elevation;
+        let surface = ground.surface();
+        let lowest = surface
+            .iter()
+            .flatten()
+            .map(|c| c.1)
+            .fold(f64::INFINITY, f64::min);
+        let highest = surface
+            .iter()
+            .flatten()
+            .map(|c| c.1)
+            .fold(f64::NEG_INFINITY, f64::max);
+        if !lowest.is_finite() {
+            return None;
+        }
+        let bottom = base + lowest - DEEP;
+        let faces = surface.iter().filter_map(|t| {
+            let [a, b, c] = *t;
+            let whole = turn(a.0, b.0, c.0);
+            if whole.abs() < 1e-6 {
+                return None;
+            }
+            // Which way, and how fast, it rises.
+            let (u, v) = (
+                (b.0.x - a.0.x, b.0.y - a.0.y),
+                (c.0.x - a.0.x, c.0.y - a.0.y),
+            );
+            let (du, dv) = (b.1 - a.1, c.1 - a.1);
+            let det = u.0 * v.1 - u.1 * v.0;
+            let gx = (du * v.1 - dv * u.1) / det;
+            let gy = (dv * u.0 - du * v.0) / det;
+            let pitch = gx.hypot(gy);
+            // Uphill is to the left of the edge it rises from.
+            let (dx, dy) = match pitch > 1e-9 {
+                true => (gy / pitch, -gx / pitch),
+                false => (1.0, 0.0),
+            };
+            let edge = Line2::new(a.0, Point2::new(a.0.x + dx, a.0.y + dy));
+            // Faces give the underside, which is so deep under the ground.
+            let above = |z: f64| base + z - DEEP - bottom;
+            let mut corners: Vec<_> = t.iter().map(|(p, z)| (*p, above(*z))).collect();
+            if whole < 0.0 {
+                corners.reverse();
+            }
+            Some(crate::RoofFace {
+                corners,
+                pitch,
+                edge,
+                base: above(a.1),
+                leans: vec![],
+            })
+        });
+        Some(crate::SlabShape {
+            id,
+            category: Category::Topography,
+            loops: vec![ground.outline.clone()],
+            bottom,
+            top: base + highest,
+            faces: faces.collect(),
+            thickness: DEEP,
+            coats: [None, None],
+            layers: Default::default(),
+            joined: None,
+        })
+    }
+
     /// Volumes to take away and to bring in, to get from one piece of ground
     /// to another, in cubic millimetres.
     pub fn cut_and_fill(&self, from: ElementId, to: ElementId) -> Result<(f64, f64)> {

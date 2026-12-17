@@ -1069,6 +1069,10 @@ fn everything() -> (Project, ElementId) {
             ];
             t.create_ground_area(ground, patch, Some(path))?;
             t.create_contour_labels(ground, [inside(1000.0, 500.0), inside(8500.0, 8000.0)])?;
+            let fence = Line2::new(inside(2000.0, 6000.0), inside(5000.0, 6000.0));
+            let fence = WallPlacement::new(t.default_wall_type(), l1, fence, WallExtent::Up(900.0));
+            let fence = t.create_wall(&fence)?;
+            t.attach_base(fence, Some(ground))?;
             let block = [(0.0, 0.0), (100.1, 0.0), (0.0, 0.1 + 99.0)];
             let block = block.map(|(x, y)| corner(x, y - 120_000.0)).to_vec();
             let mass = t.create_mass(l1, block, 1000.0 / 3.0)?;
@@ -3032,12 +3036,19 @@ fn files_saved_by_format_195_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_196_still_open() {
+    let doc = Document::from_file(include_str!("data/format-196.paramaxis")).unwrap();
+    assert!(doc.levels().len() >= 2);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_196_still_open() {
-    assert_eq!(FORMAT_VERSION, 196);
-    let text = include_str!("data/format-196.paramaxis");
+fn files_saved_by_format_197_still_open() {
+    assert_eq!(FORMAT_VERSION, 197);
+    let text = include_str!("data/format-197.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

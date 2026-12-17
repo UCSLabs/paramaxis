@@ -573,3 +573,61 @@ fn areas_of_ground_follow_it_and_contours_say_their_heights() {
     p.doc.transact("Delete", |t| t.delete(ground)).unwrap();
     assert!(p.doc.category(area).is_err() && p.doc.category(labels).is_err());
 }
+
+#[test]
+fn walls_stand_on_the_ground() {
+    let mut p = project();
+    let ground = slope(&mut p, 2000.0);
+    let along = wall(&mut p, at(2000.0, 10_000.0), at(18_000.0, 10_000.0));
+    let across = wall(&mut p, at(10_000.0, 2000.0), at(10_000.0, 18_000.0));
+    let mut model = BuildingModel::new(&p.doc);
+    p.doc.take_changes();
+    assert_eq!(p.doc.ground_under_wall(along), [ground]);
+    p.doc
+        .transact("Stand", |t| {
+            t.attach_base(along, Some(ground))?;
+            t.attach_base(across, Some(ground))
+        })
+        .unwrap();
+    // Up the slope, as the ground is under its middle.
+    let shape = p.doc.wall_shape(along).unwrap();
+    for (x, z) in [(0.0, 200.0), (8000.0, 1000.0), (16_000.0, 1800.0)] {
+        assert!(
+            (shape.foot_at(x) - z).abs() < 2.0,
+            "{} at {x}",
+            shape.foot_at(x)
+        );
+    }
+    // Across it, level, and as low as the ground is on its lower side.
+    let shape = p.doc.wall_shape(across).unwrap();
+    let low = 1000.0 - 100.0 / 10.0;
+    for y in [0.0, 8000.0, 16_000.0] {
+        assert!(
+            (shape.foot_at(y) - low).abs() < 2.0,
+            "{} at {y}",
+            shape.foot_at(y)
+        );
+    }
+    // It follows the ground when that changes, also when only what changed is
+    // looked at.
+    let changed = p.doc.take_changes();
+    model.update(&p.doc, Some(&changed));
+    assert_eq!(model.walls()[&along], p.doc.wall_shape(along).unwrap());
+    p.doc
+        .transact("Raise", |t| {
+            t.set_spot(ground, at(10_000.0, 10_000.0), 3000.0)
+        })
+        .unwrap();
+    let changed = p.doc.take_changes();
+    model.update(&p.doc, Some(&changed));
+    assert_eq!(model.walls()[&along], p.doc.wall_shape(along).unwrap());
+    assert!(model.walls()[&along].foot_at(8000.0) > 2000.0);
+    // Saved, and let go of when the ground goes.
+    let again = Document::from_file(&p.doc.to_file()).unwrap();
+    assert_eq!(again.stands_on(along).unwrap(), Some(ground));
+    p.doc.transact("Delete", |t| t.delete(ground)).unwrap();
+    assert_eq!(p.doc.stands_on(along).unwrap(), None);
+    let floor = p.doc.levels()[0];
+    let refused = p.doc.transact("No", |t| t.attach_base(along, Some(floor)));
+    assert!(refused.is_err());
+}

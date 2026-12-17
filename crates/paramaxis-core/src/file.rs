@@ -125,10 +125,11 @@ use crate::{
 /// 192 what area schemes are for,
 /// 193 balusters of railing types,
 /// 194 the corners of plans that keys to colours are in,
-/// 195 stairs that cut what they go up through, and
-/// 196 years of suns.
+/// 195 stairs that cut what they go up through,
+/// 196 years of suns, and
+/// 197 walls that stand on the ground.
 /// Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 196;
+pub const FORMAT_VERSION: u32 = 197;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -484,8 +485,15 @@ impl Document {
                             if let TopConstraint::Level { level, .. } = wall.top {
                                 self.level(level)?;
                             }
-                            for roof in wall.attached.iter().chain(&wall.standing) {
-                                self.slab(*roof)?;
+                            if let Some(roof) = wall.attached {
+                                self.slab(roof)?;
+                            }
+                            if let Some(on) = wall.standing
+                                && self.slab(on).is_err()
+                            {
+                                self.ground_slab(on).ok_or_else(|| {
+                                    crate::document::wrong_kind(on, "roof or ground")
+                                })?;
                             }
                             for other in &wall.through {
                                 self.wall(*other)?;

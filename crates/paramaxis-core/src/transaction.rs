@@ -1224,11 +1224,16 @@ impl<'a> Transaction<'a> {
     }
 
     /// Makes a wall's foot follow the top of a roof, floor or ceiling wherever
-    /// that is in line with it, or go back to its own base. What is below such a
-    /// roof is left out, and the wall goes down to one that is lower.
+    /// that is in line with it, or the ground, or go back to its own base. What
+    /// is below such a roof is left out, and the wall goes down to one that is
+    /// lower.
     pub fn attach_base(&mut self, wall: ElementId, to: Option<ElementId>) -> Result<()> {
-        if let Some(to) = to {
-            self.slab(to)?;
+        if let Some(to) = to
+            && self.slab(to).is_err()
+            && self.ground_slab(to).is_none()
+        {
+            let why = "a wall stands on a roof, a floor, a ceiling or the ground";
+            return Err(Error::InvalidValue(why.into()));
         }
         self.update_wall(wall, |w| w.standing = to)
     }

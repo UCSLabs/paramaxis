@@ -337,6 +337,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 326. The key to a plan's colours goes in any corner
 327. Stairs that cut the floors they go up through
 328. A year for the sun: its own leap day, and summer time on its last Sundays
+329. Walls that stand on the ground
 
 Cloud features are excluded, as in the spec (21).
 
@@ -607,7 +608,7 @@ engineer to look at the results of the structural and energy checks.
   in sections, and edges where a section box cuts, cannot be changed. An edge
   of a section's cut face goes back to usual if the section moves.
 - In 3D, elevations and sections, clicks always select by face.
-- The right-click menu has no list of the views that something is in. A walkthrough that is gone
+- The views that something is in are listed by Find referring views…, from the right-click menu, and not in the menu itself. A walkthrough that is gone
   through can only be zoomed by moving along.
 - A schedule of what its sheet shows counts things that stand behind others in an elevation, section or 3D view, and by itself lists everything.
 - Shared parameters can be taken from a file of them and put into one, but not renamed, as other projects know them
@@ -634,7 +635,7 @@ engineer to look at the results of the structural and energy checks.
 - Walls cannot be hosted on other walls.
 - The foot of a wall that stands on a roof is level across its thickness, low enough to meet a slope all the way
   across, and ignores openings in the roof. Where such a wall runs through another, neither is divided, and clash checks
-  and linked projects take it as level at its lowest point. Walls cannot stand on terrain.
+  and linked projects take it as level at its lowest point. Walls stand on terrain as they do on a roof: their foot is level across their thickness, at the lowest the ground is there, and follows its triangles along them.
 - The profile of a wall is one outline, with no more than one stretch of wall straight up from any place: holes are openings,
   and nothing overhangs. Curved and slanted walls cannot have one. Where its wall is made longer it goes on level. Panels
   of curtain walls stop level under a slope. A roof that a wall is attached to takes over from the top of its profile. Rooms
