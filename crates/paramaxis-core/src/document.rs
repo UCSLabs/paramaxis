@@ -1031,6 +1031,12 @@ impl Document {
     }
 
     /// Ways of dividing a building into areas.
+    /// What an area scheme is for, if that has been said.
+    pub fn scheme_about(&self, scheme: ElementId) -> String {
+        let about = self.project().schemes_about.remove(&scheme);
+        about.unwrap_or_default()
+    }
+
     pub fn area_schemes(&self) -> Vec<ElementId> {
         let schemes = self.others();
         let schemes = schemes.filter(|(_, r)| matches!(r, Record::AreaScheme(_)));
@@ -3320,6 +3326,7 @@ impl Document {
             }
             Record::Template(t) => t.settings.forget(|id| deleted.contains(&id)),
             Record::Project(p) => {
+                p.schemes_about.retain(|id, _| !deleted.contains(id));
                 for one in &mut p.browsing {
                     one.forget(|id| deleted.contains(&id));
                 }

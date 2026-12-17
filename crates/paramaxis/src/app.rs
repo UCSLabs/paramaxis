@@ -18351,13 +18351,17 @@ mod tests {
             let _ = ui.0.update(Message::Review(review::Message::Measuring(m)));
         };
         send(&mut ui, M::Named(made, "Lettable".into()));
+        ui.enter("About Area Scheme 3", "For the agents ");
         send(&mut ui, M::Close);
         assert_eq!(ui.0.doc.name(made), Ok("Lettable"));
+        assert_eq!(ui.0.doc.scheme_about(made), "For the agents");
         ui.0.run(Command::Review(review::Page::Measuring));
         send(&mut ui, M::Delete(made));
         assert_eq!(ui.0.doc.area_schemes().len(), 2);
+        assert!(ui.0.doc.project().schemes_about.is_empty());
         let _ = ui.0.update(Message::History(history::Message::Undo(1)));
         assert_eq!(ui.0.doc.area_schemes().len(), 3);
+        assert_eq!(ui.0.doc.scheme_about(made), "For the agents");
     }
 
     #[test]

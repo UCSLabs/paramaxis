@@ -329,6 +329,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 318. The sun is where it looks, through the air
 319. Spot slopes read ramps
 320. Project parameters that hold materials
+321. Area schemes say what they are for
 
 Cloud features are excluded, as in the spec (21).
 
@@ -616,7 +617,7 @@ engineer to look at the results of the structural and energy checks.
   and other parts not at all.
   Heat loads and the energy model use the volume, but still take each room's top as flat for its
   surfaces. Plans outline rooms at the finish however their areas are measured. Area schemes have
-  no descriptions, and an assistant cannot change how rooms are measured.
+  a name and what each is for, and an assistant cannot change how rooms are measured.
 - One of its copies that is moved by itself goes back into line when that
   number changes, and changes to one reach the others only on finishing the edit of its group. Writing, grids and the like are copied without being linked. Pins and the number of an array
   show in plans only. Pinned things can still be changed in Properties. Offset takes one wall at a time, with no Tab for a run of them.

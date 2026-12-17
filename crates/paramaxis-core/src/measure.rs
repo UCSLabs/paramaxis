@@ -386,6 +386,19 @@ impl Transaction<'_> {
         self.set_project(project)
     }
 
+    /// Says what an area scheme is for, or nothing.
+    pub fn describe_area_scheme(&mut self, scheme: ElementId, about: &str) -> Result<()> {
+        if !matches!(self.record(scheme)?, Record::AreaScheme(_)) {
+            return Err(Error::InvalidValue("that is not an area scheme".into()));
+        }
+        let mut project = self.project();
+        match about.trim() {
+            "" => drop(project.schemes_about.remove(&scheme)),
+            about => drop(project.schemes_about.insert(scheme, about.into())),
+        }
+        self.set_project(project)
+    }
+
     /// Another way of dividing the building into areas.
     pub fn create_area_scheme(&mut self, name: &str) -> Result<ElementId> {
         self.check_unique(name, None, |r| matches!(r, Record::AreaScheme(_)))?;

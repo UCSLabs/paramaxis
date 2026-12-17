@@ -1193,6 +1193,7 @@ fn everything() -> (Project, ElementId) {
             let mut row = ColorRow::new(None, Color::nth(3));
             (row.hatch, row.hidden) = (Hatch::Own(t.add_pattern(own)?), true);
             let of = t.create_area_scheme("Coloured")?;
+            t.describe_area_scheme(of, "To show the tenants")?;
             let start = Some(Value::Area(1.0e7 / 3.0));
             let scheme = t.add_color_scheme(ColorScheme {
                 name: "Sizes".into(),
@@ -2992,12 +2993,19 @@ fn files_saved_by_format_190_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_191_still_open() {
+    let doc = Document::from_file(include_str!("data/format-191.paramaxis")).unwrap();
+    assert!(doc.levels().len() >= 2);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_191_still_open() {
-    assert_eq!(FORMAT_VERSION, 191);
-    let text = include_str!("data/format-191.paramaxis");
+fn files_saved_by_format_192_still_open() {
+    assert_eq!(FORMAT_VERSION, 192);
+    let text = include_str!("data/format-192.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

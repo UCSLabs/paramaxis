@@ -121,9 +121,10 @@ use crate::{
 /// 184 posts and rails of railing types, 185 shafts that follow walls, and
 /// 186 phases of model lines, 187 materials of model text, and 188 materials
 /// of railing types, 189 those of the frames of curtain walls, and 190 the
-/// detail of single categories in plans, and 191 types of the rails of stairs.
+/// detail of single categories in plans, 191 types of the rails of stairs, and
+/// 192 what area schemes are for.
 /// Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 191;
+pub const FORMAT_VERSION: u32 = 192;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.

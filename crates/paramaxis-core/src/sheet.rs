@@ -284,6 +284,9 @@ pub struct ProjectInfo {
     /// How rooms are measured, once that is changed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub measure: Option<crate::RoomSums>,
+    /// What each area scheme is for, where that has been said.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub schemes_about: std::collections::BTreeMap<crate::ElementId, String>,
     /// Sheets and views to print together.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub print_sets: Vec<crate::PrintSet>,

@@ -12,9 +12,10 @@ use crate::dialog::{self, action};
 
 const TEXT_SIZE: f32 = 12.0;
 
-/// Names as they are typed, until Enter or the dialog closes.
+/// Names, and what each is for, as they are typed, until Enter or the dialog
+/// closes.
 #[derive(Debug, Clone, Default)]
-pub struct Draft(BTreeMap<ElementId, String>);
+pub struct Draft(BTreeMap<ElementId, String>, BTreeMap<ElementId, String>);
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -22,6 +23,7 @@ pub enum Message {
     Volumes(bool),
     Edge(Edge),
     Named(ElementId, String),
+    Described(ElementId, String),
     Enter,
     Add,
     Delete(ElementId),
@@ -55,6 +57,9 @@ impl App {
             Message::Named(scheme, name) => {
                 self.review.measuring.0.insert(scheme, name);
             }
+            Message::Described(scheme, about) => {
+                self.review.measuring.1.insert(scheme, about);
+            }
             Message::Enter => self.name_schemes(),
             Message::Add => {
                 self.name_schemes();
@@ -69,6 +74,7 @@ impl App {
             }
             Message::Delete(scheme) => {
                 self.review.measuring.0.remove(&scheme);
+                self.review.measuring.1.remove(&scheme);
                 self.change("Delete Area Scheme", |t| t.delete(scheme).map(drop));
             }
             Message::Close => {
@@ -85,6 +91,14 @@ impl App {
                 self.change("Rename Area Scheme", |t| t.rename(scheme, name.trim()));
             }
         }
+        for (scheme, about) in std::mem::take(&mut self.review.measuring.1) {
+            if self.doc.scheme_about(scheme) != about.trim() {
+                let say = |t: &mut paramaxis_core::Transaction<'_>| {
+                    t.describe_area_scheme(scheme, &about)
+                };
+                self.change("Describe Area Scheme", say);
+            }
+        }
     }
 }
 
@@ -95,12 +109,25 @@ pub fn view<'a>(doc: &'a Document, draft: &'a Draft) -> Element<'a, Message> {
     let schemes = schemes.map(|(i, id)| {
         let name = doc.name(id).unwrap_or_default();
         let name = draft.0.get(&id).map_or(name, String::as_str);
+        let about = draft
+            .1
+            .get(&id)
+            .cloned()
+            .unwrap_or_else(|| doc.scheme_about(id));
         row![
             text_input("Name", name)
                 .id(format!("Area Scheme {}", i + 1))
                 .size(TEXT_SIZE)
                 .padding([3, 8])
+                .width(iced::FillPortion(2))
                 .on_input(move |typed| Message::Named(id, typed))
+                .on_submit(Message::Enter),
+            text_input("What it is for", &about)
+                .id(format!("About Area Scheme {}", i + 1))
+                .size(TEXT_SIZE)
+                .padding([3, 8])
+                .width(iced::FillPortion(3))
+                .on_input(move |typed| Message::Described(id, typed))
                 .on_submit(Message::Enter),
             action("Delete", (i > 0).then_some(Message::Delete(id))),
         ]
