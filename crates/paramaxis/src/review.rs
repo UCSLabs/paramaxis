@@ -23,6 +23,8 @@ pub enum Page {
     /// Flow and pressure in each system.
     Flows,
     Panels,
+    /// Every column drawn against the levels.
+    Columns,
     /// Heating and cooling for each room.
     Loads,
     /// The energy model, and what it needs in a year.
@@ -1222,6 +1224,7 @@ impl Review {
             Page::Faults => self.faults(doc),
             Page::Flows => self.flows(doc),
             Page::Panels => panels(doc),
+            Page::Columns => crate::column_chart::view(doc),
             Page::Loads => self.loads(doc),
             Page::Energy => self.energy_page(doc),
             Page::Frame => self.frame(doc, selected),

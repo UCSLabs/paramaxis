@@ -7428,7 +7428,7 @@ impl App {
                 P::new(
                     "Structure",
                     vec![open(i::FRAME, "Structure…", review::Page::Frame)],
-                    vec![],
+                    vec![open(i::SCHEDULE, "Column schedule…", review::Page::Columns)],
                 ),
             ],
             Tab::Site => {
@@ -15885,6 +15885,7 @@ mod tests {
             P::Faults,
             P::Flows,
             P::Panels,
+            P::Columns,
             P::Loads,
             P::Energy,
             P::Frame,
@@ -17513,6 +17514,11 @@ mod tests {
             made.iter().all(|id| plan.shows(*id)),
             "lights show in plan too"
         );
+        // No columns yet, so the column schedule says so.
+        ui.act(|s| drop(s.click("Analyse").unwrap()));
+        ui.act(|s| drop(s.click("Column schedule…").unwrap()));
+        ui.centre_of("There are no structural columns yet.");
+        let _ = ui.0.update(Message::Review(review::Message::Close));
         // Its panel schedule is a schedule like any other, that opens.
         ui.act(|s| drop(s.click("Analyse").unwrap()));
         ui.act(|s| drop(s.click("Panel schedule").unwrap()));
@@ -17547,6 +17553,20 @@ mod tests {
         ui.0.set_selection(grids);
         ui.act(|s| drop(s.click("Columns at grids").unwrap()));
         assert_eq!(ui.0.status(), "Added 4.");
+        // They are drawn in the column schedule, by where they stand.
+        let places: Vec<_> =
+            ui.0.doc
+                .column_schedule()
+                .into_iter()
+                .map(|b| b.location)
+                .collect();
+        assert_eq!(places.len(), 4);
+        assert!(places.iter().all(|p| p.contains('-')), "{places:?}");
+        ui.choose("Analyse");
+        ui.act(|s| drop(s.click("Column schedule…").unwrap()));
+        ui.centre_of("4 columns at 4 places.");
+        let _ = ui.0.update(Message::Review(review::Message::Close));
+        ui.act(|s| drop(s.click("Structure").unwrap()));
         ui.act(|s| drop(s.click("Beams on grids").unwrap()));
         assert_eq!(ui.0.status(), "Added 4.");
         let of = |ui: &Ui, category| -> Vec<ElementId> {

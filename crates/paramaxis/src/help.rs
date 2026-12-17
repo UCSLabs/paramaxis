@@ -482,6 +482,7 @@ impl App {
         if let Some(page) = self.review.page {
             return match page {
                 Page::Clashes | Page::Faults | Page::Flows | Page::Panels => "Checks",
+                Page::Columns => "Schedules",
                 Page::Loads | Page::Energy | Page::Frame => "Checks",
                 Page::Shown => "What views show",
                 Page::Links => "Links",

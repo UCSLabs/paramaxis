@@ -15,6 +15,7 @@ mod cad_setups;
 mod callouts;
 mod carrying;
 mod color_schemes;
+mod column_chart;
 mod coordinates;
 mod cropping;
 mod detail_levels;

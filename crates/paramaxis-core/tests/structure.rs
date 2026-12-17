@@ -528,3 +528,42 @@ fn symbols_show_which_way_things_span() {
     p.doc.transact("Gone", |t| t.delete(slab)).unwrap();
     assert!(p.doc.draft(id).is_none());
 }
+
+#[test]
+fn columns_are_scheduled_by_where_they_stand() {
+    let mut p = project();
+    let grids = p.doc.transact("Grids", |t| {
+        let mut grids = BTreeSet::new();
+        for (x, name) in [(0.0, "1"), (6000.0, "2")] {
+            grids.insert(t.create_grid(Some(name), line(x, -1000.0, x, 6000.0))?);
+        }
+        grids.insert(t.create_grid(Some("A"), line(-1000.0, 0.0, 7000.0, 0.0))?);
+        Ok(grids)
+    });
+    let grids = grids.unwrap();
+    let uc = kind(&p, Category::StructuralColumns, "UC 203");
+    let top = TopConstraint::Level {
+        level: p.l2,
+        offset: 0.0,
+    };
+    p.doc
+        .transact("Columns", |t| {
+            t.create_posts_at_grids(uc, p.l1, top, &grids)
+        })
+        .unwrap();
+    let bars = p.doc.column_schedule();
+    let places: Vec<_> = bars.iter().map(|b| b.location.as_str()).collect();
+    assert_eq!(places, ["A-1", "A-2"]);
+    let (low, high) = (
+        p.doc.elevation(p.l1).unwrap(),
+        p.doc.elevation(p.l2).unwrap(),
+    );
+    assert_eq!((bars[0].bottom, bars[0].top), (low, high));
+    assert_eq!(bars[0].kind, p.doc.name(uc).unwrap());
+    // Off the grid, it has no place, and comes last.
+    assert_eq!(
+        p.doc
+            .grid_location(paramaxis_core::Point2::new(3000.0, 3000.0)),
+        ""
+    );
+}

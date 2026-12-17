@@ -557,7 +557,7 @@ impl App {
                 };
                 self.review.bearings = crate::bearings::Draft::new(&self.doc, one);
             }
-            Page::Panels | Page::Worksets | Page::Backups => {}
+            Page::Panels | Page::Columns | Page::Worksets | Page::Backups => {}
         }
         self.review.page = Some(page);
     }
