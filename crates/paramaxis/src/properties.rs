@@ -101,6 +101,8 @@ pub enum Message {
     UprightScopeBox(Option<Side>, Option<ElementId>),
     /// How wide a 3D view sees across its shorter side, in degrees.
     UprightAngle(Option<Side>, u32),
+    /// How wide a 3D view sees, as typed so far.
+    AngleTyped(Option<Side>, String),
     ViewPhaseFilter(ElementId, PhaseFilter),
     /// Shows another level under that of a plan, or none.
     ViewUnderlay(ElementId, Option<Underlay>),
@@ -524,6 +526,8 @@ impl fmt::Display for ColorBy {
 pub struct ViewDraft {
     pub name: Option<String>,
     pub cut: Option<String>,
+    /// How wide a 3D view sees, in degrees.
+    pub angle: Option<(Option<Side>, String)>,
     /// How many there are to be in the array that is selected.
     pub count: Option<String>,
     /// One of the project's parameters, for whatever it was typed for.
@@ -609,19 +613,18 @@ fn upright_palette<'a>(
         let saved = upright
             .saved
             .map_or(paramaxis_core::Orientation::USUAL, |s| s.angle);
-        let now = saved.to_degrees().round() as u32;
-        let mut angles: Vec<_> = ANGLES.iter().map(|a| Degrees(*a)).collect();
-        if !ANGLES.contains(&now) {
-            angles.push(Degrees(now));
-            angles.sort_by_key(|a| a.0);
-        }
-        let list = pick_list(angles, Some(Degrees(now)), move |a| {
-            Message::UprightAngle(side, a.0)
-        });
-        field(
-            "Field of view",
-            list.text_size(TEXT_SIZE).padding([2, 6]).width(Fill).into(),
-        )
+        let now = format!("{}°", saved.to_degrees().round() as u32);
+        let shown = match &typed.angle {
+            Some((at, typed)) if *at == side => typed.clone(),
+            _ => now,
+        };
+        let input = text_input("", &shown)
+            .id("Field of view")
+            .size(TEXT_SIZE)
+            .padding([2, 6])
+            .on_input(move |t| Message::AngleTyped(side, t))
+            .on_submit(Message::Submitted);
+        field("Field of view", input.into())
     });
     let rows = column![
         text(panel.title(doc))
@@ -1325,21 +1328,7 @@ fn editor<'a>(doc: &Document, p: &Parameter, drafts: &Drafts) -> Element<'a, Mes
     }
 }
 
-/// The elements that a parameter can be.
 /// Every scope box as a choice, after none.
-/// How wide 3D views can see, in degrees.
-const ANGLES: [u32; 8] = [20, 30, 45, 60, 75, 90, 110, 130];
-
-/// An angle in a list.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Degrees(u32);
-
-impl fmt::Display for Degrees {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}°", self.0)
-    }
-}
-
 pub fn scope_boxes(doc: &Document) -> Vec<Choice> {
     let mut boxes = vec![Choice {
         id: None,
@@ -1352,6 +1341,7 @@ pub fn scope_boxes(doc: &Document) -> Vec<Choice> {
     boxes
 }
 
+/// The elements that a parameter can be.
 pub fn elements_for(doc: &Document, id: ParameterId) -> Vec<Choice> {
     if id == BuiltIn::ScopeBox.into() {
         scope_boxes(doc)

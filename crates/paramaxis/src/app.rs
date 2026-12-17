@@ -6000,6 +6000,7 @@ impl App {
             },
             M::ViewNamed(name) => self.view_draft.name = Some(name),
             M::ViewCut(typed) => self.view_draft.cut = Some(typed),
+            M::AngleTyped(side, typed) => self.view_draft.angle = Some((side, typed)),
             M::ArrayCount(typed) => self.view_draft.count = Some(typed),
             M::ViewTemplate(view, template) => {
                 self.change("View Template", |t| t.set_view_template(view, template));
@@ -6295,6 +6296,18 @@ impl App {
         }
         if let Some((of, id, typed)) = draft.own {
             self.type_own(of, id, &typed);
+        }
+        if let Some((side, typed)) = draft.angle {
+            let degrees = typed.trim().trim_end_matches('°').trim().parse::<u32>();
+            match degrees {
+                Ok(d) if (FIELDS_OF_VIEW).contains(&d) => {
+                    self.edit_properties(properties::Message::UprightAngle(side, d));
+                }
+                _ => {
+                    let [low, high] = [FIELDS_OF_VIEW.start(), FIELDS_OF_VIEW.end()];
+                    self.notice = Some(format!("A field of view is from {low}° to {high}°"));
+                }
+            }
         }
         let Some(view) = self.active_plan() else {
             return;
@@ -9242,6 +9255,9 @@ impl App {
 }
 
 /// A filter of a category that finds all of it, until it is given rules.
+/// How wide 3D views can see, in degrees.
+const FIELDS_OF_VIEW: std::ops::RangeInclusive<u32> = 10..=150;
+
 fn new_filter(doc: &Document, category: Category) -> ViewFilter {
     let filters = doc.filters().into_iter();
     let taken: Vec<_> = filters.filter_map(|id| doc.name(id).ok()).collect();
@@ -10094,8 +10110,7 @@ mod tests {
         ui.0.select(None);
         ui.act(|s| drop(s.find("Field of view").unwrap()));
         let before = ui.0.view.camera.parts();
-        let to = properties::Message::UprightAngle(None, 90);
-        let _ = ui.0.update(Message::Properties(to));
+        ui.enter("Field of view", "90");
         assert!((ui.0.view.camera.angle() - std::f32::consts::FRAC_PI_2).abs() < 1e-5);
         assert_eq!(
             ui.0.view.camera.parts(),
@@ -10104,6 +10119,12 @@ mod tests {
         );
         let saved = ui.0.doc.upright(None).saved.unwrap();
         assert!((saved.angle - std::f64::consts::FRAC_PI_2).abs() < 1e-9);
+        ui.enter("Field of view", "200");
+        assert_eq!(ui.0.status(), "A field of view is from 10° to 150°");
+        ui.enter("Field of view", "47°");
+        let saved = ui.0.doc.upright(None).saved.unwrap();
+        assert!((saved.angle.to_degrees() - 47.0).abs() < 1e-9);
+        ui.key("z", keyboard::Modifiers::COMMAND);
         ui.key("z", keyboard::Modifiers::COMMAND);
         assert!(ui.0.doc.upright(None).saved.is_none());
     }
