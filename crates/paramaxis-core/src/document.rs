@@ -2240,6 +2240,7 @@ impl Document {
                 PostSpacing,
                 PostWidth,
                 LowerRails,
+                RailMaterial,
                 TypeMark,
                 TypeComments,
                 Keynote,
@@ -2444,6 +2445,7 @@ impl Document {
                 PostSpacing,
                 PostWidth,
                 LowerRails,
+                RailMaterial,
                 TypeMark,
                 TypeComments,
                 Keynote,
@@ -2698,7 +2700,11 @@ impl Document {
             B::FrameSetback => Value::Length(self.opening_make(target).setback),
             B::PanesAcross => Value::Integer(self.opening_make(target).panes[0].into()),
             B::PanesUp => Value::Integer(self.opening_make(target).panes[1].into()),
-            B::FrameMaterial | B::PanelMaterial | B::GlassMaterial | B::FinishMaterial => {
+            B::FrameMaterial
+            | B::PanelMaterial
+            | B::GlassMaterial
+            | B::FinishMaterial
+            | B::RailMaterial => {
                 let values = &self.type_record(target)?.values;
                 let chosen = values.get(&parameter.into()).cloned();
                 chosen.unwrap_or(Value::Material(None))

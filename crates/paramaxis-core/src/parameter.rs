@@ -358,6 +358,7 @@ built_ins! {
     PostWidth, "Post Width", Length, Construction, Type;
     LowerRails, "Rails Under the Handrail", Integer, Construction, Type;
     TextMaterial, "Material", Material, Graphics, Instance;
+    RailMaterial, "Material", Material, Construction, Type;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

@@ -232,6 +232,16 @@ fn railings_run_along_a_path() {
     let xs = post.outline.iter().map(|p| p.x);
     let wide = xs.clone().fold(f64::MIN, f64::max) - xs.fold(f64::MAX, f64::min);
     assert!((wide - 60.0).abs() < 0.01, "{wide}");
+    // Its type says what it is made of.
+    let oak = h.edit(|t| t.add_material("Oak"));
+    let coat = h.p.doc.material(oak).unwrap().coat;
+    h.edit(|t| t.set_parameter(kind, BuiltIn::RailMaterial, Value::Material(Some(oak))));
+    let parts = &h.model.components()[&rail].prisms;
+    assert!(
+        parts
+            .iter()
+            .all(|p| (p.color, p.texture) == (coat.color, coat.texture))
+    );
     let refused = h.p.doc.transact("Too many", |t| {
         t.set_parameter(kind, BuiltIn::LowerRails, Value::Integer(20))
     });

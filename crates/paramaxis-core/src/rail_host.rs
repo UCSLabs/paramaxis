@@ -251,8 +251,23 @@ impl Document {
         self.railing_hosts(&railing.path, railing.level)
     }
 
-    /// The rails and posts of a railing.
+    /// The rails and posts of a railing, of what its type says.
     pub(crate) fn railing_parts(&self, id: ElementId) -> Option<Vec<Prism>> {
+        let mut parts = self.bare_railing_parts(id)?;
+        let kind = self.type_record(self.type_of(id).ok()?).ok()?;
+        let made = kind.values.get(&BuiltIn::RailMaterial.into());
+        if let Some(Value::Material(Some(m))) = made
+            && let Ok(material) = self.material(*m)
+        {
+            for part in &mut parts {
+                part.color = material.coat.color;
+                part.texture = material.coat.texture;
+            }
+        }
+        Some(parts)
+    }
+
+    fn bare_railing_parts(&self, id: ElementId) -> Option<Vec<Prism>> {
         let railing = self.railing(id).ok()?;
         let make = self.railing_make(self.type_of(id).ok()?);
         let base = self.elevation(id).ok()?;
