@@ -20,7 +20,7 @@ pub struct Definition {
     pub about: String,
 }
 
-const KINDS: [(DataType, &str); 11] = [
+const KINDS: [(DataType, &str); 12] = [
     (DataType::Text, "TEXT"),
     (DataType::Text, "MULTILINETEXT"),
     (DataType::Number, "NUMBER"),
@@ -32,6 +32,7 @@ const KINDS: [(DataType, &str); 11] = [
     (DataType::Angle, "ANGLE"),
     (DataType::Currency, "CURRENCY"),
     (DataType::Url, "URL"),
+    (DataType::Material, "MATERIAL"),
 ];
 
 /// The order that a parameter's line is in, unless the file says otherwise.
@@ -316,6 +317,16 @@ mod tests {
             ..rating()
         };
         assert!(with_definition(&both, &other).is_err());
+        // Materials too.
+        let lining = Definition {
+            guid: SharedGuid(10),
+            name: "Lining".into(),
+            kind: Some(DataType::Material),
+            holds: "MATERIAL".into(),
+            ..rating()
+        };
+        let three = with_definition(&both, &lining).unwrap();
+        assert_eq!(read_definitions(&three).unwrap()[2], lining);
     }
 
     #[test]

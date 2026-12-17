@@ -75,7 +75,7 @@ impl ParameterGroup {
 
 impl ProjectParameter {
     /// What one can hold.
-    pub const KINDS: [DataType; 10] = [
+    pub const KINDS: [DataType; 11] = [
         DataType::Text,
         DataType::Number,
         DataType::Integer,
@@ -86,6 +86,7 @@ impl ProjectParameter {
         DataType::Angle,
         DataType::Currency,
         DataType::Url,
+        DataType::Material,
     ];
 
     /// What one can be given to.

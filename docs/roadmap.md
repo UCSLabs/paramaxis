@@ -328,6 +328,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 317. Floors and shafts left behind by their walls are named in the status bar
 318. The sun is where it looks, through the air
 319. Spot slopes read ramps
+320. Project parameters that hold materials
 
 Cloud features are excluded, as in the spec (21).
 
@@ -603,7 +604,7 @@ engineer to look at the results of the structural and energy checks.
 - A schedule of what its sheet shows counts things that stand behind others in an elevation, section or 3D view, and by itself lists everything.
 - Shared parameters can be taken from a file of them and put into one, but not renamed, as other projects know them
   by name. Headings with nothing under them stay in the file and are not listed, and those that hold what Paramaxis has no kind for are only listed. Parameters of families
-  cannot be shared. What a project parameter is for shows only in Properties, and not for those that are built in. Project parameters cannot vary within groups. They cannot hold materials.
+  cannot be shared. What a project parameter is for shows only in Properties, and not for those that are built in. Project parameters cannot vary within groups. They can hold materials, chosen from those of the project.
 - Calculated columns cannot refer to totals or to percentages, and schedules cannot be filtered
   by a percentage. Taking a
   parameter away from a category leaves formulas that used it blank. Columns of schedules are dragged to a width only once they are open by themselves, not on the sheet, and one that is too narrow shows less on the screen where paper has more lines. Headings are not turned, go across columns one level deep only, and those that do are left out of what is exported for spreadsheets; rows of headings and the rest each have one height and lettering, in one typeface, which can be bold,

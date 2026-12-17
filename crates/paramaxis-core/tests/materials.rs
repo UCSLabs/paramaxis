@@ -66,3 +66,36 @@ fn faces_look_like_their_outermost_layers() {
     model.update(&p.doc, Some(&changed));
     assert_eq!(model.walls()[&wall].coats[0], None);
 }
+
+#[test]
+fn project_parameters_can_hold_materials() {
+    let mut p = project();
+    let wall = p.wall(&p.placement(WallExtent::Up(3000.0)));
+    let (param, oak) = p
+        .doc
+        .transact("Lining", |t| {
+            let def = NewParameter::new("Lining", DataType::Material, ParameterScope::Instance);
+            let param = t.add_project_parameter(def, &[Category::Walls])?;
+            let oak = t.add_material("Oak")?;
+            t.set_parameter(wall, param, Value::Material(Some(oak)))?;
+            Ok((param, oak))
+        })
+        .unwrap();
+    assert_eq!(p.value(wall, param), Value::Material(Some(oak)));
+    // Only a material will do.
+    let level = p.l1;
+    let wrong = p.doc.transact("Wrong", |t| {
+        t.set_parameter(wall, param, Value::Material(Some(level)))
+    });
+    assert!(wrong.is_err());
+    // It is kept, and goes with its material.
+    let again = Document::from_file(&p.doc.to_file()).unwrap();
+    let kept = again.parameter(wall, param).unwrap().value;
+    assert_eq!(kept, Some(Value::Material(Some(oak))));
+    p.doc.transact("Gone", |t| t.delete(oak)).unwrap();
+    let left = p.doc.parameter(wall, param).unwrap().value;
+    assert!(
+        matches!(left, None | Some(Value::Material(None))),
+        "{left:?}"
+    );
+}
