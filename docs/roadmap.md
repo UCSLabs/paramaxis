@@ -315,6 +315,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 304. Buttons on the top bar moved left and right from their menu
 305. Views stay on a sheet that gets smaller
 306. Model lines have phases
+307. Model text made of one of the project's materials
 
 Cloud features are excluded, as in the spec (21).
 
@@ -375,8 +376,8 @@ engineer to look at the results of the structural and energy checks.
   it, which has to be there already. On elevations and sections, new lines snap to ends and corners only.
   Model lines drawn before format 186 have no phase, and are in every one until given one. Model lines
   are drawn in the 3D view without snaps, and there the line being drawn and the grid of the work plane show over the model, not behind it. Model text is in Fira Sans
-  only, without kerning or letters that join, and reads from left to right. Its material is a colour
-  from a short list, not one of the project's materials.
+  only, without kerning or letters that join, and reads from left to right. It has a finish from a short list,
+  or one of the project's materials for its colour and surface.
 - Buttons on the top bar are moved one place at a time, from their menu, not dragged. Panels put away stay away when the window is wide enough for them. Railing types say how far apart posts are, how wide, and how many plain rails go under the handrail;
   there are no balusters, glass panels or drawn profiles, and the rails of stairs keep to the usual ones. Tabs of a pane left over for want of room are listed by name only, and cannot be dragged from that list. Pipes as single lines follow it in plans only.
   In elevations at an angle to a family, its parts

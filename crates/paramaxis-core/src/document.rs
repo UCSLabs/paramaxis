@@ -1915,6 +1915,7 @@ impl Document {
                 TextAlign,
                 TextDepth,
                 TextFinish,
+                TextMaterial,
                 Comments,
                 PhaseCreated,
                 PhaseDemolished,
@@ -2898,6 +2899,7 @@ impl Document {
             | B::TextWidth
             | B::Contents
             | B::TextFinish
+            | B::TextMaterial
             | B::TextHeight
             | B::TextBold
             | B::TextItalic
@@ -3182,6 +3184,11 @@ impl Document {
                     && gone(material)
                 {
                     *material = None;
+                }
+                if let Shape::Text(text) = &mut i.shape
+                    && gone(&text.material)
+                {
+                    text.material = None;
                 }
                 if let Shape::Wall(wall) = &mut i.shape {
                     if gone(&wall.attached) {

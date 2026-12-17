@@ -127,6 +127,9 @@ pub struct ModelText {
     pub depth: f64,
     pub align: TextAlign,
     pub finish: TextFinish,
+    /// One of the project's materials, which it then looks like instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material: Option<ElementId>,
 }
 
 /// What all lettering of a type has in common.
@@ -171,6 +174,7 @@ impl ModelText {
             depth: 20.0,
             align: TextAlign::default(),
             finish: TextFinish::default(),
+            material: None,
         }
     }
 
@@ -532,7 +536,12 @@ impl Document {
             depth: text.depth,
         };
         let letters = text.outlines(style);
-        let color = text.finish.color();
+        let coat = text
+            .material
+            .and_then(|m| self.material(m).ok())
+            .map(|m| m.coat);
+        let color = coat.map_or(text.finish.color(), |c| c.color);
+        let texture = coat.map_or(text.finish.texture(), |c| c.texture);
         let solids = letters.iter().flat_map(|l| slices(l));
         Ok(ComponentShape {
             id,
@@ -540,7 +549,7 @@ impl Document {
             position: lie.origin.0,
             prisms: solids
                 .map(|s| Prism {
-                    texture: text.finish.texture(),
+                    texture,
                     ..lie.solid(&s, color)
                 })
                 .collect(),
@@ -617,6 +626,7 @@ impl Document {
                 B::TextDepth => Value::Length(text.depth),
                 B::TextAlign => Value::Choice(text.align.name().into()),
                 B::TextFinish => Value::Choice(text.finish.name().into()),
+                B::TextMaterial => Value::Material(text.material),
                 B::Rotation => Value::Angle(text.rotation),
                 _ => return None,
             });
@@ -677,6 +687,12 @@ impl Transaction<'_> {
                 (B::TextFinish, Value::Choice(v)) => {
                     let found = TextFinish::ALL.into_iter().find(|a| a.name() == v);
                     text.finish = found.ok_or_else(|| unknown(v))?;
+                }
+                (B::TextMaterial, Value::Material(m)) => {
+                    if let Some(m) = m {
+                        self.material(*m)?;
+                    }
+                    text.material = *m;
                 }
                 _ => return Ok(false),
             }

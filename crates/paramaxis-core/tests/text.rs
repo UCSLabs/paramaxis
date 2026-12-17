@@ -205,3 +205,28 @@ fn text_goes_with_its_plane() {
     s.doc.transact("Gone", |t| t.delete(other)).unwrap();
     assert_eq!(s.doc.model_texts().count(), 0);
 }
+
+#[test]
+fn text_can_be_of_a_material() {
+    let mut s = setting();
+    let text = ModelText::new(WorkPlane::Level(s.level), p(0.0, 0.0), "A");
+    let id = add(&mut s, text);
+    let usual = shape(&s.doc, id).prisms[0].color;
+    let brick = s
+        .doc
+        .transact("Brick", |t| t.add_material("Red brick"))
+        .unwrap();
+    let coat = s.doc.material(brick).unwrap().coat;
+    s.doc
+        .transact("Of", |t| {
+            t.set_parameter(id, BuiltIn::TextMaterial, Value::Material(Some(brick)))
+        })
+        .unwrap();
+    let made = shape(&s.doc, id).prisms[0].clone();
+    assert_eq!((made.color, made.texture), (coat.color, coat.texture));
+    assert_ne!(made.color, usual);
+    // Without the material, it has its finish again.
+    s.doc.transact("Gone", |t| t.delete(brick)).unwrap();
+    assert_eq!(s.doc.model_text(id).unwrap().material, None);
+    assert_eq!(shape(&s.doc, id).prisms[0].color, usual);
+}

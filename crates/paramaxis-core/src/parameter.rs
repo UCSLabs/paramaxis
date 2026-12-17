@@ -307,7 +307,7 @@ built_ins! {
     TextDepth, "Depth", Length, Dimensions, Instance;
     TextAlign, "Horizontal Align", Choice, Graphics, Instance;
     TextWidth, "Wrap Width", Length, Dimensions, Instance;
-    TextFinish, "Material", Choice, Graphics, Instance;
+    TextFinish, "Finish", Choice, Graphics, Instance;
     TextHeight, "Height", Length, Dimensions, Type;
     TickMark, "Tick Mark", Choice, Graphics, Type;
     LengthUnits, "Units", Choice, Dimensions, Type;
@@ -357,6 +357,7 @@ built_ins! {
     PostSpacing, "Maximum Post Spacing", Length, Construction, Type;
     PostWidth, "Post Width", Length, Construction, Type;
     LowerRails, "Rails Under the Handrail", Integer, Construction, Type;
+    TextMaterial, "Material", Material, Graphics, Instance;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
