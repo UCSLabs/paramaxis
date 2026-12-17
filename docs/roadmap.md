@@ -335,6 +335,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 324. Spot slopes read stairs
 325. Balusters on railings, spaced by their type
 326. The key to a plan's colours goes in any corner
+327. Stairs that cut the floors they go up through
 
 Cloud features are excluded, as in the spec (21).
 
@@ -511,8 +512,8 @@ engineer to look at the results of the structural and energy checks.
   sketched, but its risers are always straight, square to it and evenly spaced, and it is as wide as the stair where steps go round. Posts of rails start at the line of the nosings, so some stand a little over the tread. Winders are always three steps at turns of about a right angle and six where a stair turns right back, and narrow to a point at
   the inner side. Building rules usually want some width there, and nothing checks for it.
   A landing that was sketched stays as it is when the width of the stair changes, and goes when the stair is drawn again. There are none at the very top, and none of them can be where steps go round.
-  Strings and beams are the same all the way up a stair, and none is changed or left out by itself. Round winders there is always a string on the outside, even on a stair on beams. Ramps are always solid. Stairs do not cut the
-  floor above; use a shaft. Drawing one again starts from its first run. A stair that goes on up has the same steps in every storey, taller where the storey is, stops at every level on the way, and gives its risers for the first storey only.
+  Strings and beams are the same all the way up a stair, and none is changed or left out by itself. Round winders there is always a string on the outside, even on a stair on beams. Ramps are always solid. Stairs cut the floors,
+  ceilings and roofs they go up through only when Cuts Floors Above is ticked, and then as large as they are seen from above, with no room round them for headroom. Drawing one again starts from its first run. A stair that goes on up has the same steps in every storey, taller where the storey is, stops at every level on the way, and gives its risers for the first storey only.
   Railings on their own are level, or go along one thing: a path that goes on from a stair to a floor takes two. Corners of rails are always mitred, with no other way to join them, and on a spiral of more than one turn they are right for the first turn only. Openings in a floor make no difference to them. Grids of curtain walls are changed by hand in elevations and sections
   only, not in 3D, and not on curved ones. Once changed they no longer follow the sizes of their type. Mullions are all of
   one size, and those round the edge cannot be taken off. Panels are glass, solid, empty or like a wall type, but
@@ -555,7 +556,7 @@ engineer to look at the results of the structural and energy checks.
   floors and the like, which have their own. On screen a line is as thick however far in or out a view is zoomed. Half of a thick one can be hidden where a
   face in front of it meets it.
 - Legends show types in plan, from the front or from the side, as they usually are: not sloping,
-  nor with what belongs to one that is built. Drafting views have no callouts.
+  nor with what belongs to one that is built. Drafting views have callouts that refer to other views, but none that make a view of part of them.
 - Only plans can have parts that share their writing, and those are cropped one at a time.
   Crops and callouts have straight sides only, and 3D views only upright
   rectangles. A mark that made a view cannot

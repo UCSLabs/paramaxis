@@ -10905,6 +10905,37 @@ mod tests {
         let edge = Point::new((from.x + to.x) / 2.0, from.y);
         twice(&mut ui, edge);
         assert_eq!(ui.0.active_view(), Some(panel), "{}", ui.0.status());
+
+        // And drafting views, to another detail.
+        let mut other = None;
+        ui.0.change("Detail", |t| {
+            other = Some(t.create_drafting_view(Some("Sill"), 5)?);
+            Ok(())
+        });
+        let other = Placed::Section(other.unwrap());
+        ui.0.open_view(panel);
+        ui.move_to(PLAN);
+        ui.0.run(Command::Draft(DraftKind::Reference));
+        ui.choose("Callout");
+        let _ = ui.0.update(Message::ReferNext(other));
+        let source = Source::Section(id);
+        let middle = |ui: &Ui, x: f64, y: f64| {
+            let view = &ui.0.elevations[&source];
+            let size = view.seen.get();
+            let at = paramaxis_core::Point2::new(x, y);
+            in_pane(view.transform(size).to_screen(at, size), size)
+        };
+        let (from, to) = (middle(&ui, 0.0, 0.0), middle(&ui, 300.0, 200.0));
+        ui.click(from);
+        ui.click(to);
+        let drawn = ui.0.doc.drawn_on(paramaxis_core::Side::Section(id), 10.0);
+        assert_eq!(drawn.len(), 1, "{}", ui.0.status());
+        let made = ui.0.doc.draft(drawn[0].0).cloned();
+        assert!(
+            matches!(made, Some(Draft::Reference { to: Some(to), mark: Some(m), .. })
+                if to == other && m.shape == MarkShape::Callout),
+            "{made:?}"
+        );
     }
 
     #[test]

@@ -1385,3 +1385,40 @@ fn stairs_have_rails_of_a_type() {
     );
     assert_eq!(h.parts(stair).len(), usual);
 }
+
+#[test]
+fn stairs_can_cut_the_floors_they_go_up_through() {
+    let mut h = Tower::new();
+    let (l1, l2) = (h.p.l1, h.p.l2);
+    let kind = h.p.doc.types_in(Category::Floors)[0];
+    let square = |z| {
+        let corners = [(-2e3, -2e3), (8e3, -2e3), (8e3, 8e3), (-2e3, 8e3)];
+        let outline = Boundary {
+            loops: vec![corners.map(|(x, y)| Point2::new(x, y)).to_vec()],
+            slopes: vec![],
+            bulges: vec![],
+            profile: None,
+        };
+        move |t: &mut Transaction<'_>| t.create_slab(kind, z, 0.0, outline)
+    };
+    let below = h.edit(square(l1));
+    let above = h.edit(square(l2));
+    let stair = h.stair(Category::Stairs, &[line(0.0, 0.0, 0.0, 5000.0)]);
+    let area = |h: &Tower, id| h.model.slabs()[&id].area();
+    let whole = area(&h, above);
+    assert_eq!(h.p.value(stair, BuiltIn::CutsFloors), Value::YesNo(false));
+    h.edit(|t| t.set_parameter(stair, BuiltIn::CutsFloors, Value::YesNo(true)));
+    // As large as the stair seen from above, in the floor above only.
+    let hole = whole - area(&h, above);
+    assert!((hole - 1000.0 * 5000.0).abs() < 0.05 * 5e6, "{hole}");
+    assert_eq!(area(&h, below), whole);
+    assert_eq!(h.model.slabs(), BuildingModel::new(&h.p.doc).slabs());
+    // It follows the stair, and goes with it.
+    let wider = Value::Length(1500.0);
+    h.edit(|t| t.set_parameter(stair, BuiltIn::RunWidth, wider));
+    assert!(whole - area(&h, above) > hole * 1.3);
+    assert_eq!(h.model.slabs(), BuildingModel::new(&h.p.doc).slabs());
+    h.edit(|t| t.delete(stair));
+    assert_eq!(area(&h, above), whole);
+    assert!(h.model.shafts().is_empty());
+}

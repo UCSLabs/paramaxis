@@ -788,13 +788,18 @@ const DEPTH: f64 = 600.0;
 pub const CEILING_CUT: f64 = 2300.0;
 
 /// Shafts that pass a range of heights, crossed through if they have four sides.
-fn shafts_between(
-    shafts: &BTreeMap<ElementId, ShaftShape>,
+/// Shafts that reach between two heights. The holes that stairs make are left
+/// out, as the stair shows there itself.
+fn shafts_between<'a>(
+    doc: &'a Document,
+    shafts: &'a BTreeMap<ElementId, ShaftShape>,
     low: f64,
     high: f64,
-) -> impl Iterator<Item = PlanSlab> {
+) -> impl Iterator<Item = PlanSlab> + use<'a> {
+    let is_shaft = |s: &&ShaftShape| doc.category(s.id) == Ok(Category::Shafts);
     let shown = shafts
         .values()
+        .filter(is_shaft)
         .filter(move |s| s.through.is_none() && s.bottom <= high && s.top >= low);
     shown.map(plan_shaft)
 }
@@ -847,7 +852,7 @@ pub fn ceilings_on(
     Ok(ceilings
         .into_iter()
         .chain(openings)
-        .chain(shafts_between(model.shafts(), cut, cut))
+        .chain(shafts_between(doc, model.shafts(), cut, cut))
         .collect())
 }
 
@@ -875,7 +880,7 @@ pub fn slabs_on(
         .slabs()
         .values()
         .filter(|s| s.bottom <= bottom + cut_height && s.top >= bottom - DEPTH);
-    let shafts = shafts_between(model.shafts(), bottom, bottom + cut_height);
+    let shafts = shafts_between(doc, model.shafts(), bottom, bottom + cut_height);
     let shown: Vec<_> = shown.map(plan_slab).collect();
     let openings = openings_in(model, &shown);
     Ok(shown.into_iter().chain(openings).chain(shafts).collect())

@@ -1821,6 +1821,7 @@ impl<'a> Transaction<'a> {
             }
             (B::SquareToSlope, Value::YesNo(on)) => self.set_square(target, on),
             (B::HasWinders, Value::YesNo(on)) => self.update_stair(target, |s| s.winders = on),
+            (B::CutsFloors, Value::YesNo(on)) => self.update_stair(target, |s| s.cuts = on),
             (B::RailHeight, Value::Length(v)) => {
                 check_size(v, "rail height")?;
                 self.railing(target)?;

@@ -2079,6 +2079,8 @@ impl BuildingModel {
         };
         let is_shaft =
             |id: &ElementId| self.shafts.contains_key(id) || doc.shaft(*id).is_ok() || is_in(id);
+        // Stairs can cut what they go up through.
+        let is_shaft = |id: &ElementId| is_shaft(id) || doc.stair(*id).is_ok();
         let holed = contained.is_none_or(|ids| ids.iter().any(is_shaft));
         if holed {
             let shafts = doc.shafts().filter(|s| era.includes(doc, s.id));

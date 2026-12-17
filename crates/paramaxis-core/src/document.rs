@@ -1223,7 +1223,11 @@ impl Document {
         let shafts = self
             .instances()
             .filter(|(_, i)| matches!(i.shape, Shape::Shaft(_)));
-        shafts.filter_map(|(id, _)| self.shaft_shape(id).ok())
+        let shafts = shafts.filter_map(|(id, _)| self.shaft_shape(id).ok());
+        let stairs = self
+            .instances()
+            .filter(|(_, i)| matches!(i.shape, Shape::Stair(_)));
+        shafts.chain(stairs.filter_map(|(id, _)| self.stair_well(id)))
     }
 
     /// Every plan, from the lowest level up.
@@ -1980,6 +1984,7 @@ impl Document {
                 RiserHeight,
                 HasRailings,
                 StairRailing,
+                CutsFloors,
                 HasWinders,
                 Mark,
                 Comments,
@@ -1995,6 +2000,7 @@ impl Document {
                 RunWidth,
                 HasRailings,
                 StairRailing,
+                CutsFloors,
                 Mark,
                 Comments,
                 PhaseCreated,
@@ -2774,6 +2780,7 @@ impl Document {
             B::RunWidth => Value::Length(self.stair(target)?.width),
             B::HasRailings => Value::YesNo(self.stair(target)?.railings),
             B::StairRailing => Value::Element(self.stair(target)?.railing_type),
+            B::CutsFloors => Value::YesNo(self.stair(target)?.cuts),
             B::SquareToSlope => {
                 let through = self.shaft(target)?.through;
                 Value::YesNo(through.is_some_and(|t| t.is_square))

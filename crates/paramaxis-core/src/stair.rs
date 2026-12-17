@@ -100,6 +100,10 @@ pub(crate) struct Stair {
     /// The type of those rails, if not the usual ones.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub railing_type: Option<ElementId>,
+    /// Whether it cuts the floors, ceilings and roofs it goes up through,
+    /// as a shaft round it would.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cuts: bool,
     /// For a spiral, how far round it goes in radians, anticlockwise if
     /// positive. Its one run is then from the foot to the centre.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -703,6 +707,37 @@ impl Document {
         })
     }
 
+    /// The hole that a stair makes in what it goes up through, from just under
+    /// the top of its first storey to just over the top of its last, if it
+    /// makes one. It is as large as the stair seen from above.
+    pub(crate) fn stair_well(&self, id: ElementId) -> Option<crate::ShaftShape> {
+        if !self.stair(id).ok()?.cuts {
+            return None;
+        }
+        let flights = self.flights(id).ok()?;
+        let (base, height) = *flights.first()?;
+        let (last, up) = *flights.last()?;
+        let outlines: Vec<_> = self
+            .stair_shape(id)?
+            .prisms
+            .into_iter()
+            .map(|p| p.outline)
+            .collect();
+        let loops = crate::cut::union(&outlines);
+        // Just the outsides, as what is under a landing is in the well too.
+        let loops = loops
+            .into_iter()
+            .filter(|l| crate::slab::signed_area(l) > 0.0)
+            .collect();
+        Some(crate::ShaftShape {
+            id,
+            loops,
+            bottom: base + height - 10.0,
+            top: last + up + 10.0,
+            through: None,
+        })
+    }
+
     /// The base of each storey that a stair climbs, and how high that is.
     pub(crate) fn flights(&self, id: ElementId) -> Result<Vec<(f64, f64)>> {
         let mut flights = vec![(self.elevation(id)?, self.top_of(id)?.1)];
@@ -859,6 +894,7 @@ impl Transaction<'_> {
             runs,
             railings: true,
             railing_type: None,
+            cuts: false,
             sweep: None,
             winders: false,
             on_to: None,

@@ -222,6 +222,7 @@ built_ins! {
     RunWidth, "Run Width", Length, Dimensions, Instance;
     HasRailings, "Railings", YesNo, Construction, Instance;
     StairRailing, "Railing Type", Element, Construction, Instance;
+    CutsFloors, "Cuts Floors Above", YesNo, Construction, Instance;
     SquareToSlope, "Cut Square To Slope", YesNo, Construction, Instance;
     HasWinders, "Winders at Turns", YesNo, Construction, Instance;
     RiserCount, "Number of Risers", Integer, Dimensions, Instance;
