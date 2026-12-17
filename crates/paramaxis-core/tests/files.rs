@@ -1206,6 +1206,7 @@ fn everything() -> (Project, ElementId) {
             })?;
             let areas = t.create_area_plan(l1, of, &[])?;
             t.set_view_scheme(areas, Some(scheme))?;
+            t.set_key_corner(areas, KeyCorner::UpperRight)?;
             let arc = Line2::arc(corner(0.0, 9000.0), corner(3000.0, 9000.0), 0.25);
             let up = WallExtent::Up(2500.0);
             t.create_wall(&WallPlacement::new(t.default_wall_type(), l1, arc, up))?;
@@ -3008,12 +3009,19 @@ fn files_saved_by_format_192_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_193_still_open() {
+    let doc = Document::from_file(include_str!("data/format-193.paramaxis")).unwrap();
+    assert!(doc.levels().len() >= 2);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_193_still_open() {
-    assert_eq!(FORMAT_VERSION, 193);
-    let text = include_str!("data/format-193.paramaxis");
+fn files_saved_by_format_194_still_open() {
+    assert_eq!(FORMAT_VERSION, 194);
+    let text = include_str!("data/format-194.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

@@ -367,6 +367,17 @@ fn colour_schemes_have_ranges() {
             ("18.24 m² or more", &vec![b])
         ]
     );
+    // Its key goes in a corner of the plan, the lower left being usual.
+    assert_eq!(key.corner, KeyCorner::LowerLeft);
+    h.edit(|t| t.set_key_corner(view, KeyCorner::UpperLeft));
+    let key = h.p.doc.color_key(view, h.model.rooms().values(), &h.model);
+    assert_eq!(key.corner, KeyCorner::UpperLeft);
+    let level = h.p.doc.view_kind(view).unwrap().level();
+    let ceiling = h.p.doc.view_of(ViewKind::CeilingPlan { level }).unwrap();
+    let refused =
+        h.p.doc
+            .transact("Key", |t| t.set_key_corner(ceiling, KeyCorner::UpperLeft));
+    assert!(refused.is_err(), "ceiling plans are not coloured");
     h.edit(|t| t.delete(id));
     assert_eq!(h.p.doc.view_scheme(view), None);
 }

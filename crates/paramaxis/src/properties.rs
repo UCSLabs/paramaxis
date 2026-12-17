@@ -80,6 +80,7 @@ pub enum Message {
     ViewColor(ElementId, Option<ParameterId>),
     /// Colours a plan by a colour scheme.
     ViewScheme(ElementId, ElementId),
+    KeyCorner(ElementId, paramaxis_core::KeyCorner),
     /// Opens those to change them.
     ColorSchemes,
     /// Sets how many times smaller than life a view prints.
@@ -880,6 +881,9 @@ fn view_palette<'a>(
     let current = (doc.view_color(view), doc.view_scheme(view));
     let mut found = choices.iter().filter(|c| (c.0, c.1) == current);
     let current = found.next().cloned();
+    let is_coloured = current
+        .as_ref()
+        .is_some_and(|c| c.0.is_some() || c.1.is_some());
     let list = pick_list(choices, current, move |c| match c.1 {
         Some(scheme) => Message::ViewScheme(view, scheme),
         None => Message::ViewColor(view, c.0),
@@ -888,7 +892,21 @@ fn view_palette<'a>(
     .padding([2, 6])
     .width(Fill);
     let schemes = small_button("Colour schemes…", Message::ColorSchemes);
-    palette(rows.push(field(label, list.into())).push(schemes))
+    let rows = rows.push(field(label, list.into()));
+    let rows = match is_coloured {
+        true => {
+            let corners = paramaxis_core::KeyCorner::ALL;
+            let corner = pick_list(corners, Some(doc.key_corner(view)), move |c| {
+                Message::KeyCorner(view, c)
+            })
+            .text_size(TEXT_SIZE)
+            .padding([2, 6])
+            .width(Fill);
+            rows.push(field("Key in", corner.into()))
+        }
+        false => rows,
+    };
+    palette(rows.push(schemes))
 }
 
 /// The palette while editing a type. Changes reach everything of that type.

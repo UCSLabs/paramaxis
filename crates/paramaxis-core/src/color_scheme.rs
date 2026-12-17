@@ -63,6 +63,53 @@ pub struct ColorFill {
 pub struct ColorKey {
     pub title: String,
     pub fills: Vec<ColorFill>,
+    pub corner: KeyCorner,
+}
+
+/// The corner of a plan that the key to its colours is in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum KeyCorner {
+    #[default]
+    LowerLeft,
+    LowerRight,
+    UpperLeft,
+    UpperRight,
+}
+
+impl KeyCorner {
+    pub const ALL: [Self; 4] = [
+        Self::LowerLeft,
+        Self::LowerRight,
+        Self::UpperLeft,
+        Self::UpperRight,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::LowerLeft => "Lower left",
+            Self::LowerRight => "Lower right",
+            Self::UpperLeft => "Upper left",
+            Self::UpperRight => "Upper right",
+        }
+    }
+
+    pub(crate) fn is_usual(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn is_right(self) -> bool {
+        matches!(self, Self::LowerRight | Self::UpperRight)
+    }
+
+    pub fn is_upper(self) -> bool {
+        matches!(self, Self::UpperLeft | Self::UpperRight)
+    }
+}
+
+impl std::fmt::Display for KeyCorner {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.name())
+    }
 }
 
 /// How many ranges a scheme starts with, or just about.
@@ -179,6 +226,11 @@ impl Document {
         }
     }
 
+    /// Which corner of a plan the key to its colours is in.
+    pub fn key_corner(&self, view: ElementId) -> KeyCorner {
+        self.view(view).map(|v| v.key_corner).unwrap_or_default()
+    }
+
     /// The colour scheme that a view has, if it has one.
     pub fn view_scheme(&self, view: ElementId) -> Option<ElementId> {
         self.view(view).ok()?.color_scheme
@@ -279,6 +331,7 @@ impl Document {
             return ColorKey {
                 title: String::new(),
                 fills: fills.collect(),
+                corner: self.key_corner(view),
             };
         };
         let mut listed: Vec<Vec<ElementId>> = vec![vec![]; scheme.rows.len()];
@@ -314,6 +367,7 @@ impl Document {
         ColorKey {
             title: scheme.title.clone(),
             fills: listed.chain(others).collect(),
+            corner: self.key_corner(view),
         }
     }
 
@@ -483,6 +537,15 @@ impl Transaction<'_> {
             return Err(Error::InvalidValue(why));
         }
         self.check_color_scheme(scheme)
+    }
+
+    /// Puts the key to the colours of a plan in a corner of it.
+    pub fn set_key_corner(&mut self, view: ElementId, corner: KeyCorner) -> Result<()> {
+        if self.view_kind(view)?.is_ceiling() {
+            let why = "ceiling plans are not coloured, so have no key";
+            return Err(Error::InvalidValue(why.into()));
+        }
+        self.update_view(view, |v| v.key_corner = corner)
     }
 
     /// Colours a plan by a scheme, instead of by anything else.

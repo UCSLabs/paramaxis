@@ -334,6 +334,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 323. Rows of detail items spaced as typed in Properties
 324. Spot slopes read stairs
 325. Balusters on railings, spaced by their type
+326. The key to a plan's colours goes in any corner
 
 Cloud features are excluded, as in the spec (21).
 
@@ -590,7 +591,7 @@ engineer to look at the results of the structural and energy checks.
 - Area boundaries and room lines follow the walls that they run along or end on when they are
   drawn or moved, so those from files saved before that was so follow none until they are moved. They cannot be told not to, other than by a pin, nor go from one side of a wall to another by what the areas are for. Colour
   schemes are for rooms and areas only: ducts and pipes have the colours of their systems. Rooms in
-  linked files are not coloured, and the key to a plan is always at its lower left.
+  linked files are not coloured, and the key to a plan goes in one of its corners, outside what is drawn, and is not dragged.
 - What is drawn along a picked line does not follow it when it moves. On elevations and sections, Tab takes a run only
   of what is drawn there or cut, and not of edges seen beyond; on sheets, only of what is drawn on the sheet itself. Corners rounded as they are drawn
   are only those between two straight lines. Ellipses and splines are made of arcs that run into each other, which is how

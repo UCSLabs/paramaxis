@@ -6186,6 +6186,9 @@ impl App {
             M::ViewScheme(view, scheme) => {
                 self.change("Colour Fill", |t| t.set_view_scheme(view, Some(scheme)));
             }
+            M::KeyCorner(view, corner) => {
+                self.change("Key Corner", |t| t.set_key_corner(view, corner));
+            }
             M::ColorSchemes => {
                 self.run(Command::Review(review::Page::ColorSchemes));
             }
@@ -17176,6 +17179,41 @@ mod tests {
         };
         assert!(says("What for") && says("Room"));
         assert!(drawn.items.iter().any(|i| matches!(i, Item::Hatch { .. })));
+        // The key goes in another corner, beyond the drawing.
+        let title = |drawn: &crate::drawing::Drawing| {
+            let mut all = drawn.items.iter();
+            all.find_map(|i| match i {
+                Item::Text { text, at, .. } if text == "What for" => Some(*at),
+                _ => None,
+            })
+            .unwrap()
+        };
+        let room = drawn.items.iter().find_map(|i| match i {
+            Item::Fill { loops, .. } => Some(loops[0].clone()),
+            _ => None,
+        });
+        let room = room.unwrap();
+        let ys = room.iter().map(|q| q.y);
+        let (low, high) = (
+            ys.clone().fold(f64::MAX, f64::min),
+            ys.fold(f64::MIN, f64::max),
+        );
+        let was = title(&drawn);
+        assert!(was.y < low, "under the room");
+        ui.0.select(None);
+        ui.centre_of("Key in");
+        let corner = paramaxis_core::KeyCorner::UpperRight;
+        let _ =
+            ui.0.update(Message::Properties(properties::Message::KeyCorner(
+                view, corner,
+            )));
+        assert_eq!(ui.0.doc.key_corner(view), corner);
+        let drawn = ui.0.plans[&view].drawing();
+        let now = title(&drawn);
+        assert!(
+            now.y > high && now.x > was.x,
+            "{now:?} over the room, to the right"
+        );
 
         // By size, in ranges, with one added and one taken away.
         send(&mut ui, M::By(BuiltIn::Area.into()));

@@ -325,6 +325,9 @@ pub(crate) struct View {
     /// The colour scheme they have instead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color_scheme: Option<ElementId>,
+    /// Which corner the key to its colours is in.
+    #[serde(default, skip_serializing_if = "crate::KeyCorner::is_usual")]
+    pub key_corner: crate::KeyCorner,
     /// Where its settings come from, if not its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub template: Option<ElementId>,
@@ -381,6 +384,7 @@ impl View {
             kind,
             color_by: None,
             color_scheme: None,
+            key_corner: crate::KeyCorner::default(),
             template: None,
             hidden_elements: BTreeSet::new(),
             element_graphics: BTreeMap::new(),

@@ -1452,10 +1452,30 @@ impl Plan {
             d = d.within(&path(shape));
         }
         d.layer = "Legend";
-        if let Some((low, _)) = d.bounds().filter(|_| !self.key.fills.is_empty()) {
-            let mut top = low.y - 8.0;
-            if !self.key.title.is_empty() {
-                d.text(p(low.x, top), TEXT * 1.2, &self.key.title, INK, Align::Left);
+        if let Some((low, high)) = d.bounds().filter(|_| !self.key.fills.is_empty()) {
+            let key = &self.key;
+            let titled = !key.title.is_empty();
+            // How wide and tall it is, on paper.
+            let says = key
+                .fills
+                .iter()
+                .map(|f| crate::drawing::width_of(&f.says, TEXT) + 8.0);
+            let title = titled.then(|| crate::drawing::width_of(&key.title, TEXT * 1.2));
+            let wide = says.chain(title).fold(0.0, f64::max);
+            let tall = (key.fills.len() as f64 - 1.0) * 5.0 + if titled { 6.0 } else { 0.0 };
+            let x = if key.corner.is_right() {
+                high.x - wide
+            } else {
+                low.x
+            };
+            // Beyond the drawing, so as not to cover it.
+            let mut top = match key.corner.is_upper() {
+                true => high.y + 8.0 + tall,
+                false => low.y - 8.0,
+            };
+            let low = p(x, low.y);
+            if titled {
+                d.text(p(low.x, top), TEXT * 1.2, &key.title, INK, Align::Left);
                 top -= 6.0;
             }
             for (i, fill) in self.key.fills.iter().enumerate() {
@@ -3959,7 +3979,22 @@ fn draw_key(frame: &mut Frame, plan: &Plan) {
     const ROW: f32 = 18.0;
     /// How large a millimetre on paper is in it.
     const PAPER: f64 = 3.7;
-    let (bottom, fills) = (frame.height() - 12.0, &plan.key.fills);
+    let fills = &plan.key.fills;
+    let titled = !fills.is_empty() && !plan.key.title.is_empty();
+    let rows = fills.len() as f32 * ROW;
+    let bottom = match plan.key.corner.is_upper() {
+        true => 12.0 + rows + if titled { 18.0 } else { 0.0 },
+        false => frame.height() - 12.0,
+    };
+    // As wide as its widest line, as they are written.
+    let wide = |line: &str, size: f32| crate::drawing::width_of(line, f64::from(size)) as f32;
+    let says = fills.iter().map(|f| 30.0 + wide(&f.says, 12.0));
+    let title = titled.then(|| wide(&plan.key.title, 13.0));
+    let width = says.chain(title).fold(0.0, f32::max);
+    let left = match plan.key.corner.is_right() {
+        true => frame.width() - 12.0 - width,
+        false => 12.0,
+    };
     let write = |frame: &mut Frame, content: &str, x: f32, y: f32, size: f32| {
         frame.fill_text(Text {
             content: content.into(),
@@ -3971,9 +4006,9 @@ fn draw_key(frame: &mut Frame, plan: &Plan) {
             ..Text::default()
         });
     };
-    let top = bottom - fills.len() as f32 * ROW;
-    if !fills.is_empty() && !plan.key.title.is_empty() {
-        write(frame, &plan.key.title, 12.0, top - 9.0, 13.0);
+    let top = bottom - rows;
+    if titled {
+        write(frame, &plan.key.title, left, top - 9.0, 13.0);
     }
     let sizes = Sizes {
         paper: PAPER,
@@ -3982,12 +4017,12 @@ fn draw_key(frame: &mut Frame, plan: &Plan) {
     for (i, fill) in fills.iter().enumerate() {
         let y = top + i as f32 * ROW;
         let (w, h) = (22.0, 13.0);
-        let swatch = Path::rectangle(Point::new(12.0, y), Size::new(w, h));
+        let swatch = Path::rectangle(Point::new(left, y), Size::new(w, h));
         frame.fill(&swatch, tone(rgb(fill.color)));
         if plan.patterns.closest(fill.hatch, sizes) >= 2.5 {
             let (w, h) = (f64::from(w), f64::from(h));
             let outline = [p(0.0, 0.0), p(w, 0.0), p(w, h), p(0.0, h)];
-            let at = |q: Point2| Point::new(12.0 + q.x as f32, y + (h - q.y) as f32);
+            let at = |q: Point2| Point::new(left + q.x as f32, y + (h - q.y) as f32);
             let path = Path::new(|path| {
                 for [a, b] in plan.patterns.lines(fill.hatch, &[&outline], sizes) {
                     path.move_to(at(a));
@@ -3997,7 +4032,7 @@ fn draw_key(frame: &mut Frame, plan: &Plan) {
             frame.stroke(&path, stroke(HATCH, 0.5));
         }
         frame.stroke(&swatch, stroke(FAINT, 0.8));
-        write(frame, &fill.says, 42.0, y + 6.5, 12.0);
+        write(frame, &fill.says, left + 30.0, y + 6.5, 12.0);
     }
 }
 
