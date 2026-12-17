@@ -643,6 +643,18 @@ fn types_of_dimension_say_how_they_look() {
     h.edit(|t| t.set_parameter(metres, BuiltIn::AlternateBelow, Value::YesNo(true)));
     let (over, under) = apart(&h);
     assert_eq!(format!("{over} {}", under.unwrap()), says(&h, plain));
+    // So is a length between two places, as far under its line as it is over.
+    assert_eq!(says(&h, free), "1.50 m");
+    let Some(Annotation::Drawn(_, drawn)) = h.annotation(free) else {
+        panic!("it is drawn");
+    };
+    let label = drawn.label.unwrap().0;
+    let [under] = &drawn.words[..] else {
+        panic!("{:?}", drawn.words);
+    };
+    assert_eq!(under.says, "[4' - 11 1/16\"]");
+    assert!((label.y - 900.0 + (under.at.y - 900.0)).abs() < 1e-6);
+    assert!(under.at.y < 900.0 && (under.at.x - label.x).abs() < 1e-6);
     assert_eq!(
         h.p.value(metres, BuiltIn::AlternateBelow),
         Value::YesNo(true)

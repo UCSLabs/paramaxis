@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::document::wrong_kind;
+use crate::drafting::away;
 use crate::model::{Record, Shape};
 use crate::transaction::{Transaction, check_size};
 use crate::{
@@ -284,7 +285,28 @@ impl Document {
 
     /// Has something drawn say how long it is in the way of its type.
     pub(crate) fn styled(&self, draft: &Draft, type_id: ElementId, drawn: Drawn) -> Drawn {
-        self.styled_as(self.length_said(draft), type_id, drawn)
+        let mut drawn = self.styled_as(self.length_said(draft), type_id, drawn);
+        let (Draft::Length { from, to, .. }, Ok(style)) = (draft, self.dimension_style(type_id))
+        else {
+            return drawn;
+        };
+        // Second units under the line, as far from it as the first are over.
+        let (over, Some(under)) = style.says_apart(away(*from, *to)) else {
+            return drawn;
+        };
+        let line = drawn.lines.get(2).map(|(points, _)| points.clone());
+        let (Some(line), Some((at, label))) = (line, &mut drawn.label) else {
+            return drawn;
+        };
+        let middle = Point2::new((line[0].x + line[1].x) / 2.0, (line[0].y + line[1].y) / 2.0);
+        *label = over;
+        drawn.words.push(crate::Words {
+            at: Point2::new(2.0 * middle.x - at.x, 2.0 * middle.y - at.y),
+            height: style.height,
+            angle: 0.0,
+            says: under,
+        });
+        drawn
     }
 
     /// The same with how long it says that it is, if it does, and what that has
