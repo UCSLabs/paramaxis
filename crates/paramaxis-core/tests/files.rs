@@ -998,6 +998,15 @@ fn everything() -> (Project, ElementId) {
             let strip = t.create_slab(of(t, Category::Floors, 0), l1, 5000.0, vec![strip])?;
             t.follow_walls(strip, &[(near, wall)])?;
             assert_eq!(t.slab_walls(strip)?[0][0], Some(wall));
+            let hole = vec![
+                near.start,
+                near.end,
+                near.offset_left(500.0).end,
+                near.offset_left(500.0).start,
+            ];
+            let up = TopConstraint::Unconnected { height: 2000.0 };
+            let hole = t.create_shaft(l1, 5000.0, up, vec![hole])?;
+            t.follow_walls(hole, &[(near, wall)])?;
             let framing = of(t, Category::StructuralFraming, 0);
             let bay = [(0.0, 0.0), (4000.0, 0.0), (4000.0, 3000.0), (0.0, 3000.0)];
             for i in 0..4 {
@@ -2926,12 +2935,19 @@ fn files_saved_by_format_183_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_184_still_open() {
+    let doc = Document::from_file(include_str!("data/format-184.paramaxis")).unwrap();
+    assert!(doc.levels().len() >= 2);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_184_still_open() {
-    assert_eq!(FORMAT_VERSION, 184);
-    let text = include_str!("data/format-184.paramaxis");
+fn files_saved_by_format_185_still_open() {
+    assert_eq!(FORMAT_VERSION, 185);
+    let text = include_str!("data/format-185.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

@@ -1348,16 +1348,21 @@ impl Sketch {
             })?;
             return Ok(id);
         }
+        let picked = self.lines.iter().filter_map(|l| Some((l.line, l.wall?)));
+        let picked: Vec<_> = picked.collect();
         if self.category == Category::Shafts {
             let top = self.settings.top();
             let Some(id) = self.editing else {
                 return doc.transact("Shaft Opening", |t| {
-                    t.create_shaft(level, offset, top, boundary)
+                    let id = t.create_shaft(level, offset, top, boundary)?;
+                    t.follow_walls(id, &picked)?;
+                    Ok(id)
                 });
             };
             let old = doc.wall_top(id)?;
             doc.transact("Edit Boundary", |t| {
                 t.set_shaft_boundary(id, boundary)?;
+                t.follow_walls(id, &picked)?;
                 t.set_parameter(id, BuiltIn::BaseOffset, Value::Length(offset))?;
                 // Keeps any offset from a level that has not changed.
                 let level = |top| match top {
@@ -1371,8 +1376,6 @@ impl Sketch {
             })?;
             return Ok(id);
         }
-        let picked = self.lines.iter().filter_map(|l| Some((l.line, l.wall?)));
-        let picked: Vec<_> = picked.collect();
         if let Some(id) = self.editing {
             doc.transact("Edit Boundary", |t| {
                 t.set_slab_boundary(id, boundary)?;

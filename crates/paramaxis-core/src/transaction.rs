@@ -556,6 +556,7 @@ impl<'a> Transaction<'a> {
             bulges: boundary.bulges,
             through: None,
             dormer: None,
+            walls: vec![],
         });
         self.add_to(Category::Shafts, shape)
     }
@@ -579,6 +580,7 @@ impl<'a> Transaction<'a> {
             bulges: boundary.bulges,
             through: Some(through),
             dormer: None,
+            walls: vec![],
         });
         self.add_to(Category::Shafts, shape)
     }
@@ -618,10 +620,23 @@ impl<'a> Transaction<'a> {
                 if (&shaft.loops, &shaft.bulges) != (&boundary.loops, &boundary.bulges) {
                     shaft.dormer = None;
                 }
+                if (&shaft.loops, &shaft.bulges) != (&boundary.loops, &boundary.bulges) {
+                    shaft.walls.clear();
+                }
                 shaft.loops = boundary.loops;
                 shaft.bulges = boundary.bulges;
             }
         })
+    }
+
+    pub(crate) fn update_shaft(
+        &mut self,
+        id: ElementId,
+        edit: impl FnOnce(&mut Shaft),
+    ) -> Result<()> {
+        let mut shaft = self.shaft(id)?.clone();
+        edit(&mut shaft);
+        self.update_instance(id, |i| i.shape = Shape::Shaft(shaft))
     }
 
     /// Adds an element that is known by its name, which must be unused.

@@ -10024,6 +10024,45 @@ mod tests {
     }
 
     #[test]
+    fn a_shaft_is_picked_from_walls_and_follows_them() {
+        let (mut ui, [a, b]) = room();
+        ui.0.run(Command::Slab(Category::Shafts));
+        ui.act(|s| drop(s.click("Pick walls").unwrap()));
+        let (x, y) = ((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
+        for at in [
+            (x, a.y + 8.0),
+            (b.x - 8.0, y),
+            (x, b.y - 8.0),
+            (a.x + 8.0, y),
+        ] {
+            ui.click(Point::new(at.0, at.1));
+        }
+        ui.act(|s| drop(s.click("✓ Finish").unwrap()));
+        assert!(ui.0.tool.is_none(), "{}", ui.0.status());
+        let shaft = *ui.0.view.selected.first().unwrap();
+        // How far it reaches across and up the plan.
+        let area = |ui: &Ui| {
+            let loops = ui.0.doc.shaft_shape(shaft).unwrap().loops;
+            let [xs, ys] = [0, 1].map(|i| loops[0].iter().map(move |p| [p.x, p.y][i]));
+            let span = |v: Vec<f64>| {
+                v.iter().fold(f64::MIN, |a, b| a.max(*b))
+                    - v.iter().fold(f64::MAX, |a, b| a.min(*b))
+            };
+            span(xs.collect()) * span(ys.collect())
+        };
+        let was = area(&ui);
+        let wall = ui.0.model.walls().keys().next().copied().unwrap();
+        ui.0.change("Move", |t| {
+            let ids = std::collections::BTreeSet::from([wall]);
+            let line = t.wall_geometry(wall)?.location_line;
+            let (dx, dy) = (line.end.y - line.start.y, line.start.x - line.end.x);
+            let length = dx.hypot(dy);
+            t.move_joined(&ids, 500.0 * dx / length, 500.0 * dy / length)
+        });
+        assert!((area(&ui) - was).abs() > 1e5, "{was} {}", area(&ui));
+    }
+
+    #[test]
     fn sketches_are_left_only_on_purpose() {
         let (mut ui, [a, _]) = room();
         let before = ui.0.doc.clone();

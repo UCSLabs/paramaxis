@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::{Record, Shape, Slab};
+use crate::model::{Record, Shaft, Shape, Slab};
 use crate::transaction::Transaction;
 use crate::{Boundary, Document, ElementId, Line2, Point2, Result, WallGeometry};
 
@@ -157,6 +157,38 @@ impl Refit {
     }
 }
 
+/// Loops of edges, any of which may follow a wall.
+fn refits_of(
+    loops: &[crate::Loop],
+    slopes: &[Vec<Option<f64>>],
+    bulges: &[Vec<f64>],
+    walls: &[Vec<Option<EdgeWall>>],
+) -> Vec<Refit> {
+    let loops = loops.iter().enumerate().map(|(i, points)| Refit {
+        slopes: (slopes.get(i).cloned()).unwrap_or(vec![None; points.len()]),
+        bulges: (bulges.get(i).cloned()).unwrap_or(vec![0.0; points.len()]),
+        walls: (walls.get(i).cloned()).unwrap_or(vec![None; points.len()]),
+        points: points.clone(),
+    });
+    loops.collect()
+}
+
+/// Changes or forgets which walls edges follow.
+fn refollow(walls: &mut Vec<Vec<Option<EdgeWall>>>, to: impl Fn(EdgeWall) -> Option<EdgeWall>) {
+    for wall in walls.iter_mut().flatten() {
+        *wall = wall.and_then(&to);
+    }
+    if walls.iter().flatten().all(Option::is_none) {
+        walls.clear();
+    }
+}
+
+impl Shaft {
+    fn refits(&self) -> Vec<Refit> {
+        refits_of(&self.loops, &[], &self.bulges, &self.walls)
+    }
+}
+
 impl Slab {
     fn refits(&self) -> Vec<Refit> {
         let loops = self.loops.iter().enumerate().map(|(i, points)| Refit {
@@ -194,9 +226,14 @@ impl Transaction<'_> {
     /// Has edges follow the walls that they run beside, at the distance that
     /// they are now: each is given as it was picked, with its wall. Those that
     /// are not beside their wall, or are no longer edges, are left as they are.
+    /// For floors, ceilings, roofs, soffits and shafts.
     pub fn follow_walls(&mut self, slab: ElementId, picked: &[(Line2, ElementId)]) -> Result<()> {
         let mut follows = vec![];
-        for refit in self.slab(slab)?.refits() {
+        let refits = match self.shaft(slab) {
+            Ok(shaft) => shaft.refits(),
+            Err(_) => self.slab(slab)?.refits(),
+        };
+        for refit in refits {
             let follow = |edge: Line2| {
                 let is_it = |line: Line2| {
                     gap(line.start, edge.start) <= JOINED && gap(line.end, edge.end) <= JOINED
@@ -207,6 +244,12 @@ impl Transaction<'_> {
                 EdgeWall::beside(wall, &self.wall_geometry(wall).ok()?, edge)
             };
             follows.push(refit.edges().into_iter().map(follow).collect());
+        }
+        if self.shaft(slab).is_ok() {
+            return self.update_shaft(slab, |s| {
+                refollow(&mut follows, Some);
+                s.walls = follows;
+            });
         }
         self.update_slab(slab, |s| {
             s.walls = follows;
@@ -239,7 +282,75 @@ impl Transaction<'_> {
         for (id, slab) in slabs.collect::<Vec<_>>() {
             self.settle(id, slab)?;
         }
+        let shafts = self.instances().filter_map(|(id, i)| match &i.shape {
+            Shape::Shaft(shaft) if !shaft.walls.is_empty() && !i.pinned => {
+                Some((id, shaft.clone()))
+            }
+            _ => None,
+        });
+        for (id, shaft) in shafts.collect::<Vec<_>>() {
+            self.settle_shaft(id, shaft)?;
+        }
         Ok(())
+    }
+
+    /// Where the edges of a shaft go, if any of the walls they follow moved.
+    fn settle_shaft(&mut self, id: ElementId, shaft: Shaft) -> Result<()> {
+        let mut shaft = shaft;
+        let gone = |w: &EdgeWall| self.wall(w.wall).is_err();
+        if shaft.walls.iter().flatten().flatten().any(gone) {
+            refollow(&mut shaft.walls, |w| Some(w).filter(|w| !gone(w)));
+            let walls = shaft.walls.clone();
+            self.update_shaft(id, |s| s.walls = walls)?;
+        }
+        let mut refits = vec![];
+        let mut has_changed = false;
+        for refit in shaft.refits() {
+            let lines = self.moved_lines(&refit);
+            if lines.iter().all(Option::is_none) {
+                refits.push(refit);
+                continue;
+            }
+            has_changed = true;
+            let Some(refit) = refit.onto(&lines) else {
+                return Ok(());
+            };
+            refits.push(refit);
+        }
+        if !has_changed {
+            return Ok(());
+        }
+        let boundary = Boundary {
+            loops: refits.iter().map(|r| r.points.clone()).collect(),
+            slopes: vec![],
+            bulges: match shaft.bulges.is_empty() {
+                true => vec![],
+                false => refits.iter().map(|r| r.bulges.clone()).collect(),
+            },
+            profile: None,
+        };
+        if boundary.check_edges().is_err() {
+            return Ok(());
+        }
+        self.set_shaft_boundary(id, boundary)?;
+        self.update_shaft(id, |s| {
+            s.walls = refits.into_iter().map(|r| r.walls).collect()
+        })
+    }
+
+    /// The lines of the walls that edges follow, for those that are no longer on them.
+    fn moved_lines(&self, refit: &Refit) -> Vec<Option<Line2>> {
+        let moved = |(edge, wall): (Line2, &Option<EdgeWall>)| {
+            let wall = (*wall)?;
+            let line = wall.line(&self.wall_geometry(wall.wall).ok()?);
+            (!lies_on(edge, line)).then_some(line)
+        };
+        refit
+            .edges()
+            .into_iter()
+            .zip(&refit.walls)
+            .map(moved)
+            .collect()
     }
 
     fn settle(&mut self, id: ElementId, slab: Slab) -> Result<()> {
@@ -310,6 +421,12 @@ impl Transaction<'_> {
     pub(crate) fn leave_walls(&mut self, moved: &BTreeSet<ElementId>) -> Result<()> {
         for id in moved {
             let is_left = |w: &EdgeWall| !moved.contains(&w.wall);
+            let shaft = self.shaft(*id).ok();
+            if shaft.is_some_and(|s| s.walls.iter().flatten().flatten().any(is_left)) {
+                self.update_shaft(*id, |s| {
+                    refollow(&mut s.walls, |w| Some(w).filter(|w| !is_left(w)));
+                })?;
+            }
             let slab = self.slab(*id).ok();
             if slab.is_some_and(|s| s.walls.iter().flatten().flatten().any(is_left)) {
                 self.update_slab(*id, |s| s.refollow(|w| Some(w).filter(|w| !is_left(w))))?;
@@ -320,7 +437,15 @@ impl Transaction<'_> {
 
     /// Has copies of slabs follow copies of the walls, or else nothing.
     pub(crate) fn follow_copies(&mut self, copies: &BTreeMap<ElementId, ElementId>) -> Result<()> {
+        let to_copies = |w: EdgeWall| {
+            copies
+                .get(&w.wall)
+                .map(|wall| EdgeWall { wall: *wall, ..w })
+        };
         for copy in copies.values() {
+            if self.shaft(*copy).is_ok_and(|s| !s.walls.is_empty()) {
+                self.update_shaft(*copy, |s| refollow(&mut s.walls, to_copies))?;
+            }
             if self.slab(*copy).is_ok_and(|s| !s.walls.is_empty()) {
                 self.update_slab(*copy, |s| {
                     s.refollow(|w| {

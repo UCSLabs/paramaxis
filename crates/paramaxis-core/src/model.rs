@@ -299,6 +299,9 @@ pub(crate) struct Shaft {
     /// The small roof of the dormer that it is the inside of, which it follows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dormer: Option<ElementId>,
+    /// The wall that each edge of each loop follows. Empty if none do.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub walls: Vec<Vec<Option<crate::follow::EdgeWall>>>,
 }
 
 /// The floor, ceiling, roof or soffit that an opening is in.

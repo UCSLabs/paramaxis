@@ -256,3 +256,45 @@ fn a_split_wall_is_followed_by_both_parts() {
     assert_eq!(h.corners(h.slab), before);
     assert_eq!(h.followed(h.slab), 4);
 }
+
+#[test]
+fn a_shaft_follows_its_walls() {
+    let mut h = House::floor();
+    // Inside the walls, against their inner faces.
+    let half = h.p.doc.wall_geometry(h.walls[0]).unwrap().width / 2.0;
+    let points = square(-half);
+    let picked: Vec<_> = edges(&points).into_iter().zip(h.walls.clone()).collect();
+    let (l1, l2) = (h.p.l1, h.p.l2);
+    let top = TopConstraint::Level {
+        level: l2,
+        offset: 0.0,
+    };
+    let shaft =
+        h.p.doc
+            .transact("Shaft", |t| {
+                let id = t.create_shaft(l1, 0.0, top, vec![points])?;
+                t.follow_walls(id, &picked)?;
+                Ok(id)
+            })
+            .unwrap();
+    let corners = |h: &House| {
+        let loops = h.p.doc.shaft_shape(shaft).unwrap().loops;
+        let round = |p: &Point2| (p.x.round() as i64, p.y.round() as i64);
+        loops[0].iter().map(round).collect::<Vec<_>>()
+    };
+    let before = corners(&h);
+    let half = half as i64;
+    h.slide(&[h.walls[2]], 0.0, 1000.0);
+    assert_eq!(corners(&h)[2], (5000 - half, 5000 - half));
+    assert_eq!(corners(&h)[..2], before[..2]);
+    // Kept in files, and forgotten when drawn again by hand.
+    h.p.doc = Document::from_file(&h.p.doc.to_file()).unwrap();
+    h.slide(&[h.walls[1]], 500.0, 0.0);
+    assert_eq!(corners(&h)[1], (5500 - half, half));
+    let by_hand = vec![square(-1000.0)];
+    h.p.doc
+        .transact("Edit", |t| t.set_shaft_boundary(shaft, by_hand.clone()))
+        .unwrap();
+    h.slide(&[h.walls[1]], 500.0, 0.0);
+    assert_eq!(corners(&h)[1], (4000, 1000), "it stays where it was drawn");
+}
