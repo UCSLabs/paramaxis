@@ -205,6 +205,7 @@ impl FamilyEditor {
                 drags: None,
                 carried: None,
                 sketch: None,
+                plane_grid: None,
                 // No other view has a number this large.
                 key: 1 << 40 | id.number(),
                 scene: Arc::default(),

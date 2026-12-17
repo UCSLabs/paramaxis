@@ -252,6 +252,23 @@ impl<Message> canvas::Program<Message> for Overlay<'_> {
         if let Some(carried) = &view.carried {
             carried.draw(view, &mut frame);
         }
+        if let Some(grid) = &view.plane_grid {
+            let at = |(p, z): &(Point2, f64)| {
+                seen(&view.camera, view.scene.locate(*p, *z), bounds.size())
+            };
+            let color = theme.palette().primary;
+            for (i, [a, b]) in grid.iter().enumerate() {
+                let (Some(a), Some(b)) = (at(a), at(b)) else {
+                    continue;
+                };
+                // The edges stronger than the lines between.
+                let alpha = if i < 4 { 0.8 } else { 0.25 };
+                let stroke = Stroke::default()
+                    .with_color(color.scale_alpha(alpha))
+                    .with_width(1.0);
+                frame.stroke(&Path::line(a, b), stroke);
+            }
+        }
         if let Some(sketch) = &view.sketch {
             let at = |(p, z): &(Point2, f64)| {
                 seen(&view.camera, view.scene.locate(*p, *z), bounds.size())

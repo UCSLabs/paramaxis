@@ -942,6 +942,7 @@ impl App {
                 drags: Some(false),
                 carried: None,
                 sketch: None,
+                plane_grid: None,
                 key: 0,
                 camera: Camera::fit(scene.centre(), scene.radius()),
                 whole: scene.clone(),
@@ -21945,6 +21946,13 @@ mod tests {
         ui.named(key::Named::Escape);
         ui.named(key::Named::Escape);
         assert_eq!(ui.0.view.sketch, None);
+        // Shown, the work plane is a grid in 3D too, on the level.
+        ui.0.run(Command::ShowPlane);
+        let grid = ui.0.view.plane_grid.clone().unwrap();
+        assert!(grid.len() > 8, "{}", grid.len());
+        assert!(grid.iter().flatten().all(|(_, at)| *at == z));
+        ui.0.run(Command::ShowPlane);
+        assert_eq!(ui.0.view.plane_grid, None);
     }
 
     #[test]

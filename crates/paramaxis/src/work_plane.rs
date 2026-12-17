@@ -2,6 +2,7 @@
 //! it.
 
 use std::fmt;
+use std::sync::Arc;
 
 use iced::widget::canvas::{Frame, Path, Text};
 use iced::widget::{column, pick_list, row, space, text};
@@ -166,6 +167,18 @@ impl App {
             });
             let own = own.filter(|_| self.show_plane && self.work_plane.is_none());
             plan.work = shown.clone().or(own);
+        }
+        // The 3D view shows it across as much as there is to see.
+        let scene = &self.view.scene;
+        let middle = scene.place(scene.centre());
+        let reach = f64::from(scene.radius()) * 1000.0;
+        // Until one is set, it draws on the lowest level.
+        let lowest = self.doc.levels().first().map(|l| WorkPlane::Level(*l));
+        let lowest = lowest.and_then(|l| self.doc.surface(&l).ok());
+        let in_space = surface.or(lowest).filter(|_| self.show_plane);
+        let grid = in_space.map(|s| Arc::new(grid_in_space(s, middle, reach.max(5000.0))));
+        if grid != self.view.plane_grid {
+            self.view.plane_grid = grid;
         }
         let viewer = Panel::Elevation(Source::WorkPlane);
         if surface.is_none_or(|s| s.is_flat()) && self.dock.is_open(viewer) {
@@ -352,6 +365,43 @@ fn draw_edge(frame: &mut Frame, name: &str, a: Point, b: Point) {
     write(frame, name, a + iced::Vector::new(8.0, 6.0));
 }
 
+/// A grid of lines in space on a surface, about some middle and as far each
+/// way as `reach`, as pairs of points in plan and by elevation. The edges
+/// come first.
+pub fn grid_in_space(surface: Surface, middle: [f64; 3], reach: f64) -> Vec<[(Point2, f64); 2]> {
+    // About twenty lines each way, at a round spacing.
+    let rough = (reach * 2.0 / 20.0).max(1.0);
+    let ten = 10f64.powf(rough.log10().floor());
+    let step = [1.0, 2.0, 5.0, 10.0]
+        .into_iter()
+        .map(|m| m * ten)
+        .find(|s| *s >= rough);
+    let step = step.unwrap_or(rough);
+    let centre = surface.nearest(Point2::new(middle[0], middle[1]), middle[2]);
+    let down = |v: f64| (v / step).floor() * step;
+    let up = |v: f64| (v / step).ceil() * step;
+    let low = Point2::new(down(centre.x - reach), down(centre.y - reach));
+    let high = Point2::new(up(centre.x + reach), up(centre.y + reach));
+    let at = |x, y| surface.locate(Point2::new(x, y));
+    let mut lines = vec![
+        [at(low.x, low.y), at(high.x, low.y)],
+        [at(high.x, low.y), at(high.x, high.y)],
+        [at(high.x, high.y), at(low.x, high.y)],
+        [at(low.x, high.y), at(low.x, low.y)],
+    ];
+    let across = ((high.x - low.x) / step).round() as u32;
+    let up_to = ((high.y - low.y) / step).round() as u32;
+    for i in 1..across {
+        let x = low.x + step * f64::from(i);
+        lines.push([at(x, low.y), at(x, high.y)]);
+    }
+    for i in 1..up_to {
+        let y = low.y + step * f64::from(i);
+        lines.push([at(low.x, y), at(high.x, y)]);
+    }
+    lines
+}
+
 impl Shown {
     /// As a plan shows it, where what is built lies between some corners.
     pub fn draw_in_plan(&self, frame: &mut Frame, within: [Point2; 2], view: Transform) {
@@ -404,5 +454,28 @@ impl Shown {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_grid_in_space_lies_on_its_plane() {
+        let wall = Line2::new(Point2::new(0.0, 0.0), Point2::new(0.0, 8000.0));
+        let grid = grid_in_space(Surface::Upright(wall), [500.0, 4000.0, 1500.0], 5000.0);
+        // Upright along x = 0, at round spacings, edges first.
+        assert!(grid.iter().flatten().all(|(p, _)| p.x.abs() < 1e-9));
+        let heights: Vec<_> = grid.iter().flatten().map(|(_, z)| *z).collect();
+        assert!(
+            heights.iter().all(|z| (z / 500.0).fract().abs() < 1e-9),
+            "{heights:?}"
+        );
+        assert!(
+            grid.len() >= 4 + 2 * 18 && grid.len() <= 4 + 2 * 24,
+            "{}",
+            grid.len()
+        );
     }
 }

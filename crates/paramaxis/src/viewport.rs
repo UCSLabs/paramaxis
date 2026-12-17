@@ -55,6 +55,9 @@ pub enum Message {
     Dropped(bool),
 }
 
+/// A line in space, between places in plan and by elevation.
+pub type Segment = [(paramaxis_core::Point2, f64); 2];
+
 #[derive(Debug, Clone)]
 pub struct View {
     /// A number that no other view has.
@@ -90,6 +93,8 @@ pub struct View {
     /// Lines being drawn, through points in plan and by elevation, while the
     /// pointer is followed.
     pub sketch: Option<Arc<Vec<(paramaxis_core::Point2, f64)>>>,
+    /// The work plane, as lines, when it is shown.
+    pub plane_grid: Option<Arc<Vec<Segment>>>,
 }
 
 impl View {
@@ -168,6 +173,7 @@ impl View {
     pub fn view(&self) -> Element<'_, Message> {
         let model = iced::widget::shader(self).width(Fill).height(Fill);
         let bare = self.section_box.is_none() && self.crop.is_none();
+        let bare = bare && self.plane_grid.is_none();
         if bare && self.carried.is_none() && self.sketch.is_none() {
             return model.into();
         }
