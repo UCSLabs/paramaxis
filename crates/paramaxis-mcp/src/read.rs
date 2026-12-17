@@ -92,6 +92,9 @@ pub fn overview(project: &mut Project) -> Outcome {
             "north": s.north / 1000.0, "height": s.height / 1000.0, "grid": s.grid,
         })),
         "unsaved_changes": doc.state() != project.saved,
+        "room_measurement": {
+            "edge": doc.room_sums().edge.name(), "areas_only": doc.room_sums().areas_only,
+        },
         "levels": levels.collect::<Vec<_>>(),
         "phases": doc.phases().into_iter().map(|p| {
             json!({"id": p.number(), "name": doc.name(p).unwrap_or_default()})

@@ -836,6 +836,25 @@ fn energy_is_worked_out_and_exported() {
     assert!(heating(&after) > heating(&before) && heating(&before) > 0.0);
     let short = json!([{"op": "set_energy_settings", "temperatures": [1, 2]}]);
     assert!(edit(&mut server, short).is_err());
+    // How rooms are measured, which makes this one larger.
+    let area = |server: &mut _| {
+        let rooms = call(server, "list_elements", json!({"category": "Rooms"})).unwrap();
+        let id = rooms["elements"][0]["id"].clone();
+        let got = call(server, "get_elements", json!({"ids": [id]})).unwrap();
+        got.to_string()
+    };
+    let was = area(&mut server);
+    let centre = json!([{"op": "set_room_measurement", "edge": "wall centre"}]);
+    edit(&mut server, centre).unwrap();
+    let overview = call(&mut server, "overview", json!({})).unwrap();
+    assert_eq!(overview["room_measurement"]["edge"], "Wall centre");
+    assert_ne!(area(&mut server), was);
+    let wrong = json!([{"op": "set_room_measurement", "edge": "outside"}]);
+    assert!(
+        edit(&mut server, wrong)
+            .unwrap_err()
+            .contains("Centre of wall core")
+    );
 
     let path = std::env::temp_dir().join(format!("paramaxis-energy-{}.xml", std::process::id()));
     call(&mut server, "export_gbxml", json!({"path": path})).unwrap();

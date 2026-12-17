@@ -1048,6 +1048,25 @@ const OPERATIONS: &[Operation] = &[
         ],
     },
     Operation {
+        name: "set_room_measurement",
+        about: "Changes how the areas and volumes of all rooms are worked out. Anything left \
+                out stays.",
+        required: &[],
+        optional: &[
+            (
+                "edge",
+                Text,
+                "How far into walls rooms go: \"Wall finish\", \"Wall centre\", \"Wall core\" \
+                 or \"Centre of wall core\".",
+            ),
+            (
+                "areas_only",
+                Flag,
+                "True takes volumes as if each room had a flat top at its limit.",
+            ),
+        ],
+    },
+    Operation {
         name: "set_energy_settings",
         about: "Changes what heat loads and the energy model assume. Anything left out stays.",
         required: &[],
@@ -2193,6 +2212,24 @@ fn run(
                 }
                 t.set_survey_point(Some(point))?;
             }
+            Ok(vec![])
+        }
+        "set_room_measurement" => {
+            let mut sums = t.room_sums();
+            if let Some(name) = a.optional("edge")? {
+                let all = paramaxis_core::RoomEdge::ALL.into_iter();
+                let found = all
+                    .clone()
+                    .find(|e| e.name().eq_ignore_ascii_case(name.trim()));
+                let names: Vec<_> = all.map(|e| format!("{:?}", e.name())).collect();
+                sums.edge = found.ok_or_else(|| {
+                    format!("there is no edge {name:?}. There are: {}", names.join(", "))
+                })?;
+            }
+            if a.get("areas_only").is_some() {
+                sums.areas_only = a.flag("areas_only")?;
+            }
+            t.set_room_sums(sums)?;
             Ok(vec![])
         }
         "set_energy_settings" => {
