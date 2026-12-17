@@ -263,7 +263,7 @@ impl SunSettings {
     }
 
     /// Where the sun is at a time on the day, by the clock. From the usual short
-    /// series, within a degree, and without refraction.
+    /// series, within a degree, and as it looks through the air.
     fn at(&self, minutes: f64, [latitude, longitude, north]: [f64; 3]) -> SunPosition {
         let days = f64::from(day_of_year(self.month, self.day))
             + (minutes / 60.0 - self.ahead() - 12.0) / 24.0;
@@ -287,9 +287,19 @@ impl SunSettings {
         let northward = tilt.sin() * latitude.cos() - tilt.cos() * latitude.sin() * hour.cos();
         SunPosition {
             azimuth: (east.atan2(northward).to_degrees() + north).rem_euclid(360.0),
-            altitude: up.clamp(-1.0, 1.0).asin().to_degrees(),
+            altitude: lifted(up.clamp(-1.0, 1.0).asin().to_degrees()),
         }
     }
+}
+
+/// How high the sun looks, from how high it is: the air bends its light down
+/// to us, by about half a degree at the horizon, after Saemundsson.
+fn lifted(altitude: f64) -> f64 {
+    if altitude < -2.0 {
+        return altitude;
+    }
+    let minutes = 1.02 / (altitude + 10.3 / (altitude + 5.11)).to_radians().tan();
+    altitude + minutes / 60.0
 }
 
 impl Document {
@@ -425,5 +435,22 @@ impl Transaction<'_> {
         let mut project = self.project();
         project.suns = presets;
         self.set_project(project)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::lifted;
+
+    #[test]
+    fn the_air_lifts_the_sun_most_at_the_horizon() {
+        // About 29 minutes of arc at the horizon, and next to none overhead.
+        assert!((lifted(0.0) - 0.48).abs() < 0.02, "{}", lifted(0.0));
+        assert!((lifted(45.0) - 45.0 - 1.0 / 60.0).abs() < 0.002);
+        assert!((lifted(90.0) - 90.0).abs() < 0.001);
+        assert_eq!(lifted(-30.0), -30.0);
+        // Always the higher the higher it is.
+        let steps: Vec<_> = (-20..=900).map(|i| lifted(f64::from(i) / 10.0)).collect();
+        assert!(steps.windows(2).all(|w| w[1] > w[0]));
     }
 }

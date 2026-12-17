@@ -326,6 +326,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 315. Rails of stairs and ramps of a railing type
 316. Tread numbers skip landings
 317. Floors and shafts left behind by their walls are named in the status bar
+318. The sun is where it looks, through the air
 
 Cloud features are excluded, as in the spec (21).
 
@@ -415,7 +416,7 @@ engineer to look at the results of the structural and energy checks.
   the second, with no video. 29 February can be chosen, and is taken as 1 March; a study over several days does not stop on it. Shadows on a plan come only
   from what it shows and only as far up as it is cut, so roofs cast none, and ceiling plans have none. Glass lets all light through. Shadows are drawn from one
   map of the whole model, so they are coarser on large sites. Sun positions are good to about
-  a degree, with no refraction, and summer time starts and ends on the same dates every year, with no
+  a degree, lifted as the air bends light, and summer time starts and ends on the same dates every year, with no
   year to find the last Sundays from.
   The crop of a 3D view goes by how wide it looks from the eye, while sheets show 3D views without
   perspective, so things much nearer or further off than the middle can fall on the other side of its
