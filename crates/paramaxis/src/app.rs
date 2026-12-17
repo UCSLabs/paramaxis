@@ -2854,6 +2854,10 @@ impl App {
                 }
             }
             M::CalloutMoved => self.keep_side_callout(source),
+            M::Unpin(id) => {
+                self.notice = None;
+                self.change("Unpin", |t| t.set_pinned(&[id].into(), false));
+            }
             M::Opened(mark) => {
                 if let Some(panel) = self.view_of_mark(mark) {
                     self.open_view(panel);
@@ -17169,6 +17173,40 @@ mod tests {
         let groups = ui.0.doc.color_groups(view, &ui.0.model);
         assert_eq!(groups.len(), 1);
         assert_eq!(groups[0].0, Some(Value::Text("Area".into())));
+    }
+
+    #[test]
+    fn elevations_show_pins_that_let_go() {
+        use paramaxis_tools::{Plane, side_boxes};
+        let (mut ui, _) = room();
+        let south = Source::Facing(Facing::South);
+        ui.0.open_view(Panel::Elevation(south));
+        ui.0.sync_views();
+        ui.named(key::Named::Escape);
+        // The wall in front, which is the widest seen from the south.
+        let boxes = side_boxes(&ui.0.model, &Plane::facing(Facing::South));
+        let walls = ui.0.model.walls();
+        let width = |b: &[paramaxis_core::Point2; 2]| b[1].x - b[0].x;
+        let mut seen: Vec<_> = boxes
+            .iter()
+            .filter(|(id, _)| walls.contains_key(id))
+            .collect();
+        seen.sort_by(|a, b| width(a.1).total_cmp(&width(b.1)));
+        let (wall, [p, q]) = seen.pop().map(|(id, b)| (*id, *b)).unwrap();
+        ui.0.change("Pin", |t| t.set_pinned(&[wall].into(), true));
+        ui.0.set_selection([wall].into());
+        let middle = paramaxis_core::Point2::new((p.x + q.x) / 2.0, (p.y + q.y) / 2.0);
+        let at = {
+            let elevation = &ui.0.elevations[&south];
+            let size = elevation.seen.get();
+            in_pane(elevation.transform(size).to_screen(middle, size), size)
+        };
+        ui.click(at);
+        assert!(!ui.0.doc.is_pinned(wall), "{}", ui.0.status());
+        assert_eq!(ui.0.doc.undo_names().next(), Some("Unpin"));
+        // Without a pin, a click there picks as usual.
+        ui.click(at);
+        assert!(!ui.0.doc.is_pinned(wall));
     }
 
     #[test]

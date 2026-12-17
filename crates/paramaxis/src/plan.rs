@@ -2416,7 +2416,7 @@ fn draw_gauge(frame: &mut Frame, gauge: &Gauge, view: Transform, scale: u32) {
 }
 
 /// A padlock, or the mark for equal spacing, as it is now.
-fn draw_hold(frame: &mut Frame, hold: &Message, place: Point) {
+pub fn draw_hold(frame: &mut Frame, hold: &Message, place: Point) {
     let at = |x: f32, y: f32| Point::new(place.x + x, place.y + y);
     let back = Path::circle(place, 10.0);
     frame.fill(&back, tone(SHEET.scale_alpha(0.85)));

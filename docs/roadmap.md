@@ -345,6 +345,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 334. Deleted global parameters free their dimensions, and stripes keep their colour on screen
 335. Second units under the line of dimensions
 336. Second units under lengths between two places
+337. Pins in elevations and sections
 
 Cloud features are excluded, as in the spec (21).
 
@@ -634,8 +635,8 @@ engineer to look at the results of the structural and energy checks.
   surfaces. Plans outline rooms at the finish however their areas are measured. Area schemes have
   a name and what each is for, and an assistant cannot change how rooms are measured.
 - One of its copies that is moved by itself goes back into line when that
-  number changes, and changes to one reach the others only on finishing the edit of its group. Writing, grids and the like are copied without being linked. Pins and the number of an array
-  show in plans only. Pinned things can still be changed in Properties. Offset takes one wall at a time, with no Tab for a run of them.
+  number changes, and changes to one reach the others only on finishing the edit of its group. Writing, grids and the like are copied without being linked. The number of an array
+  shows in plans only, and pins in plans, elevations and sections, not in 3D; in an elevation, the pins of things one behind another are in one place. Pinned things can still be changed in Properties. Offset takes one wall at a time, with no Tab for a run of them.
 - Moving a wall along its own length takes the walls at its corners with it and stretches any in line or curved.
   A curved one keeps how far it turns, so one that ran smoothly on from a straight wall may no longer. An end on the side of another wall stays
   there, and the wall gets longer or shorter instead.

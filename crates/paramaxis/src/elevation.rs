@@ -82,6 +82,8 @@ pub enum Message {
     Picked(Option<ElementId>, Choice),
     /// Everything that a box takes in.
     Boxed(Vec<ElementId>, Choice),
+    /// The pin on something was clicked.
+    Unpin(ElementId),
     LevelDragged(ElementId, f64),
     /// Part of a note or a cloud was dragged, which makes it this.
     NoteTo(ElementId, crate::notes::Reshaped),
@@ -265,6 +267,8 @@ pub struct Elevation {
     pub frame: Option<[Point2; 2]>,
     /// Those of its marks that stand for other views.
     referring: BTreeSet<ElementId>,
+    /// What is held where it is.
+    pinned: BTreeSet<ElementId>,
     /// Whether the edges of that are left out.
     pub hides_frame: bool,
     /// The outline inside the frame, if it is not simply a rectangle.
@@ -370,6 +374,7 @@ impl Elevation {
             crop: None,
             frame: None,
             referring: BTreeSet::new(),
+            pinned: BTreeSet::new(),
             hides_frame: false,
             shape: None,
             callouts: vec![],
@@ -628,6 +633,7 @@ impl Elevation {
         };
         let referring = self.marks.iter().map(|(id, _)| *id);
         self.referring = referring.filter(refers).collect();
+        self.pinned = doc.held_back(false, true);
         if doc.paints(&upright)
             && let Ok(look) = doc.upright_look(&upright, model)
         {
@@ -1392,6 +1398,32 @@ impl Overlay<'_> {
         self.free_levels().find(|l| is_free && l.id == *id)
     }
 
+    /// Those of what is selected that are held where they are, and where
+    /// their pins are on the screen.
+    fn pins(&self, size: Size) -> Vec<(ElementId, Point)> {
+        // More would hide what they are on.
+        const MOST: usize = 50;
+        if self.tool.is_some() || self.draws.is_some() || !self.picking {
+            return vec![];
+        }
+        let pinned = self
+            .selected
+            .iter()
+            .filter(|id| self.elevation.pinned.contains(id));
+        let pinned: Vec<_> = pinned.take(MOST).copied().collect();
+        if pinned.is_empty() {
+            return vec![];
+        }
+        let boxes = side_boxes(self.model, &self.elevation.plane);
+        let view = self.elevation.transform(size);
+        let places = pinned.into_iter().filter_map(|id| {
+            let [p, q] = boxes.get(&id)?;
+            let middle = Point2::new((p.x + q.x) / 2.0, (p.y + q.y) / 2.0);
+            Some((id, view.to_screen(middle, size)))
+        });
+        places.collect()
+    }
+
     fn tick_at(&self, at: Point, size: Size) -> Option<Message> {
         let level = self.ticked()?;
         let is_near = |side: &usize| self.name_of(level, *side, size).tick.distance(at) <= 9.0;
@@ -1770,6 +1802,10 @@ impl canvas::Program<Message> for Overlay<'_> {
                     return publish(Message::Callout(id)).map(canvas::Action::and_capture);
                 }
                 let choice = Choice::from(state.modifiers);
+                let pins = self.pins(size).into_iter();
+                if let Some((id, _)) = pins.into_iter().find(|(_, p)| p.distance(at) <= 10.0) {
+                    return publish(Message::Unpin(id)).map(canvas::Action::and_capture);
+                }
                 if let Some(message) = self.tick_at(at, size) {
                     return publish(message).map(canvas::Action::and_capture);
                 }
@@ -2161,6 +2197,9 @@ impl canvas::Program<Message> for Overlay<'_> {
                 let tick = self.name_of(level, side, size).tick;
                 plan::draw_tick(&mut frame, tick, level.bubbles[side]);
             }
+        }
+        for (id, place) in self.pins(size) {
+            plan::draw_hold(&mut frame, &plan::Message::Unpin(id), place);
         }
         let draw_marks = |frame: &mut Frame, view: Transform| {
             for (id, mark) in &self.elevation.marks {
