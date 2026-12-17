@@ -1203,13 +1203,14 @@ fn steps_are_numbered_going_up() {
     };
     h.edit(|t| t.set_view_settings(view, everything.clone()));
     let all = numbers(&h).unwrap();
-    // Sixteen treads and a landing, which is the ninth.
-    assert_eq!(all.len(), 17);
+    // Sixteen treads, and a landing between that is not numbered.
+    assert_eq!(all.len(), 16);
     let near = |p: Point2, x: f64, y: f64| Line2::new(p, Point2::new(x, y)).length() < 1e-6;
     assert!(near(all[0].0, 300.0, 135.0) && all[0].1 == "1");
-    assert!(all[8].0.y > 2160.0 && all[8].1 == "9");
+    assert!(all[7].0.y < 2160.0 && all[7].1 == "8");
+    assert!(all[8].0.x > 600.0 && all[8].1 == "9");
     // Still to the right, which is the other way about coming back.
-    assert!(near(all[16].0, 900.0, 135.0) && all[16].1 == "17");
+    assert!(near(all[15].0, 900.0, 135.0) && all[15].1 == "16");
 
     let set = |h: &mut Tower, what, value| h.edit(|t| t.set_parameter(id, what, value));
     set(&mut h, BuiltIn::NumberRisers, Value::YesNo(true));
@@ -1231,7 +1232,9 @@ fn steps_are_numbered_going_up() {
             let Some(Value::Integer(count)) = count else {
                 panic!("{count:?}");
             };
-            let treads = count as usize - usize::from(!risers);
+            // Less the landing, where there is one.
+            let landings = usize::from(!risers && !on);
+            let treads = count as usize - usize::from(!risers) - landings;
             assert_eq!(numbers(&h).unwrap().len(), treads);
         }
     }

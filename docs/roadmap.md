@@ -324,6 +324,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 313. Energy models and loads count only the glass of curtain walls
 314. Walkthroughs cropped, and saved pictures cut to the crop
 315. Rails of stairs and ramps of a railing type
+316. Tread numbers skip landings
 
 Cloud features are excluded, as in the spec (21).
 
@@ -495,7 +496,7 @@ engineer to look at the results of the structural and energy checks.
   Levels go right across every view, so they have no ends to drag. Ends that are level always move together, unless one is pinned.
 - The way that a floor spans is for drawings and schedules: it is not used by the structural analysis or to lay bars or mesh. Symbols for it, for beam systems and for stairs are for plans only, what they say cannot be changed, and there are none for reinforcement.
 - Symbols of one's own have no lines to what they are about, do not say anything about the model, and are only black, white or a plain colour. Writing in them is of one kind of lettering, and does not turn by itself. Scale bars are of one design, for views and not for sheets, and stay at the scale of the view.
-- Numbers of treads and risers are for plans only, as far up a stair as the plan shows it, and start again in each storey of one that goes on up. A landing counts as a tread.
+- Numbers of treads and risers are for plans only, as far up a stair as the plan shows it, and start again in each storey of one that goes on up. Landings are not numbered, though risers up to and from them are.
 - Stairs have straight runs or a single spiral, and ramps straight runs only. The sides of a run can be
   sketched, but its risers are always straight, square to it and evenly spaced, and it is as wide as the stair where steps go round. Posts of rails start at the line of the nosings, so some stand a little over the tread. Winders are always three steps at turns of about a right angle and six where a stair turns right back, and narrow to a point at
   the inner side. Building rules usually want some width there, and nothing checks for it.

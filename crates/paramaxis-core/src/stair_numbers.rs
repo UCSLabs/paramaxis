@@ -22,18 +22,19 @@ fn middle(points: &[Point2]) -> Point2 {
 
 impl Stair {
     /// Where numbers go, going up: one for each riser, or for each tread
-    /// that one leads to, landings among them.
-    fn numbered(&self, rules: &StairRules, aside: f64, risers: bool) -> Vec<Point2> {
+    /// that one leads to. Landings are among those, but are not numbered.
+    fn numbered(&self, rules: &StairRules, aside: f64, risers: bool) -> Vec<(Point2, bool)> {
         let aside = aside.clamp(-FURTHEST, FURTHEST) * self.width / 2.0;
         if let Some(sweep) = self.sweep {
             let treads = run_risers(self.run_length(&self.runs[0]), rules) - 1;
             // Its left is inwards if it goes round anticlockwise.
             let radius = self.runs[0].length() - aside * sweep.signum();
             let place = |i: f64| self.round(i / f64::from(treads), radius);
-            return match risers {
+            let places: Vec<_> = match risers {
                 true => (0..=treads).map(|i| place(f64::from(i))).collect(),
                 false => (0..treads).map(|i| place(f64::from(i) + 0.5)).collect(),
             };
+            return places.into_iter().map(|p| (p, true)).collect();
         }
         let frames: Vec<_> = self.runs.iter().map(|r| Frame::new(*r)).collect();
         let mut places = vec![];
@@ -43,8 +44,8 @@ impl Stair {
             let tread = length / f64::from(treads);
             let place = |n: f64| frame.at(tread * n, aside);
             match risers {
-                true => places.extend((0..=treads).map(|n| place(f64::from(n)))),
-                false => places.extend((0..treads).map(|n| place(f64::from(n) + 0.5))),
+                true => places.extend((0..=treads).map(|n| (place(f64::from(n)), true))),
+                false => places.extend((0..treads).map(|n| (place(f64::from(n) + 0.5), true))),
             }
             let Some(next) = frames.get(i + 1) else {
                 break;
@@ -53,14 +54,14 @@ impl Stair {
                 true => winders(*frame, *next, self.width),
                 false => None,
             };
-            let between = match round {
-                Some(round) => round.steps.iter().map(|s| middle(s)).collect(),
-                None => vec![middle(&self.landing_after(i))],
+            let (between, landing) = match round {
+                Some(round) => (round.steps.iter().map(|s| middle(s)).collect(), false),
+                None => (vec![middle(&self.landing_after(i))], true),
             };
             match risers {
                 // From each of those steps up to the next.
-                true => places.extend(between.windows(2).map(middle)),
-                false => places.extend(between),
+                true => places.extend(between.windows(2).map(|w| (middle(w), true))),
+                false => places.extend(between.into_iter().map(|p| (p, !landing))),
             }
         }
         places
@@ -108,12 +109,19 @@ impl Document {
         let places = shape.numbered(&rules, aside, risers);
         for (base, height) in flights.into_iter().rev() {
             let rise = height / f64::from(count.max(1));
-            let steps = (0_i32..).zip(&places).zip(first..);
-            let seen = steps.filter(|((i, _), _)| {
+            // Each is numbered after those below it, but for landings.
+            let mut next = first;
+            let steps = (0_i32..).zip(&places).filter_map(|(i, (p, is_step))| {
+                let n = next;
+                next += i64::from(*is_step);
+                is_step.then_some((i, *p, n))
+            });
+            let steps: Vec<_> = steps.collect();
+            let seen = steps.into_iter().filter(|(i, _, _)| {
                 let foot = base + rise * f64::from(*i);
                 foot <= high + 1e-6 && foot + rise >= low - 1e-6
             });
-            let seen: Vec<_> = seen.map(|((_, p), n)| (*p, n.to_string())).collect();
+            let seen: Vec<_> = seen.map(|(_, p, n)| (p, n.to_string())).collect();
             if !seen.is_empty() {
                 return seen;
             }
