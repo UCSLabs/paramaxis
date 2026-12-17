@@ -290,6 +290,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 279. Keyboard shortcuts: commands searched and filtered, with their keys and where they are on the ribbon; keys assigned, moved from another command, refused where they would be confused, removed, put back as usual, written to and read from XML, and kept in settings
 280. Sheet List and View List schedules: sheets and views listed with their own fields, sorted, filtered and grouped, renumbered and renamed in the list, and kept as file format 179
 281. Scope boxes: named rectangles drawn on plans that the plans using them are cropped to, followed when moved or turned, kept as file format 180
+282. Note Block: a schedule of the symbols placed in views, with the view each is in
 
 Cloud features are excluded, as in the spec (21).
 

@@ -11001,6 +11001,13 @@ mod tests {
         assert_eq!(ui.0.doc.name(views), Ok("View List"));
         let rows = ui.0.doc.schedule_rows(views, &model).unwrap();
         assert!(rows.len() >= 2, "{rows:?}");
+        // And the symbols in views, as a note block.
+        let _ = ui.0.update(Message::Browser(browser::Message::NewSchedule(
+            Category::Symbols,
+        )));
+        let notes = *ui.0.doc.schedules().last().unwrap();
+        assert_eq!(ui.0.doc.name(notes), Ok("Note Block"));
+        ui.centre_of("View Name");
     }
 
     #[test]

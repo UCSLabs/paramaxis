@@ -609,6 +609,11 @@ impl Schedule {
                 (Column::Parameter(B::Area.into()), "Area", true),
                 (Column::Parameter(B::Volume.into()), "Volume", true),
             ],
+            Category::Symbols => vec![
+                (Column::Type, "Type", false),
+                (Column::Parameter(B::ViewName.into()), "View Name", false),
+                (Column::Count, "Count", false),
+            ],
             Category::Sheets => vec![
                 (
                     Column::Parameter(B::SheetNumber.into()),
@@ -638,6 +643,7 @@ impl Schedule {
         let name = match category {
             Category::Sheets => "Sheet List".into(),
             Category::Views => "View List".into(),
+            Category::Symbols => "Note Block".into(),
             _ => format!("{singular} Schedule"),
         };
         let first = |b: BuiltIn| ScheduleSort {

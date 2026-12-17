@@ -1906,8 +1906,8 @@ impl Document {
             | Category::SpotElevations
             | Category::DetailLines
             | Category::DetailItems
-            | Category::Symbols
             | Category::FilledRegions => &[Comments],
+            Category::Symbols => &[ViewName, Comments],
             Category::Tags => &[Leader, FreeEnd, TagOrientation, TagAngle],
             Category::TextNotes => &[Contents, Comments, TextAlign, TextWidth],
             Category::ImportedDrawings => &[Level, Comments],
@@ -2503,6 +2503,9 @@ impl Document {
                 Shape::Drafting(_) if i.shape.is_drawn_line() => {
                     &[BuiltIn::LineStyle, BuiltIn::Comments]
                 }
+                Shape::Drafting(ref d) if matches!(d.kind, crate::Draft::Sign { .. }) => {
+                    Self::instance_built_ins(Category::Symbols)
+                }
                 Shape::Drafting(_) => Self::instance_built_ins(Category::DetailLines),
                 Shape::Import(_) => Self::instance_built_ins(Category::ImportedDrawings),
                 Shape::Structural(ref s) => s.built_ins(),
@@ -2535,7 +2538,7 @@ impl Document {
             SheetNumber | SheetName | DrawnBy | CheckedBy | SheetIssueDate => {
                 self.sheet(target).is_err()
             }
-            ViewName => false,
+            ViewName => self.listed_as(target).is_none(),
             SheetSize | ViewType | AssociatedLevel | ViewScale | ViewDetail | ViewPhase
             | ViewTemplate => true,
             Length | Area | Volume | Perimeter | RiserCount | RiserHeight => true,
@@ -2629,7 +2632,13 @@ impl Document {
             | B::ViewDetail
             | B::ViewPhase
             | B::ViewTemplate => {
-                let said = self.listed_value(target, parameter).unwrap_or_default();
+                let said = self.listed_value(target, parameter);
+                // What is drawn in a view says which.
+                let said = said.or_else(|| match (parameter, &self.instance(target).ok()?.shape) {
+                    (B::ViewName, Shape::Drafting(d)) => Some(self.name(d.view?).ok()?.to_string()),
+                    _ => None,
+                });
+                let said = said.unwrap_or_default();
                 Value::Text(said)
             }
             B::Mark | B::Comments | B::Department | B::Occupancy => {

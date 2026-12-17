@@ -278,6 +278,7 @@ impl fmt::Display for Scheduled {
         f.write_str(match self.0 {
             Category::Sheets => "Sheet List",
             Category::Views => "View List",
+            Category::Symbols => "Note Block",
             other => other.name(),
         })
     }
@@ -292,7 +293,7 @@ fn scheduled() -> Vec<Scheduled> {
     let mut categories: Vec<_> = categories.copied().map(Scheduled).collect();
     categories.sort_by_key(|c| c.0.name());
     // Lists of the drawings themselves come first.
-    let lists = [Category::Sheets, Category::Views].map(Scheduled);
+    let lists = [Category::Sheets, Category::Views, Category::Symbols].map(Scheduled);
     lists.into_iter().chain(categories).collect()
 }
 
