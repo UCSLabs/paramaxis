@@ -1807,6 +1807,18 @@ impl<'a> Transaction<'a> {
             (B::LineStyle, Value::Element(style)) => self.style_lines(&[target].into(), style),
             (B::IsDashed, Value::YesNo(on)) => self.set_line_dashed(target, on),
             (B::HasRailings, Value::YesNo(on)) => self.update_stair(target, |s| s.railings = on),
+            (B::StairRailing, Value::Element(kind)) => {
+                if let Some(kind) = kind {
+                    let family = self.system_family(Category::Railings);
+                    let is_railing = self
+                        .type_record(kind)
+                        .is_ok_and(|t| Some(t.family) == family);
+                    if !is_railing {
+                        return Err(Error::InvalidValue("that is not a type of railing".into()));
+                    }
+                }
+                self.update_stair(target, |s| s.railing_type = kind)
+            }
             (B::SquareToSlope, Value::YesNo(on)) => self.set_square(target, on),
             (B::HasWinders, Value::YesNo(on)) => self.update_stair(target, |s| s.winders = on),
             (B::RailHeight, Value::Length(v)) => {

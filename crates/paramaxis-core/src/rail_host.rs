@@ -267,6 +267,15 @@ impl Document {
         Some(parts)
     }
 
+    /// What a type of railing is made of, if it says.
+    pub(crate) fn rail_coat(&self, kind: ElementId) -> Option<crate::Coat> {
+        let kind = self.type_record(kind).ok()?;
+        match kind.values.get(&BuiltIn::RailMaterial.into()) {
+            Some(Value::Material(Some(m))) => self.material(*m).ok().map(|m| m.coat),
+            _ => None,
+        }
+    }
+
     /// What the frame of a curtain wall's type is made of, if it says.
     pub(crate) fn frame_coat(&self, wall: ElementId) -> Option<crate::Coat> {
         let kind = self.type_record(self.type_of(wall).ok()?).ok()?;

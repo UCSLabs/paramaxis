@@ -100,6 +100,21 @@ const NEWEL: f64 = 90.0;
 pub(crate) struct Looks {
     tread: (Color, Texture),
     support: (Color, Texture),
+    /// What its rails are like.
+    pub rail: crate::rails::RailingMake,
+    /// And made of, if not steel.
+    pub rail_coat: Option<(Color, Texture)>,
+}
+
+impl Looks {
+    pub(crate) fn coat_rails(&self, mut rails: Vec<Prism>) -> Vec<Prism> {
+        if let Some((color, texture)) = self.rail_coat {
+            for part in &mut rails {
+                (part.color, part.texture) = (color, texture);
+            }
+        }
+        rails
+    }
 }
 
 /// Part of a stair with a sloping top: where its ends are and how high.
@@ -497,6 +512,8 @@ impl Document {
         Looks {
             tread: chosen(rules.parts.tread_material, tread),
             support: chosen(rules.parts.support_material, support),
+            rail: crate::rails::RailingMake::default(),
+            rail_coat: None,
         }
     }
 }

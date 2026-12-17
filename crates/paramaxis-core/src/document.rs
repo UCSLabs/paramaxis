@@ -1973,6 +1973,7 @@ impl Document {
                 RiserCount,
                 RiserHeight,
                 HasRailings,
+                StairRailing,
                 HasWinders,
                 Mark,
                 Comments,
@@ -1987,6 +1988,7 @@ impl Document {
                 TopOffset,
                 RunWidth,
                 HasRailings,
+                StairRailing,
                 Mark,
                 Comments,
                 PhaseCreated,
@@ -2759,6 +2761,7 @@ impl Document {
             B::PhaseDemolished => Value::Element(self.instance(target)?.demolished),
             B::RunWidth => Value::Length(self.stair(target)?.width),
             B::HasRailings => Value::YesNo(self.stair(target)?.railings),
+            B::StairRailing => Value::Element(self.stair(target)?.railing_type),
             B::SquareToSlope => {
                 let through = self.shaft(target)?.through;
                 Value::YesNo(through.is_some_and(|t| t.is_square))
@@ -3191,6 +3194,11 @@ impl Document {
                     && gone(material)
                 {
                     *material = None;
+                }
+                if let Shape::Stair(stair) = &mut i.shape
+                    && gone(&stair.railing_type)
+                {
+                    stair.railing_type = None;
                 }
                 if let Shape::Text(text) = &mut i.shape
                     && gone(&text.material)

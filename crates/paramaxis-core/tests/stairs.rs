@@ -1312,3 +1312,44 @@ fn numbers_copied_with_their_stair_are_of_the_copy() {
     assert!(copied != stair && made.contains(&copied));
     assert_eq!(of(&h, numbers), Some(stair));
 }
+
+#[test]
+fn stairs_have_rails_of_a_type() {
+    let mut h = Tower::new();
+    let stair = h.stair(Category::Stairs, &dogleg());
+    let usual = h.parts(stair).len();
+    let kind = h.p.doc.types_in(Category::Railings)[0];
+    let oak = h.edit(|t| {
+        let kind = t.duplicate_type(kind, "Oak")?;
+        t.set_parameter(kind, BuiltIn::LowerRails, Value::Integer(3))?;
+        let oak = t.add_material("Oak")?;
+        t.set_parameter(kind, BuiltIn::RailMaterial, Value::Material(Some(oak)))?;
+        Ok(kind)
+    });
+    let coat = {
+        let Value::Material(Some(m)) = h.p.value(oak, BuiltIn::RailMaterial) else {
+            panic!("no material");
+        };
+        h.p.doc.material(m).unwrap().coat
+    };
+    h.edit(|t| t.set_parameter(stair, BuiltIn::StairRailing, Value::Element(Some(oak))));
+    assert_eq!(
+        h.p.value(stair, BuiltIn::StairRailing),
+        Value::Element(Some(oak))
+    );
+    let parts = h.parts(stair);
+    assert!(parts.len() > usual, "more rails under the handrail");
+    let oaken = parts.iter().filter(|p| p.color == coat.color).count();
+    assert!(oaken > 0 && oaken < parts.len(), "the treads are not oak");
+    // Only railings will do, and a type that goes leaves the usual ones.
+    let wall = h.p.doc.default_wall_type();
+    let wrong =
+        h.p.set(stair, BuiltIn::StairRailing, Value::Element(Some(wall)));
+    assert!(wrong.is_err());
+    h.edit(|t| t.delete(oak));
+    assert_eq!(
+        h.p.value(stair, BuiltIn::StairRailing),
+        Value::Element(None)
+    );
+    assert_eq!(h.parts(stair).len(), usual);
+}

@@ -221,6 +221,7 @@ built_ins! {
     FarClip, "Far Clip Offset", Length, Constraints, Instance;
     RunWidth, "Run Width", Length, Dimensions, Instance;
     HasRailings, "Railings", YesNo, Construction, Instance;
+    StairRailing, "Railing Type", Element, Construction, Instance;
     SquareToSlope, "Cut Square To Slope", YesNo, Construction, Instance;
     HasWinders, "Winders at Turns", YesNo, Construction, Instance;
     RiserCount, "Number of Risers", Integer, Dimensions, Instance;

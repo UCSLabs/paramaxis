@@ -1357,6 +1357,18 @@ pub fn elements_for(doc: &Document, id: ParameterId) -> Vec<Choice> {
         phases(doc, true)
     } else if id == BuiltIn::LineStyle.into() {
         line_styles(doc)
+    } else if id == BuiltIn::StairRailing.into() {
+        let usual = Choice {
+            id: None,
+            name: "Usual".into(),
+        };
+        let family = doc.system_family(paramaxis_core::Category::Railings);
+        let kinds = family.map(|f| doc.types_of(f)).unwrap_or_default();
+        let kinds = kinds.into_iter().map(|id| Choice {
+            id: Some(id),
+            name: doc.name(id).unwrap_or_default().into(),
+        });
+        std::iter::once(usual).chain(kinds).collect()
     } else {
         levels(doc, id == BuiltIn::TopConstraint.into())
     }

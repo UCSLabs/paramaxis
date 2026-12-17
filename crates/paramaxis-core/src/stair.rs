@@ -97,6 +97,9 @@ pub(crate) struct Stair {
     pub runs: Vec<Line2>,
     /// Whether it has a rail on each side.
     pub railings: bool,
+    /// The type of those rails, if not the usual ones.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub railing_type: Option<ElementId>,
     /// For a spiral, how far round it goes in radians, anticlockwise if
     /// positive. Its one run is then from the foot to the centre.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -470,7 +473,8 @@ impl Stair {
                     let at = self.round(share(f64::from(i)), side);
                     Stop::new(at, base + rise * f64::from(i + 1))
                 });
-                prisms.extend(rails(&stops.collect::<Vec<_>>(), 900.0, Default::default()));
+                let made = rails(&stops.collect::<Vec<_>>(), 900.0, looks.rail);
+                prisms.extend(looks.coat_rails(made));
             }
         }
         let steps = treads * 2;
@@ -593,7 +597,8 @@ impl Stair {
         }
         let mut prisms = built.prisms;
         if self.railings {
-            prisms.extend(self.rails(rules, base, &climbs));
+            let made = self.rails(rules, base, &climbs, looks.rail);
+            prisms.extend(looks.coat_rails(made));
         }
         (prisms, symbol)
     }
@@ -646,7 +651,11 @@ impl Document {
                 let rules = self.stair_rules(self.type_of(id).ok()?).ok()?;
                 let mut prisms = vec![];
                 let mut symbol = vec![];
-                let looks = self.stair_looks(&rules);
+                let mut looks = self.stair_looks(&rules);
+                if let Some(kind) = stair.railing_type {
+                    looks.rail = self.railing_make(kind);
+                    looks.rail_coat = self.rail_coat(kind).map(|c| (c.color, c.texture));
+                }
                 for (base, height) in self.flights(id).ok()? {
                     let (built, shown) = stair.prisms(&rules, looks, base, height);
                     prisms.extend(built);
@@ -824,6 +833,7 @@ impl Transaction<'_> {
             width,
             runs,
             railings: true,
+            railing_type: None,
             sweep: None,
             winders: false,
             on_to: None,

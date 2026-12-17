@@ -323,6 +323,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 312. Field of view of a 3D view typed in degrees
 313. Energy models and loads count only the glass of curtain walls
 314. Walkthroughs cropped, and saved pictures cut to the crop
+315. Rails of stairs and ramps of a railing type
 
 Cloud features are excluded, as in the spec (21).
 
@@ -386,7 +387,7 @@ engineer to look at the results of the structural and energy checks.
   only, without kerning or letters that join, and reads from left to right. It has a finish from a short list,
   or one of the project's materials for its colour and surface.
 - Buttons on the top bar are moved one place at a time, from their menu, not dragged. Panels put away stay away when the window is wide enough for them. Railing types say how far apart posts are, how wide, and how many plain rails go under the handrail;
-  there are no balusters, glass panels or drawn profiles, and the rails of stairs keep to the usual ones. Tabs of a pane left over for want of room are listed by name only, and cannot be dragged from that list. Pipes as single lines follow it in plans only.
+  there are no balusters, glass panels or drawn profiles. Stairs and ramps have the usual rails or those of a type chosen in Properties. Tabs of a pane left over for want of room are listed by name only, and cannot be dragged from that list. Pipes as single lines follow it in plans only.
   In elevations at an angle to a family, its parts
   go by the nearer side. Clashes, linked projects and IFC files go by the fine level. Styles and shadows of
   elevations, sections and 3D go on sheets and into PDFs as pictures of up to 200 dots to the inch, with

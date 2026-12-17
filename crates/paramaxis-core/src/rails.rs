@@ -188,7 +188,13 @@ fn corners(from: Frame, to: Frame, left: f64, width: f64) -> Vec<Point2> {
 
 impl Stair {
     /// The rails on both sides of straight runs, over the landings between.
-    pub(crate) fn rails(&self, rules: &StairRules, base: f64, climbs: &[(f64, f64)]) -> Vec<Prism> {
+    pub(crate) fn rails(
+        &self,
+        rules: &StairRules,
+        base: f64,
+        climbs: &[(f64, f64)],
+        make: RailingMake,
+    ) -> Vec<Prism> {
         let frames: Vec<_> = self.runs.iter().map(|r| Frame::new(*r)).collect();
         let mut prisms = vec![];
         for is_left in [false, true] {
@@ -267,7 +273,7 @@ impl Stair {
                     }
                     if whole < 60.0 {
                         // No room for a rail between, so a post takes both.
-                        prisms.extend(rails(&stops, HEIGHT, RailingMake::default()));
+                        prisms.extend(rails(&stops, HEIGHT, make));
                         stops.clear();
                     }
                 }
@@ -292,7 +298,7 @@ impl Stair {
                 let head = frame.at(length, side[corners].1);
                 stops.push(Stop::new(head, base + to));
             }
-            prisms.extend(rails(&stops, HEIGHT, RailingMake::default()));
+            prisms.extend(rails(&stops, HEIGHT, make));
         }
         prisms
     }
