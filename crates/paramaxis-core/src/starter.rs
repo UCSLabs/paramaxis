@@ -173,6 +173,11 @@ pub fn house() -> Result<Document> {
         t.create_ground_area(terrain, path.map(|(x, y)| at(x, y)).to_vec(), Some(gravel))?;
 
         let plan = t.view_of(ViewKind::FloorPlan { level: ground });
+        if let Some(plan) = plan {
+            // The house and the start of its path, not all of the ground.
+            t.set_crop(plan, Some([at(-3000.0, -4000.0), at(13_000.0, 10_000.0)]))?;
+            t.hide_crop(plan, true)?;
+        }
         let doors = t
             .schedules()
             .into_iter()

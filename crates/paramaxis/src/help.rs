@@ -19,6 +19,49 @@ static README: &str = include_str!("../../../README.md");
 static CHANGES: &str = include_str!("../../../CHANGES.md");
 static FIRST_HOUR: &str = include_str!("../../../docs/first-hour.md");
 
+/// Pictures of the starter house for some topics, made by the test
+/// `help_pictures`.
+const PICTURES: [(&str, &[u8]); 8] = [
+    (
+        "First hour",
+        include_bytes!("../../../docs/help/first-hour.png"),
+    ),
+    (
+        "Draw walls",
+        include_bytes!("../../../docs/help/draw-walls.png"),
+    ),
+    (
+        "Doors, windows",
+        include_bytes!("../../../docs/help/doors-windows.png"),
+    ),
+    ("Rooms", include_bytes!("../../../docs/help/rooms.png")),
+    ("Site", include_bytes!("../../../docs/help/site.png")),
+    (
+        "Schedules",
+        include_bytes!("../../../docs/help/schedules.png"),
+    ),
+    (
+        "Elevations",
+        include_bytes!("../../../docs/help/elevations.png"),
+    ),
+    ("Sheets", include_bytes!("../../../docs/help/sheets.png")),
+];
+
+/// The picture for a topic, if it has one, read the first time it is needed.
+fn picture(topic: &str) -> Option<iced::widget::image::Handle> {
+    static READ: LazyLock<Vec<(&str, iced::widget::image::Handle)>> = LazyLock::new(|| {
+        let read = PICTURES.iter().filter_map(|(topic, bytes)| {
+            let pixels = image::load_from_memory(bytes).ok()?.to_rgba8();
+            let (wide, high) = pixels.dimensions();
+            let handle = iced::widget::image::Handle::from_rgba(wide, high, pixels.into_raw());
+            Some((*topic, handle))
+        });
+        read.collect()
+    });
+    let found = READ.iter().find(|(name, _)| *name == topic);
+    found.map(|(_, handle)| handle.clone())
+}
+
 /// The version that is running.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -253,6 +296,11 @@ impl Help {
                 .style(text::secondary)
                 .into(),
             Some((name, says)) => column![text(name).size(16), written(says)]
+                .push(picture(name).map(|handle| {
+                    iced::widget::image(handle)
+                        .width(Fill)
+                        .content_fit(iced::ContentFit::Contain)
+                }))
                 .spacing(10)
                 .padding(iced::Padding::ZERO.right(14))
                 .into(),
@@ -622,6 +670,19 @@ mod tests {
             new.iter()
                 .all(|l| !l.contains("**") && !l.starts_with("##"))
         );
+    }
+
+    #[test]
+    fn pictures_are_of_topics_that_there_are() {
+        for (topic, _) in PICTURES {
+            assert!(TOPICS.iter().any(|(name, _)| *name == topic), "{topic}");
+            let shown = picture(topic).expect("it can be read");
+            assert!(matches!(
+                shown,
+                iced::widget::image::Handle::Rgba { width: 100.., .. }
+            ));
+        }
+        assert!(picture("Levels").is_none());
     }
 
     #[test]

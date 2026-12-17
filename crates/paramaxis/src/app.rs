@@ -22119,4 +22119,70 @@ mod tests {
         ui.0.doc.undo(1);
         assert!(ui.0.doc.tagged(view).is_empty());
     }
+
+    /// Makes the pictures in Help, in `docs/help`. Run it again when the
+    /// window changes:
+    /// `ICED_TEST_BACKEND=wgpu cargo test --release -p paramaxis help_pictures -- --ignored`
+    #[test]
+    #[ignore = "draws with the graphics card and writes into docs/help"]
+    fn help_pictures() {
+        use paramaxis_core::Facing;
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/help");
+        std::fs::create_dir_all(&folder).unwrap();
+        let scratch = std::env::temp_dir().join(format!("paramaxis-help-{}", std::process::id()));
+        std::fs::create_dir_all(&scratch).unwrap();
+        let window = Size::new(1500.0, 900.0);
+        // A part of the window, in its own units, as a picture no wider than it needs.
+        let save = |ui: &Ui, name: &str, part: [f32; 4]| {
+            let whole = scratch.join(format!("{name}-whole.png"));
+            let _ = std::fs::remove_file(scratch.join(format!("{name}-whole-wgpu.png")));
+            let mut s = Simulator::with_size(Settings::default(), window, ui.0.view());
+            // The first draw starts loading what is drawn later.
+            let _ = s.snapshot(&ui.0.theme());
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            let _ = s.snapshot(&ui.0.theme()).unwrap().matches_image(&whole);
+            // It is written with the name of the renderer added.
+            let drawn = image::open(scratch.join(format!("{name}-whole-wgpu.png"))).unwrap();
+            let scale = drawn.width() as f32 / window.width;
+            let [x, y, w, h] = part.map(|v| (v * scale) as u32);
+            let cut = drawn.crop_imm(x, y, w, h);
+            let wide = 900.min(cut.width());
+            let high = cut.height() * wide / cut.width();
+            let small = cut.resize_exact(wide, high, image::imageops::FilterType::Lanczos3);
+            small.save(folder.join(format!("{name}.png"))).unwrap();
+        };
+        let mut ui = Ui::with(sample::empty().unwrap());
+        let _ = ui.0.update(Message::File(files::Message::Starter));
+        ui.type_keys("zf");
+        let plan = [330.0, 165.0, 678.0, 485.0];
+        let model = [1008.0, 165.0, 492.0, 485.0];
+        save(&ui, "first-hour", [0.0, 0.0, 1500.0, 900.0]);
+        save(&ui, "rooms", plan);
+        save(&ui, "site", model);
+        save(&ui, "schedules", [330.0, 672.0, 1170.0, 160.0]);
+        // Part way through drawing a wall.
+        ui.type_keys("wa");
+        ui.click(PLAN);
+        ui.move_to(Point::new(PLAN.x + 160.0, PLAN.y));
+        save(&ui, "draw-walls", plan);
+        ui.named(key::Named::Escape);
+        ui.named(key::Named::Escape);
+        let window_id = ui.0.doc.types_in(Category::Windows).into_iter();
+        let mut windows = window_id.flat_map(|t| ui.0.doc.instances_of(t));
+        ui.0.set_selection(windows.next().into_iter().collect());
+        save(&ui, "doors-windows", [0.0, 165.0, 1005.0, 485.0]);
+        ui.0.set_selection(Default::default());
+        let _ =
+            ui.0.update(Message::Browser(browser::Message::Open(Panel::Elevation(
+                Source::Facing(Facing::South),
+            ))));
+        save(&ui, "elevations", [330.0, 165.0, 1170.0, 485.0]);
+        let sheet = ui.0.doc.sheets()[0];
+        let _ =
+            ui.0.update(Message::Browser(browser::Message::Open(Panel::Sheet(
+                sheet,
+            ))));
+        save(&ui, "sheets", [330.0, 165.0, 1170.0, 485.0]);
+        let _ = std::fs::remove_dir_all(&scratch);
+    }
 }

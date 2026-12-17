@@ -278,6 +278,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 267. Projects opened by double-clicking them in the Finder, whether Paramaxis is open or not, with IFC files under Open With
 268. Version and change notes: About Paramaxis in Help, a notice when a new version first runs, and --version for the app and the command line
 269. A starter house to look round and change, and a guide to the first hour in Help and docs/first-hour.md
+270. Pictures in Help of the starter house, for the first hour, walls, doors and windows, rooms, site, schedules, elevations and sheets, which the app makes of itself
 
 Cloud features are excluded, as in the spec (21).
 
@@ -321,7 +322,7 @@ Release:
 25. Files opened by double-clicking them (done)
 26. A version that says which it is, and notes of what changed (done)
 27. A project to start from that shows what there is, and a guide to the first hour (done)
-28. Help with pictures
+28. Help with pictures (done)
 29. A Windows build, its installer and a printing window there
 30. A Linux build
 31. Signed and notarised installers
@@ -752,6 +753,9 @@ engineer to look at the results of the structural and energy checks.
 - Only levels and grids can be copied and watched, not walls, columns or floors. A change of
   name there is not reported, and differences can be accepted or no longer watched, but not
   put off or commented on.
+- Help has pictures for eight topics only, and none of dialogs. They are made by the ignored test
+  `help_pictures` and kept in `docs/help`; they are not made again by themselves when the
+  window changes, so that test has to be run before a release.
 - The starter house is one floor of two rooms; it has no stair, section, structure or services
   to show those off. The first-hour guide is words only, and is checked by a test that follows
   its walls, doors, windows, tag and sheet, but not its floor, roof, room or dimension steps.
