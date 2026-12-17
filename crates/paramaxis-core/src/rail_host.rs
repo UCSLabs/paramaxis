@@ -267,6 +267,16 @@ impl Document {
         Some(parts)
     }
 
+    /// What the frame of a curtain wall's type is made of, if it says.
+    pub(crate) fn frame_coat(&self, wall: ElementId) -> Option<crate::Coat> {
+        let kind = self.type_record(self.type_of(wall).ok()?).ok()?;
+        let made = kind.values.get(&BuiltIn::FrameMaterial.into());
+        match made {
+            Some(Value::Material(Some(m))) => self.material(*m).ok().map(|m| m.coat),
+            _ => None,
+        }
+    }
+
     fn bare_railing_parts(&self, id: ElementId) -> Option<Vec<Prism>> {
         let railing = self.railing(id).ok()?;
         let make = self.railing_make(self.type_of(id).ok()?);

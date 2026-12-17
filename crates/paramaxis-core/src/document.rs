@@ -2386,6 +2386,7 @@ impl Document {
                 PanelWidth,
                 PanelHeight,
                 MullionWidth,
+                FrameMaterial,
                 TypeMark,
                 TypeComments,
                 Keynote,

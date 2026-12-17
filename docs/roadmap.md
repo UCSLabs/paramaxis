@@ -317,6 +317,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 306. Model lines have phases
 307. Model text made of one of the project's materials
 308. Railing types made of one of the project's materials
+309. Frames of curtain walls made of one of the project's materials
 
 Cloud features are excluded, as in the spec (21).
 
@@ -396,7 +397,7 @@ engineer to look at the results of the structural and energy checks.
   with no pictures of one's own, relief or lamps. Its sky does not change with the sun, and things
   are not reflected in each other. Both ends and the top of a wall look like its outside. Doors, windows,
   structure and parts of families have the colour and surface of their materials, but not
-  their patterns, on faces or where they are cut. Railings look like the material their type is made of, or steel; curtain wall frames and services still have fixed colours. Patterns do not turn with what they
+  their patterns, on faces or where they are cut. Railings and the frames of curtain walls look like the material their type says, or steel; services still have the colours of their systems. Patterns do not turn with what they
   fill where it is cut, and section boxes have none. Level floors have those of their faces in floor plans only, and level ceilings
   and soffits in ceiling plans. Walls and slopes have them in every other view, but not walls that lean, doors, structure and families, nor roofs in plans. Corners are not quoined, courses start at height 0 and
   cannot be moved on one wall. A pattern goes altogether where its lines are closer than 0.25 mm on paper. Materials of older projects stay plain until given one. They have no background or colour of their own,

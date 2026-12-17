@@ -204,7 +204,7 @@ fn everything() -> (Project, ElementId) {
             t.set_parameter(bars, BuiltIn::LowerRails, Value::Integer(4))?;
             t.set_parameter(bars, BuiltIn::PostSpacing, Value::Length(800.0))?;
             let bronze = Value::Material(Some(t.add_material("Bronze")?));
-            t.set_parameter(bars, BuiltIn::RailMaterial, bronze)?;
+            t.set_parameter(bars, BuiltIn::RailMaterial, bronze.clone())?;
             t.change_type(rail, bars)?;
             let curtain = t.duplicate_type(t.default_wall_type(), "Curtain")?;
             let grid = CurtainGrid {
@@ -213,6 +213,7 @@ fn everything() -> (Project, ElementId) {
                 mullion: 50.0,
             };
             t.set_curtain_grid(curtain, Some(grid))?;
+            t.set_parameter(curtain, BuiltIn::FrameMaterial, bronze.clone())?;
             let glazed = line(0.0, -180_000.0, 4000.0, -180_000.0);
             let glazed = WallPlacement::new(curtain, l1, glazed, WallExtent::Up(2700.0));
             let glazed = t.create_wall(&glazed)?;
@@ -2966,12 +2967,19 @@ fn files_saved_by_format_187_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_188_still_open() {
+    let doc = Document::from_file(include_str!("data/format-188.paramaxis")).unwrap();
+    assert!(doc.levels().len() >= 2);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_188_still_open() {
-    assert_eq!(FORMAT_VERSION, 188);
-    let text = include_str!("data/format-188.paramaxis");
+fn files_saved_by_format_189_still_open() {
+    assert_eq!(FORMAT_VERSION, 189);
+    let text = include_str!("data/format-189.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

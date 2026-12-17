@@ -402,6 +402,25 @@ fn curtain_walls_are_panels_and_mullions() {
     assert_eq!(glass(&h), 4 * 2);
     h.edit(|t| t.set_parameter(kind, BuiltIn::PanelWidth, Value::Length(1000.0)));
     assert_eq!(glass(&h), 6 * 2);
+    // Its frame is of what its type says.
+    let bronze = h.edit(|t| t.add_material("Bronze"));
+    let coat = h.p.doc.material(bronze).unwrap().coat;
+    let framed = |h: &Tower| {
+        h.parts(wall)
+            .iter()
+            .filter(|p| p.color == coat.color)
+            .count()
+    };
+    assert_eq!(framed(&h), 0);
+    h.edit(|t| t.set_parameter(kind, BuiltIn::FrameMaterial, Value::Material(Some(bronze))));
+    assert!(framed(&h) > 6, "{}", framed(&h));
+    assert!(
+        h.parts(wall)
+            .iter()
+            .filter(|p| p.color == coat.color)
+            .all(|p| p.texture == coat.texture)
+    );
+    assert_eq!(glass(&h), 6 * 2, "the glass stays as it is");
     // Panels go round a hole, less a sliver at each side.
     let l1 = h.p.l1;
     h.edit(|t| t.create_wall_opening(wall, l1, 500.0, 0.0, [900.0, 2100.0]));

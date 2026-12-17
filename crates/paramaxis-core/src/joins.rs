@@ -2291,7 +2291,7 @@ impl BuildingModel {
                 Some(wall) if wall.is_leaning() => Some(crate::slant::slanted(id, wall)),
                 Some(wall) => wall
                     .curtain
-                    .map(|grid| crate::curtain::curtain(id, wall, &grid)),
+                    .map(|grid| crate::curtain::curtain(id, wall, &grid, doc.frame_coat(id))),
                 None if let Some((host, o)) = self.openings.get(&id)
                     && !o.has_parts =>
                 {

@@ -468,7 +468,15 @@ fn around(piece: [f64; 4], holes: &[[f64; 4]], least: f64) -> Vec<[f64; 4]> {
 }
 
 /// The mullions and panels that a curtain wall is made of.
-pub(crate) fn curtain(id: ElementId, wall: &WallShape, grid: &CurtainGrid) -> ComponentShape {
+/// `frame` is what its mullions are made of, if not steel.
+pub(crate) fn curtain(
+    id: ElementId,
+    wall: &WallShape,
+    grid: &CurtainGrid,
+    frame: Option<crate::Coat>,
+) -> ComponentShape {
+    let look = frame.map(|c| c.texture);
+    let frame = frame.map_or(STEEL, |c| c.color);
     let g = &wall.geometry;
     let size = Point2::new(g.length(), wall.highest() - g.base_elevation);
     let even = wall.glazing.is_none();
@@ -535,7 +543,11 @@ pub(crate) fn curtain(id: ElementId, wall: &WallShape, grid: &CurtainGrid) -> Co
                 return;
             }
             for [from, to, low, high] in around(piece, &holes, least) {
-                prisms.push(prism(part(from, to, depth), low, high, color));
+                let mut made = prism(part(from, to, depth), low, high, color);
+                if let Some(look) = look.filter(|_| color == frame) {
+                    made.texture = look;
+                }
+                prisms.push(made);
             }
         };
     let least = half.max(1.0);
@@ -560,7 +572,7 @@ pub(crate) fn curtain(id: ElementId, wall: &WallShape, grid: &CurtainGrid) -> Co
                 &mut prisms,
                 [from, to, low.min(top), high.min(top)],
                 [0.0, 1.0],
-                STEEL,
+                frame,
                 least,
             );
         }
@@ -595,7 +607,7 @@ pub(crate) fn curtain(id: ElementId, wall: &WallShape, grid: &CurtainGrid) -> Co
                     &mut prisms,
                     [from, to, low.max(foot), high.min(top)],
                     [0.0, 1.0],
-                    STEEL,
+                    frame,
                     least,
                 );
             }

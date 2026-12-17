@@ -120,9 +120,9 @@ use crate::{
 /// 152 how types of dimension look, 153 tags that are turned, 154 which way floors span, 155 where the lines of tags bend and end, 156 tags about several things, 157 layers that wrap, 158 room lines that follow walls, 159 materials of doors, windows, structure and parts of families, 160 more designs of door and window, and the sizes of their frames, 161 lines for plans in families, 162 eaves cut square and returns at the ends of fascias, 163 the gaps at the ends of beams, 164 what is written with groups, 165 angles, curves and places on elevations and sections, 166 symbols, scale bars and writing in families, 167 parameters of views, sheets and schedules, 168 sheets that are upright or as large as their title block, 169 survey points and plans with true north up the sheet, 170 crops of other shapes, 171 colour schemes, 172 parts of families drawn as subcategories, 173 views set to design options, phase filters of the project's own and how phases are drawn, 174 ways of writing DWG and DXF files, 175 areas of ground and lines of contour labels, 176 row heights and lettering for each part of a schedule, 177 the sides that property lines are made from, 178 elements drawn otherwise in one view, 179 lists of sheets and views, 180 scope boxes, 181 grids and 3D views within them, 182 panel schedules, 183 summer time,
 /// 184 posts and rails of railing types, 185 shafts that follow walls, and
 /// 186 phases of model lines, 187 materials of model text, and 188 materials
-/// of railing types.
+/// of railing types, and 189 those of the frames of curtain walls.
 /// Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 188;
+pub const FORMAT_VERSION: u32 = 189;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
