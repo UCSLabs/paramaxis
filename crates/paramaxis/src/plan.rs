@@ -3203,6 +3203,18 @@ impl canvas::Program<Message> for Canvas<'_> {
                 whole.intersection(&shown)
             });
             // Drawn as if there were no crop, and then only some of it kept.
+            // Notes and tags that start inside the crop, if there is one.
+            let crop = self.plan.crop;
+            let starts_inside = |mark: &Mark| {
+                let at = match mark {
+                    Mark::Note(n) => n.note.at,
+                    Mark::Tag { at, .. } => *at,
+                    _ => return false,
+                };
+                crop.is_some_and(|[low, high]| {
+                    (low.x..=high.x).contains(&at.x) && (low.y..=high.y).contains(&at.y)
+                })
+            };
             let draw = |frame: &mut Frame, view: Transform| {
                 let size = frame.size();
                 for room in &self.plan.rooms {
@@ -3297,6 +3309,10 @@ impl canvas::Program<Message> for Canvas<'_> {
                     draw_line(frame, NamedLine::of(line), view, color);
                 }
                 for (id, mark) in &plan.marks {
+                    // Writing that starts inside is drawn whole, after.
+                    if starts_inside(mark) {
+                        continue;
+                    }
                     mark.draw(frame, view, plan.scale, plan.ink(*id, INK));
                 }
                 for callout in &plan.callouts {
@@ -3324,6 +3340,10 @@ impl canvas::Program<Message> for Canvas<'_> {
                             None => Path::rectangle(region.position(), region.size()),
                         };
                         frame.stroke(&path, dashed(FAINT));
+                    }
+                    // As in print.
+                    for (id, mark) in self.plan.marks.iter().filter(|(_, m)| starts_inside(m)) {
+                        mark.draw(frame, view, self.plan.scale, self.plan.ink(*id, INK));
                     }
                 }
             }

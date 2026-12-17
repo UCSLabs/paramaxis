@@ -330,6 +330,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 319. Spot slopes read ramps
 320. Project parameters that hold materials
 321. Area schemes say what they are for
+322. Notes and tags that start inside a crop are whole on screen too
 
 Cloud features are excluded, as in the spec (21).
 
@@ -556,8 +557,8 @@ engineer to look at the results of the structural and energy checks.
   rectangles. A mark that made a view cannot
   be turned into one that refers to another. Sections
   are never wider than their line, whatever their crop. A callout's outline
-  is not selected along with other things, only by itself. Writing that starts inside a
-  crop is printed whole, but cut off at the edge on screen.
+  is not selected along with other things, only by itself. Notes and tags that start inside a
+  crop are shown and printed whole, but their leaders are cut at its edge in print only.
 - In plans, curves are measured along the middle of walls, not their faces. On elevations and sections, angles, curves, coordinates and slopes are about one edge, found again
   by which way it ran and where it was on the thing: one that is changed into quite another shape can be about another edge than before. Slopes there are as steep as the edge looks, which for one that runs
   at an angle to the view is not as steep as it is. The surface of the ground has edges only where it is cut, and curves need three straight parts or more.
