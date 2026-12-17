@@ -20,6 +20,8 @@ pub const EXTENSION: &str = "paramaxis";
 #[derive(Debug, Clone)]
 pub enum Message {
     New,
+    /// The house to look round and learn with.
+    Starter,
     Open,
     Save,
     SaveAs,
@@ -53,6 +55,7 @@ pub enum Answer {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Leaving {
     New,
+    Starter,
     Open,
     /// The file that the system asked for.
     Given,
@@ -215,6 +218,7 @@ impl App {
         self.apply_drafts();
         match message {
             Message::New => self.leave(Leaving::New),
+            Message::Starter => self.leave(Leaving::Starter),
             Message::Open => self.leave(Leaving::Open),
             Message::Close => self.leave(Leaving::Close),
             Message::Given(path) => {
@@ -325,6 +329,13 @@ impl App {
             Leaving::New => {
                 let doc = sample::empty().expect("the starting model is valid");
                 let files = Files::new(&doc);
+                self.replace_document(doc, files);
+                Task::none()
+            }
+            Leaving::Starter => {
+                let doc = paramaxis_core::starter::house().expect("the starter house is valid");
+                let mut files = Files::new(&doc);
+                files.title = Some("Starter house".into());
                 self.replace_document(doc, files);
                 Task::none()
             }

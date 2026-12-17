@@ -17,6 +17,7 @@ use crate::tool::Tool;
 
 static README: &str = include_str!("../../../README.md");
 static CHANGES: &str = include_str!("../../../CHANGES.md");
+static FIRST_HOUR: &str = include_str!("../../../docs/first-hour.md");
 
 /// The version that is running.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -79,6 +80,8 @@ pub struct Help {
     notice: Option<usize>,
     /// Whether the version and what is new in it are shown instead.
     about_paramaxis: bool,
+    /// Whether the guide to the first hour is shown instead.
+    first_hour: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -92,6 +95,10 @@ pub enum Message {
     Notice(usize),
     /// Shows the version and what is new in it, or goes back from them.
     About(bool),
+    /// Shows the guide to the first hour, or goes back from it.
+    FirstHour(bool),
+    /// Opens the starter house that the guide is about.
+    Starter,
     Close,
 }
 
@@ -106,6 +113,7 @@ impl Help {
             search: String::new(),
             notice: None,
             about_paramaxis: false,
+            first_hour: false,
         }
     }
 
@@ -213,6 +221,9 @@ impl Help {
         if self.about_paramaxis {
             return about_paramaxis();
         }
+        if self.first_hour {
+            return first_hour();
+        }
         let found = self.found();
         // What is read stays among what was looked for.
         let shown = found.iter().find(|(name, _)| *name == self.topic);
@@ -256,6 +267,7 @@ impl Help {
                     .size(12)
                     .style(text::secondary),
                 space().width(Fill),
+                action("First-hour guide", Some(Message::FirstHour(true))),
                 action("About Paramaxis", Some(Message::About(true))),
                 action("Licences and notices", Some(Message::Notices(true))),
                 main("Done", Some(Message::Close)),
@@ -265,6 +277,69 @@ impl Help {
         ];
         dialog::show(body.spacing(12), 760.0, 520.0)
     }
+}
+
+/// The guide to the first hour: its parts as headings and its steps as
+/// numbered lines, with what to type standing out.
+fn first_hour<'a>() -> Element<'a, Message> {
+    let mut lines: Vec<String> = vec![];
+    for line in FIRST_HOUR.lines().skip_while(|l| l.starts_with("# ")) {
+        match lines.last_mut() {
+            Some(last) if line.starts_with("   ") => {
+                last.push(' ');
+                last.push_str(line.trim());
+            }
+            _ => lines.push(line.into()),
+        }
+    }
+    let shown = lines
+        .into_iter()
+        .filter(|l| !l.trim().is_empty())
+        .map(|line| {
+            let line = line.replace("**", "");
+            match line.strip_prefix("## ") {
+                Some(heading) => text(heading.to_string()).size(15).into(),
+                None => written_owned(line),
+            }
+        });
+    let body = column![
+        title("First hour", Some(Message::Close), None),
+        scrollable(
+            column(shown)
+                .spacing(8)
+                .padding(iced::Padding::ZERO.right(14))
+        )
+        .height(Fill),
+        row![
+            action("Back to help", Some(Message::FirstHour(false))),
+            space().width(Fill),
+            action("Open the starter house", Some(Message::Starter)),
+            main("Done", Some(Message::Close)),
+        ]
+        .spacing(8)
+        .align_y(Center),
+    ];
+    dialog::show(body.spacing(12), 760.0, 520.0)
+}
+
+/// The same as [`written`], for words made here.
+fn written_owned<'a>(says: String) -> Element<'a, Message> {
+    let parts: Vec<_> = says
+        .split('`')
+        .enumerate()
+        .map(|(i, part)| {
+            let words = span(part.to_string());
+            match i % 2 {
+                1 => words.font(Font::MONOSPACE),
+                _ => words,
+            }
+        })
+        .collect();
+    rich_text::<(), Message, _, _>(parts)
+        .size(13)
+        .line_height(1.5)
+        .width(Fill)
+        .into()
 }
 
 /// The version, and what is new in it.
@@ -320,6 +395,12 @@ impl App {
         match (message, &mut self.help) {
             (Message::Open, _) => self.help = Some(Help::about(self.topic())),
             (Message::Close, _) => self.help = None,
+            (Message::Starter, _) => {
+                self.help = None;
+                // Leaving the project either asks first or is done at once,
+                // so there is nothing for it to wait on here.
+                let _ = self.update_file(crate::files::Message::Starter);
+            }
             (Message::Choose(topic), Some(help)) => help.topic = topic,
             (Message::Search(search), Some(help)) => help.search = search,
             (Message::Notices(on), Some(help)) => {
@@ -328,6 +409,7 @@ impl App {
             }
             (Message::Notice(at), Some(help)) => help.notice = Some(at),
             (Message::About(on), Some(help)) => help.about_paramaxis = on,
+            (Message::FirstHour(on), Some(help)) => help.first_hour = on,
             _ => {}
         }
     }

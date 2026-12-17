@@ -8393,6 +8393,7 @@ impl App {
         use files::Message as F;
         vec![
             item("New project", "N", Message::File(F::New)),
+            item("Starter house", "", Message::File(F::Starter)),
             item("Open…", "O", Message::File(F::Open)),
             item("Save project", "S", Message::File(F::Save)),
             item("Save as…", "⇧S", Message::File(F::SaveAs)),
@@ -14443,6 +14444,77 @@ mod tests {
         send(&mut ui, manage::Message::Delete(own));
         assert_eq!(ui.0.doc.phase_filters().len(), 7);
         ui.choose("Done");
+    }
+
+    #[test]
+    fn the_first_hour_can_be_followed() {
+        let mut ui = Ui::with(sample::empty().unwrap());
+        let of = |ui: &Ui, category| -> usize {
+            let types = ui.0.doc.types_in(category).into_iter();
+            types.map(|t| ui.0.doc.instances_of(t).len()).sum()
+        };
+        // From Help, which shows the guide.
+        ui.named(key::Named::F1);
+        ui.act(|s| drop(s.click("First-hour guide").unwrap()));
+        ui.act(|s| drop(s.find("1. Look round the starter house").unwrap()));
+        ui.act(|s| drop(s.click("Open the starter house").unwrap()));
+        assert!(ui.0.help.is_none());
+        assert_eq!(ui.0.title(), "Starter house - Paramaxis");
+        assert_eq!(
+            (of(&ui, Category::Doors), of(&ui, Category::Windows)),
+            (2, 6)
+        );
+        let walls = of(&ui, Category::Walls);
+        let schedules = ui.0.doc.schedules().len();
+
+        // 2. Some walls.
+        ui.type_keys("wa");
+        let corners = [
+            PLAN,
+            Point::new(PLAN.x + 150.0, PLAN.y),
+            Point::new(PLAN.x + 150.0, PLAN.y + 120.0),
+        ];
+        for corner in corners {
+            ui.click(corner);
+        }
+        ui.named(key::Named::Escape);
+        ui.named(key::Named::Escape);
+        assert_eq!(of(&ui, Category::Walls), walls + 2, "{}", ui.0.status());
+
+        // 3. A door and a window, and what the window is.
+        ui.type_keys("dr");
+        ui.click(Point::new(PLAN.x + 75.0, PLAN.y));
+        ui.type_keys("wn");
+        ui.click(Point::new(PLAN.x + 150.0, PLAN.y + 60.0));
+        ui.type_keys("md");
+        assert_eq!(
+            (of(&ui, Category::Doors), of(&ui, Category::Windows)),
+            (3, 7)
+        );
+        ui.click(Point::new(PLAN.x + 150.0, PLAN.y + 60.0));
+        let picked = ui.0.view.selected.first().copied();
+        assert_eq!(
+            picked.and_then(|id| ui.0.doc.category(id).ok()),
+            Some(Category::Windows)
+        );
+        ui.act(|s| drop(s.find("Sill Height").unwrap()));
+
+        // 5. A tag on the door.
+        ui.named(key::Named::Escape);
+        let tags = of(&ui, Category::Tags);
+        ui.type_keys("tg");
+        ui.click(Point::new(PLAN.x + 75.0, PLAN.y));
+        ui.named(key::Named::Escape);
+        assert_eq!(of(&ui, Category::Tags), tags + 1, "{}", ui.0.status());
+        assert_eq!(ui.0.doc.schedules().len(), schedules);
+
+        // 6. A sheet.
+        let sheets = ui.0.doc.sheets().len();
+        ui.0.run(Command::Select);
+        ui.choose("–");
+        ui.choose("▸ Sheets");
+        ui.choose("New sheet");
+        assert_eq!(ui.0.doc.sheets().len(), sheets + 1);
     }
 
     #[test]

@@ -277,6 +277,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 266. Structural, heating and cooling, and energy results marked as indicative in their windows, reports and MCP answers
 267. Projects opened by double-clicking them in the Finder, whether Paramaxis is open or not, with IFC files under Open With
 268. Version and change notes: About Paramaxis in Help, a notice when a new version first runs, and --version for the app and the command line
+269. A starter house to look round and change, and a guide to the first hour in Help and docs/first-hour.md
 
 Cloud features are excluded, as in the spec (21).
 
@@ -319,7 +320,7 @@ Release:
 24. Structural and energy results marked as indicative wherever they are shown or written out (done)
 25. Files opened by double-clicking them (done)
 26. A version that says which it is, and notes of what changed (done)
-27. A project to start from that shows what there is, and a guide to the first hour
+27. A project to start from that shows what there is, and a guide to the first hour (done)
 28. Help with pictures
 29. A Windows build, its installer and a printing window there
 30. A Linux build
@@ -751,6 +752,9 @@ engineer to look at the results of the structural and energy checks.
 - Only levels and grids can be copied and watched, not walls, columns or floors. A change of
   name there is not reported, and differences can be accepted or no longer watched, but not
   put off or commented on.
+- The starter house is one floor of two rooms; it has no stair, section, structure or services
+  to show those off. The first-hour guide is words only, and is checked by a test that follows
+  its walls, doors, windows, tag and sheet, but not its floor, roof, room or dimension steps.
 - Double-clicking a project opens it on a Mac only, in the one window there is, after asking
   about unsaved changes; Windows and Linux will need the same when they are built. An IFC file
   is opened with Paramaxis only from Open With, not by double-clicking it.

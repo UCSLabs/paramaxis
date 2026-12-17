@@ -31,5 +31,6 @@ will open them.
   out.
 - **Assistants.** A built-in MCP server and a command line, `paramaxis-cli`.
 - **On a Mac.** Projects open by double-clicking them in the Finder.
+- **Getting started.** A starter house under File, and a guide to the first hour in Help.
 
 What it does not do yet is listed under Known gaps in `docs/roadmap.md`.
