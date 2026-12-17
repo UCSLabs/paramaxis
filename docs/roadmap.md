@@ -305,6 +305,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 294. Edges of floors and roofs follow both parts of a wall that is split
 295. Shafts shown in 3D and elevations, as lines round them
 296. Where the parts of a section that jogs meet is marked in its view
+297. Lists of types for braces and beam systems, which start the right tool
 
 Cloud features are excluded, as in the spec (21).
 
@@ -368,8 +369,7 @@ engineer to look at the results of the structural and energy checks.
   only, without kerning or letters that join, and reads from left to right. Its material is a colour
   from a short list, not one of the project's materials.
 - Buttons added to the top
-  bar go in the order they were added. Panels put away stay away when the window is wide enough for them. Railings, braces and beam
-  systems have no list of types on their buttons. Tabs of a pane left over for want of room are listed by name only, and cannot be dragged from that list. Pipes as single lines follow it in plans only.
+  bar go in the order they were added. Panels put away stay away when the window is wide enough for them. Railings have one type, and so no list of types on their button. Tabs of a pane left over for want of room are listed by name only, and cannot be dragged from that list. Pipes as single lines follow it in plans only.
   In elevations at an angle to a family, its parts
   go by the nearer side. Clashes, linked projects and IFC files go by the fine level. Styles and shadows of
   elevations, sections and 3D go on sheets and into PDFs as pictures of up to 200 dots to the inch, with

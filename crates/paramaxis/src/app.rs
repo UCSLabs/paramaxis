@@ -143,6 +143,8 @@ pub enum Message {
     Kinds(Option<Kinds>),
     /// Goes to draw something of a type.
     Start(ElementId),
+    /// Starts a kind of structure with one of its types.
+    StartStructure(StructureKind, ElementId),
     DeleteNode(ElementId),
     /// Copies a 3D view that has a name.
     Duplicate3d(ElementId),
@@ -241,6 +243,8 @@ pub enum Message {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Kinds {
     Of(Category),
+    /// Those of one kind of structure, which may share types with another.
+    Structure(StructureKind),
     Components,
     /// Not types, but what can be selected.
     Switches,
@@ -1411,6 +1415,13 @@ impl App {
                 self.type_menu = None;
                 self.start_type(kind);
             }
+            Message::StartStructure(structure, kind) => {
+                self.type_menu = None;
+                self.run(Command::Structure(structure));
+                if let Some(Tool::Structure(t)) = &mut self.tool {
+                    t.settings.type_id = kind;
+                }
+            }
             Message::DeleteNode(id) => self.change("Delete", |t| t.delete(id)),
             Message::SelectType(kind) => {
                 self.set_selection(self.doc.instances_of(kind).into_iter().collect());
@@ -2320,6 +2331,7 @@ impl App {
         let categories = match kinds {
             Kinds::Switches => return self.switches(),
             Kinds::Of(category) => vec![category],
+            Kinds::Structure(structure) => vec![structure.category()],
             Kinds::Components => {
                 let all = self.doc.loaded_families().into_iter().map(|(_, c)| c);
                 let all = all.filter(|c| !c.is_hosted() && !c.is_for_drawings());
@@ -2334,7 +2346,14 @@ impl App {
             _ => &[],
         };
         let name = |id| self.doc.name(id).unwrap_or_default();
-        let types = categories.into_iter().flat_map(|c| self.doc.types_in(c));
+        let types: Vec<_> = match kinds {
+            Kinds::Structure(structure) => structure.types(&self.doc),
+            _ => categories
+                .into_iter()
+                .flat_map(|c| self.doc.types_in(c))
+                .collect(),
+        };
+        let types = types.into_iter();
         let along = along.iter().flat_map(|c| self.doc.types_in(*c)).take(10);
         // No more than there is room for on a small screen.
         let room = 24 - along.clone().count();
@@ -2343,7 +2362,10 @@ impl App {
             Item::Action {
                 label: format!("{family}: {}", name(id)),
                 shortcut: String::new(),
-                message: Some(Message::Start(id)),
+                message: Some(match kinds {
+                    Kinds::Structure(structure) => Message::StartStructure(structure, id),
+                    _ => Message::Start(id),
+                }),
             }
         });
         let types: Vec<_> = types.collect();
@@ -7238,8 +7260,11 @@ impl App {
                             .choices(Message::Kinds(Some(Kinds::Of(Category::Trusses)))),
                     ],
                     vec![
-                        structure(i::BRACE, "Brace", StructureKind::Brace),
-                        structure(i::BEAM_SYSTEM, "Beam system", StructureKind::System),
+                        structure(i::BRACE, "Brace", StructureKind::Brace)
+                            .choices(Message::Kinds(Some(Kinds::Structure(StructureKind::Brace)))),
+                        structure(i::BEAM_SYSTEM, "Beam system", StructureKind::System).choices(
+                            Message::Kinds(Some(Kinds::Structure(StructureKind::System))),
+                        ),
                     ],
                 ),
                 P::new(
@@ -16452,6 +16477,25 @@ mod tests {
         let beams = ui.0.doc.types_in(Category::StructuralFraming);
         let _ = ui.0.update(Message::Start(beams[3]));
         assert!(matches!(&ui.0.tool, Some(Tool::Structure(t)) if t.settings.type_id == beams[3]));
+
+        // A brace starts as a brace, though its types are those of beams.
+        let _ =
+            ui.0.update(Message::Kinds(Some(Kinds::Structure(StructureKind::Brace))));
+        let name = format!(
+            "{}: {}",
+            ui.0.doc
+                .family_of(beams[2])
+                .and_then(|f| ui.0.doc.name(f))
+                .unwrap(),
+            ui.0.doc.name(beams[2]).unwrap()
+        );
+        ui.choose(&name);
+        assert!(matches!(&ui.0.tool, Some(Tool::Structure(t))
+            if t.kind == StructureKind::Brace && t.settings.type_id == beams[2]));
+        let systems = StructureKind::System.types(&ui.0.doc);
+        let _ =
+            ui.0.update(Message::StartStructure(StructureKind::System, systems[0]));
+        assert!(matches!(&ui.0.tool, Some(Tool::Structure(t)) if t.kind == StructureKind::System));
 
         // Small buttons have types to start with too, from the arrow beside them.
         ui.0.tool = None;
