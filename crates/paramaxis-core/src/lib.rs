@@ -253,7 +253,7 @@ pub use upright_cut::{
     CutFace, CutLayers, Plane, cut_faces, cut_layers, depths, extent, stepped_faces, stepped_layers,
 };
 pub use view::{
-    DetailLevel, DetailScales, FilterUse, Graphics, Levels, Look, Setting, Sides, Sight,
+    DetailLevel, DetailScales, Details, FilterUse, Graphics, Levels, Look, Setting, Sides, Sight,
     ViewFilter, ViewSettings, ViewTemplate, VisualStyle,
 };
 pub use walk::{EYE_HEIGHT, Stop, Walk};

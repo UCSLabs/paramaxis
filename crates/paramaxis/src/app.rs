@@ -19056,6 +19056,23 @@ mod tests {
         assert!(layers(&ui) > 0);
         let _ = ui.0.update(Message::Detail(view, None));
         assert_eq!(layers(&ui), 0);
+        // Or of walls alone, in Visibility.
+        ui.type_keys("vg");
+        assert!(ui.0.visibility.is_some());
+        let send = |ui: &mut Ui, m| drop(ui.0.update(Message::Visibility(m)));
+        let walls = |d| visibility::Message::Detail(Category::Walls, d);
+        send(&mut ui, walls(medium));
+        assert!(layers(&ui) > 0);
+        let details = |ui: &Ui| ui.0.doc.view_settings(view).unwrap().details.len();
+        assert_eq!(details(&ui), 1);
+        send(
+            &mut ui,
+            visibility::Message::Detail(Category::Floors, medium),
+        );
+        assert_eq!(details(&ui), 2);
+        send(&mut ui, walls(None));
+        assert_eq!((layers(&ui), details(&ui)), (0, 1));
+        send(&mut ui, visibility::Message::Close);
     }
 
     #[test]

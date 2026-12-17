@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use glam::DVec2;
 use paramaxis_core::{
-    BuildingModel, CLOUD_SLICE, Category, Coat, Design, DetailLevel, Document, ElementId, Line2,
+    BuildingModel, CLOUD_SLICE, Category, Coat, Design, Details, Document, ElementId, Line2,
     Placed, Point2, Prism, Result, ShaftShape, SlabShape, Surface, WallOpening, WallShape,
 };
 
@@ -276,7 +276,7 @@ pub fn with_symbols(
     mut walls: Vec<PlanWall>,
     level: ElementId,
     cut_height: f64,
-    detail: DetailLevel,
+    details: &Details,
 ) -> Vec<PlanWall> {
     let cut = doc.elevation(level).unwrap_or(0.0) + cut_height;
     for opening in walls.iter_mut().flat_map(|w| &mut w.openings) {
@@ -286,6 +286,7 @@ pub fn with_symbols(
         if shape.lines.is_empty() {
             continue;
         }
+        let detail = details.of(shape.category);
         let lines = shape.lines.iter().filter(|l| l.levels.has(detail));
         let parts = shape.parts_at(detail).filter(|p| {
             let (low, high) = p.extent();
@@ -405,7 +406,7 @@ pub fn components_on(
     model: &BuildingModel,
     level: ElementId,
     cut_height: f64,
-    detail: DetailLevel,
+    details: &Details,
 ) -> Result<Vec<PlanSlab>> {
     let bottom = doc.elevation(level)?;
     // Services are mostly overhead, but shown in the plan of their level.
@@ -419,7 +420,9 @@ pub fn components_on(
     let shown = shown.map(|c| {
         let mut parts: Vec<_> = {
             let cut = bottom + cut_height;
-            c.parts_at(detail).filter(|p| p.is_on_plan(cut)).collect()
+            c.parts_at(details.of(c.category))
+                .filter(|p| p.is_on_plan(cut))
+                .collect()
         };
         // Only as much of a stair as is below the cut, and not far down.
         parts.retain(|p| {
@@ -441,7 +444,10 @@ pub fn components_on(
                 loops.filter(|(l, _)| l.len() > 2).unzip()
             }
         };
-        let lines = c.lines.iter().filter(|l| l.levels.has(detail));
+        let lines = c
+            .lines
+            .iter()
+            .filter(|l| l.levels.has(details.of(c.category)));
         let lines = lines.map(|l| (l.line, l.part));
         let symbol = c.symbol.iter().map(|l| (*l, None));
         let (ridges, ridge_parts) = symbol.chain(lines).unzip();

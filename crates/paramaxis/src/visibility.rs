@@ -196,6 +196,8 @@ pub enum Message {
     Help,
     Show(Category, bool),
     Draw(Category, Graphics),
+    /// How much of a category a plan shows, or `None` for as much as the rest.
+    Detail(Category, Option<paramaxis_core::DetailLevel>),
     /// Uses a filter that exists, or a new one for a category.
     AddFilter(FilterChoice),
     ShowFilter(usize, bool),
@@ -314,6 +316,8 @@ pub fn apply(settings: &mut ViewSettings, message: &Message) {
         Message::Show(category, true) => drop(settings.hidden.remove(category)),
         Message::Show(category, false) => drop(settings.hidden.insert(*category)),
         Message::Draw(category, graphics) => settings.set_graphics(*category, *graphics),
+        Message::Detail(category, Some(level)) => drop(settings.details.insert(*category, *level)),
+        Message::Detail(category, None) => drop(settings.details.remove(category)),
         Message::ShowFilter(i, on) => settings.filters[*i].visible = *on,
         Message::DrawFilter(i, graphics) => settings.filters[*i].graphics = *graphics,
         Message::RemoveFilter(i) => drop(settings.filters.remove(*i)),
@@ -399,6 +403,34 @@ pub fn line_patterns<'a, M: Clone + 'a>(
         .into()
 }
 
+/// How much of a category a plan shows.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct DetailChoice(Option<paramaxis_core::DetailLevel>);
+
+impl fmt::Display for DetailChoice {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.0.map_or("By view", |d| d.name()))
+    }
+}
+
+fn detail_of<'a>(
+    category: Category,
+    current: Option<paramaxis_core::DetailLevel>,
+) -> Element<'a, Message> {
+    let levels = paramaxis_core::DetailLevel::ALL.map(Some);
+    let all: Vec<_> = std::iter::once(None)
+        .chain(levels)
+        .map(DetailChoice)
+        .collect();
+    pick_list(all, Some(DetailChoice(current)), move |c| {
+        Message::Detail(category, c.0)
+    })
+    .text_size(TEXT_SIZE)
+    .padding([1, 6])
+    .width(90)
+    .into()
+}
+
 /// A colour and whether to fade, for a category or a filter, and a way to its lines.
 fn graphics<'a>(current: Graphics, of: Lines) -> Element<'a, Message> {
     let change = move |graphics| of.draw(graphics);
@@ -469,6 +501,7 @@ impl Visibility {
             let all = crate::review::upright_categories(doc, &settings.hidden);
             categories.retain(|c| all.contains(c));
         }
+        let upright = self.target.is_upright(doc);
         let categories = categories.into_iter().map(|category| {
             let current = settings.graphics.get(&category).copied();
             let show = checkbox(!settings.hidden.contains(&category))
@@ -476,12 +509,13 @@ impl Visibility {
                 .size(14)
                 .text_size(TEXT_SIZE)
                 .on_toggle(move |on| Message::Show(category, on));
-            row![
-                container(show).width(Fill),
-                graphics(current.unwrap_or_default(), Lines::Of(category)),
-            ]
-            .align_y(Center)
-            .into()
+            let detail = settings.details.get(&category).copied();
+            row![container(show).width(Fill)]
+                .push((!upright).then(|| detail_of(category, detail)))
+                .push(graphics(current.unwrap_or_default(), Lines::Of(category)))
+                .spacing(8)
+                .align_y(Center)
+                .into()
         });
         let filters = settings.filters.iter().enumerate().map(|(i, used)| {
             let FilterUse {
@@ -526,7 +560,7 @@ impl Visibility {
                     scrollable(column(categories).spacing(5).padding([0, 14])).height(Fill),
                 ]
                 .spacing(6)
-                .width(Fill),
+                .width(iced::FillPortion(if upright { 1 } else { 3 })),
                 rule::vertical(1),
                 column![
                     heading("Filters, the first having the last word"),
@@ -535,7 +569,7 @@ impl Visibility {
                 ]
                 .push(design_options(doc, &settings))
                 .spacing(8)
-                .width(Fill),
+                .width(iced::FillPortion(if upright { 1 } else { 2 })),
             ]
             .spacing(14)
             .height(Fill),

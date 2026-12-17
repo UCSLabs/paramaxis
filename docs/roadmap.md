@@ -319,6 +319,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 308. Railing types made of one of the project's materials
 309. Frames of curtain walls made of one of the project's materials
 310. Tooltips of buttons say what they do
+311. Detail level of one category in a plan, in Visibility
 
 Cloud features are excluded, as in the spec (21).
 
@@ -528,8 +529,8 @@ engineer to look at the results of the structural and energy checks.
   trays and both sides, are not in the print window, and neither is hiding marks of views or crop edges. The 3D view in
   front is printed as a picture of 1920 by 1080 dots, with the background that it has on screen. Text in
   PDFs is Helvetica, or if it has other letters the font that the window shows it in. Arabic and the like may come out backwards when it is copied from a PDF, and lines that mix looks in other alphabets may have uneven gaps.
-- Detail level cannot be changed for one category,
-  nor the patterns and transparency of faces. Underlays show one whole level as it is usually cut, without its rooms, writing or grids,
+- Detail level can be changed for one category in plans, in Visibility, but not in elevations, sections or 3D,
+  and the patterns and transparency of faces. Underlays show one whole level as it is usually cut, without its rooms, writing or grids,
   and only their walls are snapped to.
 - The five usual line patterns cannot be changed. A dot is a very short dash. Subcategories
   are drawn in their own way in plans only: elevations, sections and 3D views draw the parts

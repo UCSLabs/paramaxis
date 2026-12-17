@@ -73,6 +73,27 @@ pub enum DetailLevel {
     Fine,
 }
 
+/// How much of each category a view shows.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Details {
+    pub usual: DetailLevel,
+    pub by: BTreeMap<Category, DetailLevel>,
+}
+
+impl Details {
+    /// The same for everything.
+    pub fn all(usual: DetailLevel) -> Self {
+        Self {
+            usual,
+            by: BTreeMap::new(),
+        }
+    }
+
+    pub fn of(&self, category: Category) -> DetailLevel {
+        self.by.get(&category).copied().unwrap_or(self.usual)
+    }
+}
+
 impl DetailLevel {
     pub const ALL: [Self; 3] = [Self::Coarse, Self::Medium, Self::Fine];
 
@@ -330,6 +351,9 @@ pub struct ViewSettings {
     /// `None` for what suits the scale.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<DetailLevel>,
+    /// Categories shown in more or less detail than the rest, in plans.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub details: BTreeMap<Category, DetailLevel>,
     #[serde(default, skip_serializing_if = "VisualStyle::is_usual")]
     pub style: VisualStyle,
     /// Whether the sun casts them, on plans that look down.
@@ -381,6 +405,7 @@ impl ViewSettings {
         if takes(Setting::Visibility) {
             made.hidden = other.hidden.clone();
             made.graphics = other.graphics.clone();
+            made.details = other.details.clone();
             made.filters = other.filters.clone();
             made.options = other.options.clone();
         }
@@ -398,6 +423,7 @@ impl Default for ViewSettings {
             filters: vec![],
             phase_filter: PhaseFilter::default(),
             detail: None,
+            details: BTreeMap::new(),
             style: VisualStyle::default(),
             shadows: false,
             to_north: false,
@@ -746,6 +772,14 @@ impl Document {
     pub fn detail_level(&self, settings: &ViewSettings) -> DetailLevel {
         let suits = || self.detail_scales().at(settings.scale);
         settings.detail.unwrap_or_else(suits)
+    }
+
+    /// That of a view, and of the categories that it shows otherwise.
+    pub fn details(&self, settings: &ViewSettings) -> Details {
+        Details {
+            usual: self.detail_level(settings),
+            by: settings.details.clone(),
+        }
     }
 
     /// How many times smaller than life a view is when printed.

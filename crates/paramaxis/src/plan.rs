@@ -732,21 +732,27 @@ impl Plan {
         self.hides_crop = doc.hides_crop(self.id);
         self.shape = doc.crop_shape(self.id).cloned();
         let settings = doc.view_settings(self.id).ok();
-        let detail = settings
-            .as_ref()
-            .map_or(DetailLevel::Coarse, |s| doc.detail_level(s));
+        let details = settings.as_ref().map_or_else(
+            || paramaxis_core::Details::all(DetailLevel::Coarse),
+            |s| doc.details(s),
+        );
+        let detail = details.usual;
         self.detail = detail;
         self.style = settings.map_or(VisualStyle::default(), |s| s.style);
         self.thin.clear();
-        if detail < DetailLevel::Fine {
-            self.thin = doc.thin_runs(level).into_iter().collect();
-        }
+        let thin = doc.thin_runs(level).into_iter();
+        let thin = thin.filter(|(id, _)| {
+            let category = doc.category(*id).unwrap_or(Category::Pipes);
+            details.of(category) < DetailLevel::Fine
+        });
+        self.thin = thin.collect();
         self.shades.clear();
         if self.style.is_colored() {
             let elevation = doc.elevation(level).unwrap_or_default() + cut.unwrap_or(CUT_HEIGHT);
             let built = model.components().values();
             let built = built.filter_map(|c| {
-                let seen = c.parts_at(detail).filter(|p| p.is_on_plan(elevation));
+                let seen = c.parts_at(details.of(c.category));
+                let seen = seen.filter(|p| p.is_on_plan(elevation));
                 let top = seen.max_by(|a, b| a.high.total_cmp(&b.high))?;
                 Some((c.id, rgb(top.color)))
             });
@@ -820,8 +826,8 @@ impl Plan {
             walls_on(doc, model.walls(), level, cut.unwrap_or(CUT_HEIGHT)).unwrap_or_default();
         let walls = std::mem::take(&mut self.walls);
         let at = cut.unwrap_or(CUT_HEIGHT);
-        self.walls = with_symbols(doc, model, walls, level, at, detail);
-        if detail >= DetailLevel::Medium {
+        self.walls = with_symbols(doc, model, walls, level, at, &details);
+        if details.of(Category::Walls) >= DetailLevel::Medium {
             let cut = cut.unwrap_or(CUT_HEIGHT);
             self.layers = layers_on(doc, model.walls(), &self.walls, level, cut);
             self.layer_shapes = layer_shapes_on(doc, model.walls(), &self.walls, level, cut);
@@ -842,7 +848,7 @@ impl Plan {
         let faces = self.slabs.iter().filter(|s| s.category == Category::Floors);
         let faces = faces.filter_map(|s| Some((s.id, doc.face_of(s.id, false)?)));
         self.faces = faces.collect();
-        let placed = components_on(doc, model, level, cut.unwrap_or(CUT_HEIGHT), detail);
+        let placed = components_on(doc, model, level, cut.unwrap_or(CUT_HEIGHT), &details);
         self.slabs.extend(placed.unwrap_or_default());
         let scheme = self.kind.scheme();
         self.lines = lines_on(doc, level, scheme);

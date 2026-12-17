@@ -8,7 +8,7 @@ headed with the same number. The app shows the section that matches it.
 
 ## 0.1.0 (not yet released)
 
-The first version, for trying out. Projects saved by it are file format 189, and later versions
+The first version, for trying out. Projects saved by it are file format 190, and later versions
 will open them.
 
 - **Modelling.** Walls with layers, profiles, slants, sweeps and reveals; curtain walls; doors and

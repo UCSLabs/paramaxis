@@ -42,7 +42,8 @@ impl Under {
     ) -> Self {
         let cut = if up { CEILING_CUT } else { CUT_HEIGHT };
         let walls = walls_on(doc, model.walls(), level, cut).unwrap_or_default();
-        let mut walls = with_symbols(doc, model, walls, level, cut, detail);
+        let details = paramaxis_core::Details::all(detail);
+        let mut walls = with_symbols(doc, model, walls, level, cut, &details);
         let slabs = match up {
             true => {
                 walls.retain(|w| w.is_cut);
@@ -50,7 +51,7 @@ impl Under {
             }
             false => {
                 let mut slabs = slabs_on(doc, model, level, cut).unwrap_or_default();
-                let placed = components_on(doc, model, level, cut, detail);
+                let placed = components_on(doc, model, level, cut, &details);
                 slabs.extend(placed.unwrap_or_default());
                 slabs
             }
