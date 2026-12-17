@@ -22290,6 +22290,34 @@ mod tests {
     }
 
     #[test]
+    fn a_plan_template_has_a_cut_height_to_type() {
+        let (mut ui, _) = room();
+        ui.named(key::Named::Escape);
+        let plan = ui.0.active_plan().unwrap();
+        ui.0.last_view = Some(Panel::Plan(plan));
+        ui.0.run(Command::Review(review::Page::Templates));
+        ui.choose("New from this view");
+        let template = ui.0.template_on(Panel::Plan(plan)).unwrap();
+        let cut = |ui: &Ui| ui.0.doc.view_settings(plan).unwrap().cut_height;
+        ui.enter("Template Cut Height", "1500");
+        assert_eq!(cut(&ui), Some(1500.0), "{}", ui.0.status());
+        assert!(
+            ui.0.doc
+                .governs(Some(template), paramaxis_core::Setting::CutHeight)
+        );
+        ui.enter("Template Cut Height", "high");
+        assert!(ui.0.status().contains("millimetres"), "{}", ui.0.status());
+        assert_eq!(cut(&ui), Some(1500.0));
+        for m in [
+            crate::templates::Message::Cut(String::new()),
+            crate::templates::Message::Named,
+        ] {
+            let _ = ui.0.update(Message::Review(review::Message::Templates(m)));
+        }
+        assert_eq!(cut(&ui), None, "as usual again");
+    }
+
+    #[test]
     fn templates_are_kept_in_order_and_followed_by_any_view() {
         use crate::templates::Message as M;
         let (mut ui, _) = room();

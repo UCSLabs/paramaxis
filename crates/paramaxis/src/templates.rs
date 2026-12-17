@@ -25,6 +25,8 @@ pub struct Draft {
     view: Option<Panel>,
     chosen: Option<ElementId>,
     name: Option<String>,
+    /// The cut height as it is being typed, in millimetres.
+    cut: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -41,6 +43,8 @@ pub enum Message {
     Delete,
     Name(String),
     Named,
+    /// The cut height of plans, as it is typed.
+    Cut(String),
     Scale(u32),
     Detail(Option<DetailLevel>),
     Style(VisualStyle),
@@ -62,6 +66,7 @@ impl App {
             view,
             chosen: chosen.or(self.doc.templates().first().copied()),
             name: None,
+            cut: None,
         };
     }
 
@@ -113,6 +118,28 @@ impl App {
         }
     }
 
+    /// Takes the cut height that was typed: none for as usual, or so many
+    /// millimetres above the level.
+    fn keep_cut_height(&mut self) {
+        let draft = &mut self.review.templates;
+        let (Some(typed), Some(id)) = (draft.cut.take(), draft.chosen) else {
+            return;
+        };
+        let typed = typed.trim().trim_end_matches("mm").trim();
+        let height = match typed {
+            "" => None,
+            typed => match typed.parse::<f64>() {
+                Ok(h) if h.is_finite() && h > 0.0 => Some(h),
+                _ => {
+                    let why = "The cut height is a number of millimetres above the level.";
+                    self.notice = Some(why.into());
+                    return;
+                }
+            },
+        };
+        self.edit_template(id, |s| s.cut_height = height);
+    }
+
     /// Opens the dialog for what a view shows, or for its template if that says.
     pub fn open_visibility(&mut self, view: Panel) {
         let template = self.template_on(view);
@@ -145,7 +172,12 @@ impl App {
             self.review.templates.name = Some(name);
             return;
         }
+        if let M::Cut(typed) = message {
+            self.review.templates.cut = Some(typed);
+            return;
+        }
         self.keep_template_name();
+        self.keep_cut_height();
         let Draft { view, chosen, .. } = self.review.templates;
         match (message, view, chosen) {
             (M::Choose(id), ..) => self.review.templates.chosen = Some(id),
@@ -395,14 +427,20 @@ fn said<'a>(
         field("Phase filter", Setting::PhaseFilter, picker(phases))
     };
     let cut = (!template.upright).then(|| {
-        let height = settings.cut_height;
-        let height = height.map(|h| crate::properties::number(h, " mm"));
-        let height = height.unwrap_or("As usual".into());
-        field(
-            "Cut height",
-            Setting::CutHeight,
-            text(height).size(TEXT_SIZE).into(),
-        )
+        let height = settings
+            .cut_height
+            .map(|h| crate::properties::number(h, ""));
+        let height = draft.cut.clone().or(height).unwrap_or_default();
+        let input = text_input("As usual", &height)
+            .id("Template Cut Height")
+            .size(TEXT_SIZE)
+            .padding([3, 6])
+            .on_input(Message::Cut)
+            .on_submit(Message::Named);
+        let input = row![input, text("mm").size(TEXT_SIZE)]
+            .spacing(4)
+            .align_y(Center);
+        field("Cut height", Setting::CutHeight, input.into())
     });
     let shadows = checkbox(settings.shadows)
         .label("On")
