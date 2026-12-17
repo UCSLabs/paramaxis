@@ -5,10 +5,32 @@ use crate::stair::{Frame, STEEL, Stair, StairRules, prism, run_risers};
 use crate::stair_landing::way_round;
 use crate::{Line2, Point2};
 
-/// Half as wide as a post.
-const POST: f64 = 20.0;
-/// How far apart posts are, at most.
+/// What a type of railing says of its posts and rails.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RailingMake {
+    /// How far apart posts are, at most.
+    pub apart: f64,
+    /// How wide a post is, each way.
+    pub post: f64,
+    /// Rails under the handrail, spaced evenly between it and the floor.
+    pub lower: u32,
+}
+
+impl Default for RailingMake {
+    fn default() -> Self {
+        Self {
+            apart: 1000.0,
+            post: 40.0,
+            lower: 1,
+        }
+    }
+}
+
+/// How far apart posts of stairs are, at most.
 const APART: f64 = 1000.0;
+
+/// The most rails a railing can have under its handrail.
+pub const MOST_RAILS: i64 = 8;
 /// Less of a turn than this is part of a curve, which has no post at each.
 const CORNER: f64 = 0.3;
 /// How far rails are in from the edge of a stair.
@@ -46,7 +68,8 @@ fn turned(a: (f64, f64), b: (f64, f64)) -> f64 {
 
 /// A handrail and a lower rail through places, `height` over each, on posts.
 /// Lengths of it are mitred where they meet.
-pub(crate) fn rails(stops: &[Stop], height: f64) -> Vec<Prism> {
+pub(crate) fn rails(stops: &[Stop], height: f64, make: RailingMake) -> Vec<Prism> {
+    let (half, apart) = (make.post / 2.0, make.apart);
     let mut through: Vec<Stop> = vec![];
     for stop in stops {
         match through.last_mut() {
@@ -77,7 +100,7 @@ pub(crate) fn rails(stops: &[Stop], height: f64) -> Vec<Prism> {
 
     let mut prisms = vec![];
     let post = |frame: &Frame, along: f64, z: f64| {
-        let outline = frame.strip(along - POST, along + POST, POST);
+        let outline = frame.strip(along - half, along + half, half);
         prism(outline, z, z + height - 40.0, STEEL)
     };
     for (i, frame) in frames.iter().enumerate() {
@@ -87,16 +110,16 @@ pub(crate) fn rails(stops: &[Stop], height: f64) -> Vec<Prism> {
         let is_corner = |i: usize| turns[i].abs() > CORNER;
         // One at the far end of each length, and the first has another.
         if i == 0 && !is_closed {
-            let along = POST.min(length / 2.0);
+            let along = half.min(length / 2.0);
             prisms.push(post(frame, along, from.z + slope * along));
         }
-        let spaces = (length / APART).ceil().max(1.0) as u32;
+        let spaces = (length / apart).ceil().max(1.0) as u32;
         for n in 1..spaces {
             let along = length * f64::from(n) / f64::from(spaces);
             prisms.push(post(frame, along, from.z + slope * along));
         }
         if i + 1 == count && !is_closed {
-            let along = (length - POST).max(length / 2.0);
+            let along = (length - half).max(length / 2.0);
             prisms.push(post(frame, along, from.z + slope * along));
         } else if to.post || is_corner(i + 1) {
             prisms.push(post(frame, length, to.z));
@@ -107,10 +130,13 @@ pub(crate) fn rails(stops: &[Stop], height: f64) -> Vec<Prism> {
             let is_sharp = turn.abs() > 2.8 || cut.abs() > length / 2.0;
             if is_sharp { 0.0 } else { cut }
         };
-        for (low, high, half) in [
-            (height - 40.0, height, 25.0),
-            (height * 0.45, height * 0.45 + 20.0, 10.0),
-        ] {
+        // The handrail, and those under it evenly spaced.
+        let under = make.lower.min(MOST_RAILS as u32);
+        let lower = (1..=under).map(|n| {
+            let at = height * f64::from(n) / f64::from(under + 1);
+            (at, at + 20.0, 10.0)
+        });
+        for (low, high, half) in std::iter::once((height - 40.0, height, 25.0)).chain(lower) {
             let (start, end) = (mitre(turns[i], half), mitre(turns[i + 1], half));
             let outline = vec![
                 frame.at(-start, -half),
@@ -241,7 +267,7 @@ impl Stair {
                     }
                     if whole < 60.0 {
                         // No room for a rail between, so a post takes both.
-                        prisms.extend(rails(&stops, HEIGHT));
+                        prisms.extend(rails(&stops, HEIGHT, RailingMake::default()));
                         stops.clear();
                     }
                 }
@@ -266,7 +292,7 @@ impl Stair {
                 let head = frame.at(length, side[corners].1);
                 stops.push(Stop::new(head, base + to));
             }
-            prisms.extend(rails(&stops, HEIGHT));
+            prisms.extend(rails(&stops, HEIGHT, RailingMake::default()));
         }
         prisms
     }

@@ -354,6 +354,9 @@ built_ins! {
     ApparentLoad, "Apparent Load (VA)", Number, Other, Instance;
     CircuitCurrent, "Current (A)", Number, Other, Instance;
     CircuitRating, "Rating (A)", Number, Other, Instance;
+    PostSpacing, "Maximum Post Spacing", Length, Construction, Type;
+    PostWidth, "Post Width", Length, Construction, Type;
+    LowerRails, "Rails Under the Handrail", Integer, Construction, Type;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

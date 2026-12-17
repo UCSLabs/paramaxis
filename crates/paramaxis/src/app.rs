@@ -2307,6 +2307,7 @@ impl App {
             c if c.is_hosted() => self.run(Command::Opening(c)),
             c if c.is_slab() => self.run(Command::Slab(c)),
             Category::Stairs | Category::Ramps => self.run(Command::Stair(category)),
+            Category::Railings => self.run(Command::Railing),
             _ => {
                 let mut kinds = StructureKind::ALL.into_iter();
                 match kinds.find(|k| k.types(&self.doc).contains(&kind)) {
@@ -2322,6 +2323,7 @@ impl App {
             Some(Tool::Stair(t)) => t.settings.type_id = kind,
             Some(Tool::Structure(t)) => t.settings.type_id = kind,
             Some(Tool::Component(t)) => t.settings.type_id = kind,
+            Some(Tool::Railing(t)) => t.type_id = Some(kind),
             _ => {}
         }
     }
@@ -5110,7 +5112,12 @@ impl App {
                 self.stair_settings.insert(category, settings);
                 self.run(Command::Stair(category));
             }
-            Category::Railings => self.run(Command::Railing),
+            Category::Railings => {
+                self.run(Command::Railing);
+                if let Some(Tool::Railing(tool)) = &mut self.tool {
+                    tool.type_id = Some(type_id);
+                }
+            }
             _ if category.is_run() => {
                 let Some((kind, system)) = self.doc.run_kind(type_id).zip(self.doc.system_of(id))
                 else {
@@ -8497,7 +8504,21 @@ impl App {
             }),
             Some(Tool::Railing(rail)) => {
                 let label = "Goes up and down with what is under it";
-                Some(check(label, rail.follows, Message::RailFollows).into())
+                let kinds = self.doc.types_in(Category::Railings);
+                let name = |id| {
+                    let named = self.doc.name(id).unwrap_or_default();
+                    crate::revisions::Pick(id, named.into())
+                };
+                // What it is made in unless another is chosen.
+                let family = self.doc.system_family(Category::Railings);
+                let usual = family.and_then(|f| self.doc.types_of(f).first().copied());
+                let chosen = rail.type_id.or(usual).map(name);
+                let kinds: Vec<_> = kinds.into_iter().map(name).collect();
+                let kind = pick_list(kinds, chosen, |p| Message::Start(p.0))
+                    .text_size(12)
+                    .padding([3, 8]);
+                let follows = check(label, rail.follows, Message::RailFollows);
+                Some(row![kind, follows].spacing(12).align_y(Center).into())
             }
             // What it adds to has these already.
             Some(Tool::Tag(tag)) if tag.to.is_some() => None,
@@ -11529,6 +11550,21 @@ mod tests {
         let _ = ui.0.update(Message::Properties(to));
         let (low, high) = ui.0.model.components()[&rail[0]].extent();
         assert_eq!((low, high), (0.0, 1100.0));
+        // Another type, chosen from the list beside the button, is the one used.
+        let mut glass = None;
+        ui.0.change("Type", |t| {
+            glass = Some(t.duplicate_type(kind, "Bars")?);
+            Ok(())
+        });
+        let glass = glass.unwrap();
+        ui.0.run(Command::Railing);
+        // As the list in the options bar sends it.
+        let _ = ui.0.update(Message::Start(glass));
+        assert!(matches!(&ui.0.tool, Some(Tool::Railing(t)) if t.type_id == Some(glass)));
+        ui.click(screen(300.0, 1400.0));
+        ui.click(screen(3000.0, 1400.0));
+        ui.named(key::Named::Enter);
+        assert_eq!(ui.0.doc.instances_of(glass).len(), 1, "{}", ui.0.status());
     }
 
     #[test]

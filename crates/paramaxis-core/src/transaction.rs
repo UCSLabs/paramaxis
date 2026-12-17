@@ -2243,6 +2243,9 @@ pub(crate) fn is_stored(b: BuiltIn) -> bool {
             | BuiltIn::PanelMaterial
             | BuiltIn::GlassMaterial
             | BuiltIn::FinishMaterial
+            | BuiltIn::PostSpacing
+            | BuiltIn::PostWidth
+            | BuiltIn::LowerRails
             | BuiltIn::TypeMark
             | BuiltIn::TypeComments
             | BuiltIn::Keynote

@@ -81,6 +81,7 @@ mod project_parameter;
 pub mod purge;
 mod rail_host;
 mod rails;
+pub use rails::RailingMake;
 mod raise;
 mod region_type;
 mod regions;

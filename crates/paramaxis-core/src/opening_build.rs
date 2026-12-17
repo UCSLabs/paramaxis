@@ -309,6 +309,9 @@ pub(crate) fn check_make(b: BuiltIn, value: &Value) -> Result<()> {
         (BuiltIn::PanesAcross | BuiltIn::PanesUp, Value::Integer(v)) => {
             (1..=MOST_PANES).contains(v)
         }
+        (BuiltIn::PostSpacing, Value::Length(v)) => (100.0..=5000.0).contains(v),
+        (BuiltIn::PostWidth, Value::Length(v)) => (10.0..=200.0).contains(v),
+        (BuiltIn::LowerRails, Value::Integer(v)) => (0..=crate::rails::MOST_RAILS).contains(v),
         _ => true,
     };
     if is_fine {
@@ -317,6 +320,9 @@ pub(crate) fn check_make(b: BuiltIn, value: &Value) -> Result<()> {
     let limits = match b {
         BuiltIn::FrameWidth => "from 5 to 500 mm",
         BuiltIn::PanesAcross | BuiltIn::PanesUp => "from 1 to 12",
+        BuiltIn::PostSpacing => "from 100 to 5000 mm",
+        BuiltIn::PostWidth => "from 10 to 200 mm",
+        BuiltIn::LowerRails => "from 0 to 8",
         _ => "from 0 to 2000 mm",
     };
     Err(Error::InvalidValue(format!("{} goes {limits}", b.name())))

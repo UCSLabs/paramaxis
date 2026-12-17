@@ -8,7 +8,10 @@ use crate::document::wrong_kind;
 use crate::model::Shape;
 use crate::rails::{Stop, rails};
 use crate::stair::{Frame, Stair, StairRules, run_risers};
-use crate::{Category, Document, ElementId, Line2, Point2, Prism, Result, SlabShape, Transaction};
+use crate::{
+    BuiltIn, Category, Document, ElementId, Line2, Point2, Prism, Result, SlabShape, Transaction,
+    Value,
+};
 
 /// How closely a path is looked at for where what is under it changes.
 const STEP: f64 = 50.0;
@@ -251,10 +254,11 @@ impl Document {
     /// The rails and posts of a railing.
     pub(crate) fn railing_parts(&self, id: ElementId) -> Option<Vec<Prism>> {
         let railing = self.railing(id).ok()?;
+        let make = self.railing_make(self.type_of(id).ok()?);
         let base = self.elevation(id).ok()?;
         let Some(under) = railing.host.and_then(|host| self.under(host, base)) else {
             let stops: Vec<_> = railing.path.iter().map(|p| Stop::new(*p, base)).collect();
-            return Some(rails(&stops, railing.height));
+            return Some(rails(&stops, railing.height, make));
         };
         let mut parts = vec![];
         let mut stops: Vec<Stop> = vec![];
@@ -266,7 +270,7 @@ impl Document {
             };
             for (along, heights) in even(line.length(), height) {
                 if along.end - along.start < SHORTEST {
-                    parts.extend(rails(&std::mem::take(&mut stops), railing.height));
+                    parts.extend(rails(&std::mem::take(&mut stops), railing.height, make));
                     continue;
                 }
                 let [from, to] = [along.start, along.end].map(|x| line.at(x));
@@ -275,14 +279,40 @@ impl Document {
                     (last.z - heights[0]).abs() < CLOSE * 4.0 && apart < 1.0
                 });
                 if !goes_on {
-                    parts.extend(rails(&std::mem::take(&mut stops), railing.height));
+                    parts.extend(rails(&std::mem::take(&mut stops), railing.height, make));
                     stops.push(Stop::new(from, heights[0]));
                 }
                 stops.push(Stop::new(to, heights[1]));
             }
         }
-        parts.extend(rails(&stops, railing.height));
+        parts.extend(rails(&stops, railing.height, make));
         Some(parts)
+    }
+}
+
+impl Document {
+    /// What a type of railing says of its posts and rails.
+    pub fn railing_make(&self, type_id: ElementId) -> crate::rails::RailingMake {
+        let usual = crate::rails::RailingMake::default();
+        let Ok(kind) = self.type_record(type_id) else {
+            return usual;
+        };
+        let get = |b: BuiltIn| {
+            let value = kind.values.get(&b.into());
+            value.filter(|v| crate::opening_build::check_make(b, v).is_ok())
+        };
+        let length = |b, usual| match get(b) {
+            Some(Value::Length(v)) => *v,
+            _ => usual,
+        };
+        crate::rails::RailingMake {
+            apart: length(BuiltIn::PostSpacing, usual.apart),
+            post: length(BuiltIn::PostWidth, usual.post),
+            lower: match get(BuiltIn::LowerRails) {
+                Some(Value::Integer(v)) => *v as u32,
+                _ => usual.lower,
+            },
+        }
     }
 }
 

@@ -470,7 +470,7 @@ impl Stair {
                     let at = self.round(share(f64::from(i)), side);
                     Stop::new(at, base + rise * f64::from(i + 1))
                 });
-                prisms.extend(rails(&stops.collect::<Vec<_>>(), 900.0));
+                prisms.extend(rails(&stops.collect::<Vec<_>>(), 900.0, Default::default()));
             }
         }
         let steps = treads * 2;

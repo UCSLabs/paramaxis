@@ -432,6 +432,8 @@ pub struct RailingTool {
     /// Whether it goes up and down with what is under it, rather than keep to
     /// its level.
     pub follows: bool,
+    /// What type it is made in, if not the first.
+    pub type_id: Option<ElementId>,
     level: Option<ElementId>,
     path: Vec<Point2>,
     snap: Option<Snap>,
@@ -511,8 +513,12 @@ impl RailingTool {
         self.escape();
         let host = self.follows.then(|| doc.railing_hosts(&path, level));
         let host = host.and_then(|hosts| hosts.first().copied());
+        let type_id = self.type_id;
         doc.transact("Railing", |t| {
             let made = t.create_railing(level, path)?;
+            if let Some(kind) = type_id {
+                t.change_type(made, kind)?;
+            }
             t.host_railing(made, host)?;
             Ok(made)
         })
@@ -524,6 +530,7 @@ impl RailingTool {
         let busy = !self.path.is_empty();
         *self = Self {
             follows: self.follows,
+            type_id: self.type_id,
             ..Self::default()
         };
         busy

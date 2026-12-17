@@ -307,6 +307,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 296. Where the parts of a section that jogs meet is marked in its view
 297. Lists of types for braces and beam systems, which start the right tool
 298. Summer time for the sun, between two dates, so studies over the change keep to the clock
+299. Railing types: post spacing, post width and rails under the handrail, chosen in the options bar
 
 Cloud features are excluded, as in the spec (21).
 
@@ -370,7 +371,8 @@ engineer to look at the results of the structural and energy checks.
   only, without kerning or letters that join, and reads from left to right. Its material is a colour
   from a short list, not one of the project's materials.
 - Buttons added to the top
-  bar go in the order they were added. Panels put away stay away when the window is wide enough for them. Railings have one type, and so no list of types on their button. Tabs of a pane left over for want of room are listed by name only, and cannot be dragged from that list. Pipes as single lines follow it in plans only.
+  bar go in the order they were added. Panels put away stay away when the window is wide enough for them. Railing types say how far apart posts are, how wide, and how many plain rails go under the handrail;
+  there are no balusters, glass panels or drawn profiles, and the rails of stairs keep to the usual ones. Tabs of a pane left over for want of room are listed by name only, and cannot be dragged from that list. Pipes as single lines follow it in plans only.
   In elevations at an angle to a family, its parts
   go by the nearer side. Clashes, linked projects and IFC files go by the fine level. Styles and shadows of
   elevations, sections and 3D go on sheets and into PDFs as pictures of up to 200 dots to the inch, with
@@ -386,7 +388,7 @@ engineer to look at the results of the structural and energy checks.
   with no pictures of one's own, relief or lamps. Its sky does not change with the sun, and things
   are not reflected in each other. Both ends and the top of a wall look like its outside. Doors, windows,
   structure and parts of families have the colour and surface of their materials, but not
-  their patterns, on faces or where they are cut. Railings, curtain wall frames and services still have fixed looks. Patterns do not turn with what they
+  their patterns, on faces or where they are cut. Railings, curtain wall frames and services still have fixed colours. Patterns do not turn with what they
   fill where it is cut, and section boxes have none. Level floors have those of their faces in floor plans only, and level ceilings
   and soffits in ceiling plans. Walls and slopes have them in every other view, but not walls that lean, doors, structure and families, nor roofs in plans. Corners are not quoined, courses start at height 0 and
   cannot be moved on one wall. A pattern goes altogether where its lines are closer than 0.25 mm on paper. Materials of older projects stay plain until given one. They have no background or colour of their own,

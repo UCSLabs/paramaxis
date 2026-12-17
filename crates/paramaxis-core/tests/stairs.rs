@@ -213,6 +213,29 @@ fn railings_run_along_a_path() {
             .transact("None", |t| t.create_railing(l1, same))
             .is_err()
     );
+
+    // Its type says how far apart its posts are, how wide, and how many rails
+    // go under the handrail.
+    let kind = h.p.doc.type_of(rail).unwrap();
+    assert_eq!(h.p.doc.railing_make(kind), RailingMake::default());
+    let count = |h: &Tower| h.model.components()[&rail].prisms.len();
+    // Five posts, at the ends, the corner and halfway along each length, and
+    // two rails on each length.
+    let was = count(&h);
+    assert_eq!(was, 5 + 2 * 2);
+    h.edit(|t| t.set_parameter(kind, BuiltIn::PostSpacing, Value::Length(500.0)));
+    assert_eq!(count(&h), was + 2 + 1);
+    h.edit(|t| t.set_parameter(kind, BuiltIn::LowerRails, Value::Integer(3)));
+    assert_eq!(count(&h), was + 3 + 2 * 2, "two more rails on each length");
+    h.edit(|t| t.set_parameter(kind, BuiltIn::PostWidth, Value::Length(60.0)));
+    let post = &h.model.components()[&rail].prisms[0];
+    let xs = post.outline.iter().map(|p| p.x);
+    let wide = xs.clone().fold(f64::MIN, f64::max) - xs.fold(f64::MAX, f64::min);
+    assert!((wide - 60.0).abs() < 0.01, "{wide}");
+    let refused = h.p.doc.transact("Too many", |t| {
+        t.set_parameter(kind, BuiltIn::LowerRails, Value::Integer(20))
+    });
+    assert!(refused.is_err());
 }
 
 /// The highest that a railing goes near a place, above what is under it.
