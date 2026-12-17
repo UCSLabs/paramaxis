@@ -548,6 +548,35 @@ fn curtain_walls_are_changed_by_hand() {
         })
     });
     assert!(of(&h, wall, true).contains(&[2025, 4475, 50, 1475]));
+    // The edges have mullions too, which can come off, as where two meet.
+    let first = |h: &Tower| of(h, wall, true)[0];
+    let frames = |h: &Tower| of(h, wall, false).len();
+    let (was, count) = (first(&h), frames(&h));
+    assert_eq!([was[0], was[2]], [25, 50]);
+    h.edit(|t| {
+        t.edit_glazing(wall, |g, _| {
+            g.set_bare(Rim::Start, true);
+            g.set_bare(Rim::Foot, true);
+            Ok(())
+        })
+    });
+    assert_eq!([first(&h)[0], first(&h)[2]], [5, 5]);
+    assert!(frames(&h) < count);
+    assert!(h.p.doc.glazing(wall).unwrap().is_bare(Rim::Start));
+    let again = Document::from_file(&h.p.doc.to_file()).unwrap();
+    assert!(again.glazing(wall).unwrap().is_bare(Rim::Foot));
+    assert_eq!(
+        Glazing::nearest_rim(Point2::new(6000.0, 3000.0), at(5990.0, 1500.0)).0,
+        Rim::End
+    );
+    h.edit(|t| {
+        t.edit_glazing(wall, |g, _| {
+            g.set_bare(Rim::Start, false);
+            g.set_bare(Rim::Foot, false);
+            Ok(())
+        })
+    });
+    assert_eq!((first(&h), frames(&h)), (was, count));
 
     // It stays where it is as the wall grows at its start, and is split.
     let before = of(&h, wall, true);

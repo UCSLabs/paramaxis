@@ -69,6 +69,30 @@ pub enum Bar {
     Gone,
 }
 
+/// One of the edges of a curtain wall.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Rim {
+    Start,
+    End,
+    Foot,
+    Top,
+}
+
+impl Rim {
+    pub const ALL: [Self; 4] = [Self::Start, Self::End, Self::Foot, Self::Top];
+
+    /// The one that a grid line going one way would be, at the first or the
+    /// last place.
+    fn of(way: Way, first: bool) -> Self {
+        match (way, first) {
+            (Way::Upright, true) => Self::Start,
+            (Way::Upright, false) => Self::End,
+            (Way::Level, true) => Self::Foot,
+            (Way::Level, false) => Self::Top,
+        }
+    }
+}
+
 /// Which way a grid line goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Way {
@@ -130,6 +154,9 @@ pub struct Glazing {
     /// What is not glass, by a place on it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     panels: Vec<(Point2, Panel)>,
+    /// The edges without mullions.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    bare: Vec<Rim>,
 }
 
 /// What is between two neighbouring lines each way, and whatever it is one
@@ -147,7 +174,30 @@ impl Glazing {
             upright: lines(size.x, grid.width),
             level: lines(size.y, grid.height),
             panels: vec![],
+            bare: vec![],
         }
+    }
+
+    /// Whether an edge has no mullion.
+    pub fn is_bare(&self, rim: Rim) -> bool {
+        self.bare.contains(&rim)
+    }
+
+    /// Takes the mullion off an edge, or puts it back.
+    pub fn set_bare(&mut self, rim: Rim, bare: bool) {
+        self.bare.retain(|r| *r != rim);
+        if bare {
+            self.bare.push(rim);
+            self.bare.sort();
+        }
+    }
+
+    /// The edge nearest to a place, and how far off it is.
+    pub fn nearest_rim(size: Point2, p: Point2) -> (Rim, f64) {
+        let off = [p.x, size.x - p.x, p.y, size.y - p.y].map(f64::abs);
+        let all = Rim::ALL.into_iter().zip(off);
+        all.min_by(|a, b| a.1.total_cmp(&b.1))
+            .unwrap_or((Rim::Start, f64::MAX))
     }
 
     /// Every panel that is not glass, by a place on it.
@@ -506,10 +556,13 @@ pub(crate) fn curtain(
         }
     };
     let middle = |stops: &[f64], i: usize| (stops[i] + stops[i + 1]) / 2.0;
-    // The edges of the wall always have mullions.
+    // The edges of the wall have mullions unless they are bare.
     let bar = |way: Way, stops: &[f64], i: usize, along: f64| {
         if i == 0 || i + 1 == stops.len() {
-            return Bar::Mullion;
+            return match glazing.is_bare(Rim::of(way, i == 0)) {
+                true => Bar::Joint,
+                false => Bar::Mullion,
+            };
         }
         let line = glazing.lines(way).iter().find(|l| l.at == stops[i]);
         line.map_or(Bar::Mullion, |l| l.bar(along))
@@ -656,8 +709,12 @@ pub(crate) fn curtain(
             };
             let from = xs[i] + inset(upright(i, j));
             let to = xs[k + 1] - inset(upright(k + 1, j));
-            let foot = rise(i, k + 1, 0.0) + grid.mullion;
-            let top = rise(i, k + 1, size.y) - grid.mullion;
+            let rim = |rim: Rim| match glazing.is_bare(rim) {
+                true => JOINT / 2.0,
+                false => grid.mullion,
+            };
+            let foot = rise(i, k + 1, 0.0) + rim(Rim::Foot);
+            let top = rise(i, k + 1, size.y) - rim(Rim::Top);
             let low = (rise(i, k + 1, ys[j]) + inset(level(j, i))).max(foot);
             let high = (rise(i, k + 1, ys[l + 1]) - inset(level(l + 1, i))).min(top);
             add(

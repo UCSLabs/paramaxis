@@ -151,7 +151,7 @@ pub use color_scheme::{ColorFill, ColorKey, ColorRow, ColorScheme, KeyCorner};
 pub use concrete::{ConcreteGrade, ConcreteUse};
 pub use copy_views::SheetCopy;
 pub use crop_shape::{MOST_CROP_CORNERS, box_of, stretched};
-pub use curtain::{Bar, CLOSEST, Glazing, GridLine, Panel, Way};
+pub use curtain::{Bar, CLOSEST, Glazing, GridLine, Panel, Rim, Way};
 pub use cut::ShaftShape;
 pub use cut::within;
 pub use dimension_style::{DimensionStyle, LengthUnit, TickMark};

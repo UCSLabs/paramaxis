@@ -930,6 +930,45 @@ impl Elevation {
         model: &BuildingModel,
         at: Point2,
     ) -> Option<(ElementId, bool)> {
+        self.wall_at_but(scene, model, at, &self.skip)
+    }
+
+    /// The nearest wall at a place that is one of some kind, looking past
+    /// others in front, such as the end of a wall that meets it.
+    pub fn wall_of_kind_at(
+        &self,
+        scene: &Scene,
+        model: &BuildingModel,
+        at: Point2,
+        is_kind: impl Fn(ElementId) -> bool,
+    ) -> Option<ElementId> {
+        let mut skip = (*self.skip).clone();
+        for _ in 0..4 {
+            let Some((id, _)) = self.wall_at_but(scene, model, at, &skip) else {
+                break;
+            };
+            if is_kind(id) {
+                return Some(id);
+            }
+            skip.insert(id);
+        }
+        // Where another stands in front of all of it, as at a corner, by where
+        // it is.
+        let boxes = side_boxes(model, &self.plane).into_iter();
+        let mut found = boxes.filter(|(id, [p, q])| {
+            let is_in = (p.x..=q.x).contains(&at.x) && (p.y..=q.y).contains(&at.y);
+            is_in && !self.skip.contains(id) && model.walls().contains_key(id) && is_kind(*id)
+        });
+        found.next().map(|(id, _)| id)
+    }
+
+    fn wall_at_but(
+        &self,
+        scene: &Scene,
+        model: &BuildingModel,
+        at: Point2,
+        skip: &BTreeSet<ElementId>,
+    ) -> Option<(ElementId, bool)> {
         if !self.keeps(at) {
             return None;
         }
@@ -940,7 +979,7 @@ impl Elevation {
             reach: ((self.range.0 + self.range.1 - self.starts_at(at.x)) / 1000.0) as f32,
             slack: (0.0, 0.0),
         };
-        let id = scene.pick_but(ray, self.sight(), &self.skip)?;
+        let id = scene.pick_but(ray, self.sight(), skip)?;
         let g = model.walls().get(&id)?.geometry;
         let (a, b) = (g.interior_face.start, g.exterior_face.start);
         Some((id, (b.x - a.x) * fx + (b.y - a.y) * fy > 0.0))

@@ -2915,7 +2915,10 @@ impl App {
                 }
                 if let Some(Tool::Curtain(tool)) = &mut self.tool {
                     let scene = self.partial.get(&source).map_or(&self.scene, |(_, s)| s);
-                    let on = elevation.wall_at(scene, &self.model, at).map(|(id, _)| id);
+                    let doc = &self.doc;
+                    let is_curtain = |id| doc.curtain_size(id).is_ok();
+                    let on = elevation.wall_of_kind_at(scene, &self.model, at, is_curtain);
+                    let on = on.or_else(|| elevation.wall_at(scene, &self.model, at).map(|w| w.0));
                     tool.side_pointer(&self.doc, elevation.plane(), on, at, reach);
                     return Task::none();
                 }
@@ -3026,7 +3029,10 @@ impl App {
                 }
                 if let Some(Tool::Curtain(tool)) = &mut self.tool {
                     let scene = self.partial.get(&source).map_or(&self.scene, |(_, s)| s);
-                    let on = elevation.wall_at(scene, &self.model, at).map(|(id, _)| id);
+                    let doc = &self.doc;
+                    let is_curtain = |id| doc.curtain_size(id).is_ok();
+                    let on = elevation.wall_of_kind_at(scene, &self.model, at, is_curtain);
+                    let on = on.or_else(|| elevation.wall_at(scene, &self.model, at).map(|w| w.0));
                     tool.side_pointer(&self.doc, elevation.plane(), on, at, reach);
                     if !tool.is_on_wall() {
                         self.notice = Some(CurtainTool::refusal(&self.doc, on).into());
@@ -11785,6 +11791,23 @@ mod tests {
         assert_eq!(bars(&ui), [Bar::Joint, Bar::Mullion]);
         ui.choose("Mullions on every line");
         assert_eq!(bars(&ui), [Bar::Mullion; 2]);
+        // An edge has one that comes off too, by clicking near it.
+        let _ = ui.0.update(Message::CurtainJob(CurtainJob::Mullion));
+        let bare = |ui: &Ui| {
+            let glazing = ui.0.doc.glazing(wall).unwrap();
+            [paramaxis_core::Rim::Start, paramaxis_core::Rim::End].map(|r| glazing.is_bare(r))
+        };
+        assert_eq!(bare(&ui), [false; 2]);
+        click(&mut ui, west + 10.0, up / 2.0);
+        assert!(bare(&ui).contains(&true), "{}", ui.0.status());
+        click(&mut ui, west + 10.0, up / 2.0);
+        assert_eq!(
+            bare(&ui),
+            [false; 2],
+            "{} {:?}",
+            ui.0.status(),
+            ui.0.doc.undo_names().take(3).collect::<Vec<_>>()
+        );
         let _ = ui.0.update(Message::CurtainJob(CurtainJob::Panel(
             paramaxis_core::Panel::Solid,
         )));

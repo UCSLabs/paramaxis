@@ -226,6 +226,7 @@ fn everything() -> (Project, ElementId) {
                 g.add(size, Way::Upright, 1000.0 / 3.0, Some(100.0))?;
                 g.set_bar(size, (Way::Level, 900.0), Some(100.0), Bar::Joint)?;
                 g.set_panel(size, corner(1000.1, 1000.0), Panel::Solid)?;
+                g.set_bare(Rim::Top, true);
                 g.set_panel(size, corner(2000.0, 1000.0), Panel::Wall(brick_panel))
             })?;
             let stool = t.load_family("Stool", Category::Furniture)?;
@@ -3067,12 +3068,19 @@ fn files_saved_by_format_199_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_200_still_open() {
+    let doc = Document::from_file(include_str!("data/format-200.paramaxis")).unwrap();
+    assert!(doc.levels().len() >= 2);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_200_still_open() {
-    assert_eq!(FORMAT_VERSION, 200);
-    let text = include_str!("data/format-200.paramaxis");
+fn files_saved_by_format_201_still_open() {
+    assert_eq!(FORMAT_VERSION, 201);
+    let text = include_str!("data/format-201.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

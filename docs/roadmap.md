@@ -346,6 +346,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 335. Second units under the line of dimensions
 336. Second units under lengths between two places
 337. Pins in elevations and sections
+338. Curtain walls with bare edges
 
 Cloud features are excluded, as in the spec (21).
 
@@ -526,7 +527,7 @@ engineer to look at the results of the structural and energy checks.
   ceilings and roofs they go up through only when Cuts Floors Above is ticked, and then as large as they are seen from above, with no room round them for headroom. Drawing one again starts from its first run. A stair that goes on up has the same steps in every storey, taller where the storey is, stops at every level on the way, and gives its risers for the first storey only.
   Railings on their own are level, or go along one thing: a path that goes on from a stair to a floor takes two. Corners of rails are always mitred, with no other way to join them, and on a spiral of more than one turn they are right for the first turn only. Openings in a floor make no difference to them. Grids of curtain walls are changed by hand in elevations and sections
   only, not in 3D, and not on curved ones. Once changed they no longer follow the sizes of their type. Mullions are all of
-  one size, and those round the edge cannot be taken off. Panels are glass, solid, empty or like a wall type, but
+  one size, and those round the edge come off a whole edge at a time. Panels are glass, solid, empty or like a wall type, but
   none of them, nor the mullions, can be selected or scheduled by itself. Those like a wall type are drawn as one
   solid, without their layers where they are cut. The energy model and heating and cooling loads count only glass panels as glass, and every other panel as wall of the curtain wall's type.
 - Reference planes that slope do so one way only, along the elevation or section that they are drawn in, and

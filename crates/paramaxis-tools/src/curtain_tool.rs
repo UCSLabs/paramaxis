@@ -146,7 +146,9 @@ impl CurtainTool {
             CurtainJob::Remove => {
                 "Click a grid line to take it out, or part of one to put it back."
             }
-            CurtainJob::Mullion => "Click a grid line to take its mullion off, or put it back.",
+            CurtainJob::Mullion => {
+                "Click a grid line or an edge to take its mullion off, or put it back."
+            }
             CurtainJob::Panel(_) => "Click a panel to make it this kind.",
         }
     }
@@ -277,7 +279,23 @@ impl CurtainTool {
                 })?;
             }
             CurtainJob::Mullion => {
-                let Some((way, at)) = self.line(&seen) else {
+                // An edge, if that is nearer than any line.
+                let (rim, off) = Glazing::nearest_rim(size, seen.at);
+                let line = self
+                    .line(&seen)
+                    .filter(|(way, at)| (coordinate(seen.at, *way) - at).abs() <= off);
+                if line.is_none() && off <= seen.reach * 1.5 {
+                    let bare = !seen.grid.is_bare(rim);
+                    doc.transact("Mullion", |t| {
+                        t.edit_glazing(wall, |g, _| {
+                            g.set_bare(rim, bare);
+                            Ok(())
+                        })
+                    })?;
+                    self.seen = None;
+                    return Ok(Some(wall));
+                }
+                let Some((way, at)) = line else {
                     return nothing();
                 };
                 let here = bar(&seen, way, at, coordinate(seen.at, way.other()));
