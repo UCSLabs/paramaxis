@@ -319,6 +319,7 @@ impl Document {
                 more: parts[1..].to_vec(),
                 bubbles: self.grid_bubbles(monitor.copy).unwrap_or(Grid::usual()),
                 elbows: self.grid_elbows(monitor.copy).unwrap_or_default(),
+                scope_box: self.grid_scope_box(monitor.copy),
             })
         }))
     }

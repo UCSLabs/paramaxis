@@ -62,6 +62,9 @@ pub struct Upright {
     /// All that a 3D view shows, if not everything.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub section_box: Option<SectionBox>,
+    /// The scope box that a 3D view is cut to, which then decides its section box.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope_box: Option<ElementId>,
     /// The edges that it is cut off at, if it has had any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crop: Option<CropFrame>,
@@ -383,10 +386,16 @@ impl Document {
     /// the template that it follows taken into account.
     pub fn upright(&self, view: Option<Side>) -> Upright {
         let own = self.own_upright(view);
-        match own.template.and_then(|t| self.template(t).ok()) {
+        let mut upright = match own.template.and_then(|t| self.template(t).ok()) {
             Some(template) => own.following(template),
             None => own,
+        };
+        if let Some(mut cut) = upright.scope_box.and_then(|id| self.scope_section_box(id)) {
+            // It can still be turned off for now.
+            cut.off = upright.section_box.is_some_and(|b| b.off);
+            upright.section_box = Some(cut);
         }
+        upright
     }
 
     /// The same as it would be without its template.

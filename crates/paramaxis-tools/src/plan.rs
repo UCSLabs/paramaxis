@@ -558,7 +558,7 @@ pub fn lines_on(doc: &Document, level: ElementId, scheme: Option<ElementId>) -> 
         is_mark: false,
     };
     let mut grids: Vec<PlanLine> = vec![];
-    for (id, line) in doc.grids() {
+    for (id, line) in doc.grids_shown() {
         match grids.last_mut().filter(|last| last.id == id) {
             Some(last) => last.more.push(line),
             None => grids.push(plan_line(id, Category::Grids, line)),

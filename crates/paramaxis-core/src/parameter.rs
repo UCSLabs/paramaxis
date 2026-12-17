@@ -347,6 +347,7 @@ built_ins! {
     ViewPhase, "Phase", Text, Phasing, Instance;
     ViewTemplate, "View Template", Text, IdentityData, Instance;
     ScopeHeight, "Height", Length, Dimensions, Instance;
+    ScopeBox, "Scope Box", Element, Constraints, Instance;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

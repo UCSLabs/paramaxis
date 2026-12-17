@@ -729,6 +729,7 @@ impl<'a> Transaction<'a> {
             bubbles: Grid::usual(),
             elbows: [0.0; 2],
             more: parts[1..].to_vec(),
+            scope_box: None,
         });
         let name = name.map_or_else(|| self.next_name(&shape), String::from);
         shape.set_name(&name);
@@ -1934,6 +1935,7 @@ impl<'a> Transaction<'a> {
             }
             (B::Name, Value::Text(name)) => self.rename(target, &name),
             (B::ScopeHeight, Value::Length(height)) => self.set_scope_box_height(target, height),
+            (B::ScopeBox, Value::Element(scope)) => self.set_grid_scope_box(target, scope),
             (B::Elevation, Value::Length(v)) if self.plane_height(target).is_some() => {
                 self.move_plane_to(target, v)
             }

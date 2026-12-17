@@ -5971,6 +5971,9 @@ impl App {
             M::ViewScopeBox(view, scope) => {
                 self.change("Scope Box", |t| t.set_view_scope_box(view, scope));
             }
+            M::UprightScopeBox(side, scope) => {
+                self.change("Scope Box", |t| t.set_upright_scope_box(side, scope));
+            }
             M::ViewPhase(view, phase) => {
                 // The last phase stays the last when more are added after it.
                 let phase = Some(phase).filter(|p| self.doc.phases().last() != Some(p));
@@ -10957,6 +10960,36 @@ mod tests {
         });
         let [a, _] = ui.0.doc.crop(plan).unwrap();
         assert!((a.x - corners[0].x - 500.0).abs() < 1e-6);
+        // A grid drawn only within it, and the 3D view cut to it.
+        let [low, high] = ui.0.doc.crop(plan).unwrap();
+        let across = paramaxis_core::Line2::new(
+            paramaxis_core::Point2::new(low.x - 9000.0, (low.y + high.y) / 2.0),
+            paramaxis_core::Point2::new(high.x + 9000.0, (low.y + high.y) / 2.0),
+        );
+        let mut grid = None;
+        ui.0.change("Grid", |t| {
+            grid = Some(t.create_grid(None, across)?);
+            Ok(())
+        });
+        let grid = grid.unwrap();
+        ui.0.change("Within", |t| {
+            let scope = paramaxis_core::Value::Element(Some(scope));
+            t.set_parameter(grid, paramaxis_core::BuiltIn::ScopeBox, scope)
+        });
+        let drawn = ui.0.plans[&plan]
+            .lines
+            .iter()
+            .find(|l| l.id == grid)
+            .unwrap();
+        assert!(
+            (drawn.line.start.x - low.x).abs() < 1e-6,
+            "{:?}",
+            drawn.line
+        );
+        let message = properties::Message::UprightScopeBox(None, Some(scope));
+        let _ = ui.0.update(Message::Properties(message));
+        let cut = ui.0.doc.upright(None).section_box.unwrap();
+        assert_eq!((cut.low[0], cut.high[0]), (low.x, high.x));
     }
 
     #[test]

@@ -80,3 +80,63 @@ fn scope_boxes_crop_the_views_that_use_them() {
     assert!(p.doc.scope_boxes().is_empty());
     let _ = line;
 }
+
+#[test]
+fn grids_and_3d_views_keep_within_scope_boxes() {
+    let mut p = project();
+    let (scope, grid) = p
+        .doc
+        .transact("Scope", |t| {
+            let scope =
+                t.create_scope_box(None, [Point2::new(0.0, 0.0), Point2::new(6000.0, 4000.0)])?;
+            let grid = t.create_grid(None, line(-5000.0, 2000.0, 20000.0, 2000.0))?;
+            t.set_parameter(grid, BuiltIn::ScopeBox, Value::Element(Some(scope)))?;
+            t.set_upright_scope_box(None, Some(scope))?;
+            Ok((scope, grid))
+        })
+        .unwrap();
+    // The grid is drawn only across the box, though it is as long as ever.
+    let shown = p.doc.grids_shown();
+    let (_, drawn) = shown.iter().find(|(id, _)| *id == grid).unwrap();
+    assert_eq!((drawn.start.x, drawn.end.x), (0.0, 6000.0));
+    assert_eq!(
+        p.doc
+            .grids()
+            .iter()
+            .find(|(id, _)| *id == grid)
+            .unwrap()
+            .1
+            .start
+            .x,
+        -5000.0
+    );
+    assert_eq!(p.doc.grid_scope_box(grid), Some(scope));
+    // The 3D view is cut to the box, from the lowest level up its height.
+    let cut = p.doc.upright(None).section_box.unwrap();
+    let low = p.doc.elevation(p.l1).unwrap();
+    assert_eq!(cut.low, [0.0, 0.0, low]);
+    assert_eq!(cut.high[2], low + p.doc.scope_box_height(scope).unwrap());
+    // Moved, both follow.
+    p.doc
+        .transact("Move", |t| {
+            t.transform(&[scope].into(), &Transform::translation(1000.0, 0.0))
+        })
+        .unwrap();
+    assert_eq!(p.doc.upright(None).section_box.unwrap().low[0], 1000.0);
+    let shown = p.doc.grids_shown();
+    assert_eq!(
+        shown.iter().find(|(id, _)| *id == grid).unwrap().1.start.x,
+        1000.0
+    );
+    // Gone, the grid is whole again and the view keeps its cut.
+    let again = Document::from_file(&p.doc.to_file()).unwrap();
+    assert_eq!(again.upright_scope_box(None), Some(scope));
+    p.doc.transact("Delete", |t| t.delete(scope)).unwrap();
+    assert_eq!(p.doc.grid_scope_box(grid), None);
+    let shown = p.doc.grids_shown();
+    assert_eq!(
+        shown.iter().find(|(id, _)| *id == grid).unwrap().1.start.x,
+        -5000.0
+    );
+    assert_eq!(p.doc.upright(None).section_box.unwrap().low[0], 1000.0);
+}

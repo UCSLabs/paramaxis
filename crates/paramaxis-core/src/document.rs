@@ -1877,7 +1877,8 @@ impl Document {
                 SheetNumber,
                 SheetName,
             ],
-            Category::Grids | Category::ReferencePlanes => &[Name],
+            Category::Grids => &[Name, ScopeBox],
+            Category::ReferencePlanes => &[Name],
             Category::ScopeBoxes => &[Name, ScopeHeight],
             Category::Sections => &[Name, FarClip],
             Category::RoomSeparation | Category::AreaBoundaries => &[],
@@ -2450,7 +2451,8 @@ impl Document {
                 Shape::Plane(ref plane) if plane.height().is_some() => {
                     Self::instance_built_ins(Category::Levels)
                 }
-                Shape::Grid(_) | Shape::Plane(_) => Self::instance_built_ins(Category::Grids),
+                Shape::Grid(_) => Self::instance_built_ins(Category::Grids),
+                Shape::Plane(_) => Self::instance_built_ins(Category::ReferencePlanes),
                 Shape::Scope(_) => Self::instance_built_ins(Category::ScopeBoxes),
                 // A callout sees as far as what it is of.
                 Shape::Section(Section { of: Some(_), .. }) => &[Name],
@@ -2806,6 +2808,7 @@ impl Document {
             }),
             B::Name => Value::Text(self.name(target)?.into()),
             B::ScopeHeight => Value::Length(self.scope_box_height(target)?),
+            B::ScopeBox => Value::Element(self.grid_scope_box(target)),
             // Only structure, services and sites have these.
             B::GroundDepth
             | B::Excavated
@@ -3282,6 +3285,11 @@ impl Document {
             Record::Upright(u) => {
                 u.elements.retain(|id| !deleted.contains(id));
                 u.element_graphics.retain(|id, _| !deleted.contains(id));
+                // It stays cut where its scope box was.
+                if let Some(scope) = u.scope_box.filter(|s| deleted.contains(s)) {
+                    u.section_box = self.scope_section_box(scope).or(u.section_box);
+                    u.scope_box = None;
+                }
                 for graphics in u.element_graphics.values_mut() {
                     graphics.forget(|id| deleted.contains(&id));
                 }

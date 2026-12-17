@@ -97,6 +97,8 @@ pub enum Message {
     ViewPhase(ElementId, ElementId),
     /// The scope box a plan is cropped to, or none.
     ViewScopeBox(ElementId, Option<ElementId>),
+    /// The same for a 3D view, which is cut to it.
+    UprightScopeBox(Option<Side>, Option<ElementId>),
     ViewPhaseFilter(ElementId, PhaseFilter),
     /// Shows another level under that of a plan, or none.
     ViewUnderlay(ElementId, Option<Underlay>),
@@ -588,6 +590,19 @@ fn upright_palette<'a>(
         .width(Fill)
         .into()
     };
+    // Only 3D views are cut to scope boxes.
+    let scope = matches!(side, None | Some(Side::Model(_))).then(|| {
+        let boxes = scope_boxes(doc);
+        let current = doc.upright_scope_box(side);
+        let current = boxes.iter().find(|c| c.id == current).cloned();
+        let list = pick_list(boxes, current, move |c| {
+            Message::UprightScopeBox(side, c.id)
+        });
+        field(
+            "Scope box",
+            list.text_size(TEXT_SIZE).padding([2, 6]).width(Fill).into(),
+        )
+    });
     let rows = column![
         text(panel.title(doc))
             .size(TEXT_SIZE)
@@ -595,6 +610,7 @@ fn upright_palette<'a>(
         field("Template", templates.into()),
         field("Phase", phase.into()),
         field("Phase filter", filter),
+        scope,
         row![
             small_button("Visibility…", Message::Visibility),
             small_button("Save as template", Message::SaveUprightTemplate(panel)),
@@ -767,14 +783,7 @@ fn view_palette<'a>(
             way.text_size(TEXT_SIZE).padding([2, 6]).width(Fill).into(),
         )
     });
-    let mut boxes = vec![Choice {
-        id: None,
-        name: "(none)".into(),
-    }];
-    boxes.extend(doc.scope_boxes().into_iter().map(|(id, _)| Choice {
-        id: Some(id),
-        name: doc.name(id).unwrap_or_default().into(),
-    }));
+    let boxes = scope_boxes(doc);
     let current = doc.view_scope_box(view);
     let current = boxes.iter().find(|c| c.id == current).cloned();
     let scope_box = pick_list(boxes, current, move |c| Message::ViewScopeBox(view, c.id))
@@ -1296,8 +1305,23 @@ fn editor<'a>(doc: &Document, p: &Parameter, drafts: &Drafts) -> Element<'a, Mes
 }
 
 /// The elements that a parameter can be.
+/// Every scope box as a choice, after none.
+pub fn scope_boxes(doc: &Document) -> Vec<Choice> {
+    let mut boxes = vec![Choice {
+        id: None,
+        name: "(none)".into(),
+    }];
+    boxes.extend(doc.scope_boxes().into_iter().map(|(id, _)| Choice {
+        id: Some(id),
+        name: doc.name(id).unwrap_or_default().into(),
+    }));
+    boxes
+}
+
 pub fn elements_for(doc: &Document, id: ParameterId) -> Vec<Choice> {
-    if id == BuiltIn::PhaseCreated.into() {
+    if id == BuiltIn::ScopeBox.into() {
+        scope_boxes(doc)
+    } else if id == BuiltIn::PhaseCreated.into() {
         phases(doc, false)
     } else if id == BuiltIn::System.into() {
         let systems = doc.systems().into_iter().map(|id| Choice {

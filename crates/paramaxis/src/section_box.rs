@@ -64,6 +64,8 @@ impl App {
             return;
         };
         upright.section_box = Some(found.grown(ROOM));
+        // A box of its own is no longer a scope box's.
+        upright.scope_box = None;
         self.change("Section Box", |t| t.set_upright(upright));
         if self.notice.is_none() && what == Boxed::Selection {
             self.fit_view();
@@ -84,6 +86,7 @@ impl App {
         let mut upright = self.doc.upright(self.shown_3d());
         if upright.section_box != self.view.section_box {
             upright.section_box = self.view.section_box;
+            upright.scope_box = None;
             self.change("Section Box", |t| t.set_upright(upright));
         }
     }

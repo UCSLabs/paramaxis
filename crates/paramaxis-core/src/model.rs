@@ -474,6 +474,9 @@ pub(crate) struct Grid {
     /// The lines and arcs that it goes on to, each from the end of the last.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub more: Vec<crate::Line2>,
+    /// The scope box that it is drawn within, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope_box: Option<ElementId>,
 }
 
 impl Grid {
