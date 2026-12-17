@@ -32,6 +32,30 @@ pub(crate) fn place_in(
     }
 }
 
+/// Where a sight line from an eye meets a surface, as a place on it. Both
+/// are in millimetres in the model. `None` if it runs along it or away.
+pub fn meet(surface: Surface, eye: [f64; 3], toward: [f64; 3]) -> Option<Point2> {
+    let (normal, through) = match surface {
+        Surface::Flat(z) => ([0.0, 0.0, 1.0], [0.0, 0.0, z]),
+        Surface::Upright(line) => {
+            let (x, y) = line.direction_at(0.0);
+            ([-y, x, 0.0], [line.start.x, line.start.y, 0.0])
+        }
+    };
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let facing = dot(normal, toward);
+    if facing.abs() < 1e-9 {
+        return None;
+    }
+    let gap = [0, 1, 2].map(|i| through[i] - eye[i]);
+    let t = dot(normal, gap) / facing;
+    if t <= 0.0 {
+        return None;
+    }
+    let at = [0, 1, 2].map(|i| eye[i] + toward[i] * t);
+    Some(surface.nearest(Point2::new(at[0], at[1]), at[2]))
+}
+
 #[derive(Debug, Default)]
 pub struct ModelLineTool {
     /// What to draw on. Without one, plans draw on their own level.
@@ -189,6 +213,44 @@ impl ModelLineTool {
         reach: f64,
     ) -> Result<Option<ElementId>> {
         let (plane, at) = place_in(doc, self.begun.or(self.plane), view, at)?;
+        self.snap = None;
+        self.add(doc, plane, at, (reach, None))
+    }
+
+    /// The plane a 3D view draws on: the one begun on or chosen, or else the
+    /// lowest level.
+    fn plane_in_space(&self, doc: &Document) -> Option<WorkPlane> {
+        let lowest = doc.levels().first().map(|l| WorkPlane::Level(*l));
+        self.begun.or(self.plane).or(lowest)
+    }
+
+    /// The pointer has moved over the 3D view, along a sight line.
+    pub fn space_pointer(&mut self, doc: &Document, eye: [f64; 3], toward: [f64; 3]) {
+        self.snap = None;
+        let plane = self.plane_in_space(doc);
+        let found = plane.and_then(|plane| {
+            let at = meet(doc.surface(&plane).ok()?, eye, toward)?;
+            Some((plane, at))
+        });
+        self.place(found);
+    }
+
+    /// A click in the 3D view, where its sight line meets the work plane.
+    pub fn space_click(
+        &mut self,
+        doc: &mut Document,
+        eye: [f64; 3],
+        toward: [f64; 3],
+        reach: f64,
+    ) -> Result<Option<ElementId>> {
+        let Some(plane) = self.plane_in_space(doc) else {
+            return Err(Error::InvalidValue("there is no level to draw on".into()));
+        };
+        let Some(at) = meet(doc.surface(&plane)?, eye, toward) else {
+            return Err(Error::InvalidValue(
+                "that is not on the work plane, so turn the view to look at it".into(),
+            ));
+        };
         self.snap = None;
         self.add(doc, plane, at, (reach, None))
     }

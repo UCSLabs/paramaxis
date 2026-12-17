@@ -1706,6 +1706,19 @@ impl App {
                     _ => {}
                 }
                 self.auto_fit &= matches!(message, V::Pick { .. });
+                // Model lines are drawn where the sight line meets their plane.
+                if let (Some(Tool::ModelLine(tool)), V::Pick { at, aspect, .. }) =
+                    (&mut self.tool, &message)
+                {
+                    let ray = self.view.camera.ray(*at, *aspect);
+                    let eye = self.view.scene.place(ray.origin);
+                    let ahead = self.view.scene.place(ray.origin + ray.direction);
+                    let toward = [0, 1, 2].map(|i| ahead[i] - eye[i]);
+                    self.notice = None;
+                    let made = tool.space_click(&mut self.doc, eye, toward, 50.0);
+                    self.marked(made);
+                    return Task::none();
+                }
                 if let (Some(Tool::Linework(_)), V::Pick { at, aspect, .. }) =
                     (&self.tool, &message)
                     && !self.choosing
@@ -5366,6 +5379,11 @@ impl App {
             _ => false,
         };
         if for_sheets && self.sheet_in_hand().is_some() {
+            return;
+        }
+        // Model lines can be drawn in the 3D view too.
+        let line = matches!(self.tool, Some(Tool::ModelLine(_)));
+        if line && self.dock.is_visible(self.panel_3d()) {
             return;
         }
         if !upright_will_do || !open.any(|s| self.dock.is_visible(Panel::Elevation(s))) {
@@ -21841,6 +21859,46 @@ mod tests {
         assert!(found.iter().all(|e| e.line == wide));
         assert!(ui.0.without(Panel::View).is_some());
         assert_eq!(ui.selected(), 0);
+    }
+
+    #[test]
+    fn model_lines_are_drawn_in_3d_on_the_work_plane() {
+        let (mut ui, _) = room();
+        ui.named(key::Named::Escape);
+        let _ =
+            ui.0.update(Message::Browser(browser::Message::Open(Panel::View)));
+        ui.0.run(Command::ModelLine);
+        assert!(matches!(ui.0.tool, Some(Tool::ModelLine(_))));
+        assert!(ui.0.dock.is_visible(Panel::View), "it stays in 3D");
+        let level = ui.0.doc.levels()[0];
+        let z = ui.0.doc.elevation(level).unwrap();
+        let before = ui.0.doc.model_lines().count();
+        let camera = ui.0.view.camera;
+        let click = |ui: &mut Ui, x: f64, y: f64| {
+            let place = ui.0.scene.locate(paramaxis_core::Point2::new(x, y), z);
+            let seen = camera.view_projection(1.5).project_point3(place);
+            let pick = viewport::Message::Pick {
+                at: glam::Vec2::new(seen.x, seen.y),
+                aspect: 1.5,
+                choice: Choice::Replace,
+            };
+            let _ = ui.0.update(Message::View(pick));
+        };
+        click(&mut ui, 1000.0, 1000.0);
+        click(&mut ui, 4000.0, 1000.0);
+        ui.named(key::Named::Enter);
+        let lines: Vec<_> = ui.0.doc.model_lines().map(|(id, _)| id).collect();
+        assert_eq!(lines.len(), before + 1, "{}", ui.0.status());
+        let points = ui.0.doc.model_line_points(*lines.last().unwrap()).unwrap();
+        let near = |a: f64, b: f64| (a - b).abs() < 5.0;
+        assert!(
+            near(points[0].0.x, 1000.0) && near(points[0].0.y, 1000.0),
+            "{points:?}"
+        );
+        assert!(
+            near(points[1].0.x, 4000.0) && near(points[1].1, z),
+            "{points:?}"
+        );
     }
 
     #[test]

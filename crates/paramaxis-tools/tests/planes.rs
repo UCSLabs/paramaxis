@@ -107,3 +107,29 @@ fn circles_are_closed() {
     assert_eq!(line.points.first(), line.points.last());
     assert!((line.length() - 6283.185).abs() < 0.01);
 }
+
+#[test]
+fn sight_lines_meet_work_planes() {
+    use paramaxis_core::{Line2, Point2, Surface};
+    use paramaxis_tools::meet;
+    // Looking down from above, onto a level at 3 m.
+    let at = meet(
+        Surface::Flat(3000.0),
+        [1000.0, 2000.0, 9000.0],
+        [0.0, 0.0, -1.0],
+    );
+    assert_eq!(at, Some(Point2::new(1000.0, 2000.0)));
+    // Looking north at an upright plane along y = 5 m: across it, then up.
+    let wall = Surface::Upright(Line2::new(
+        Point2::new(0.0, 5000.0),
+        Point2::new(10_000.0, 5000.0),
+    ));
+    let at = meet(wall, [2000.0, 0.0, 1500.0], [0.0, 1.0, 0.0]).unwrap();
+    assert!(
+        (at.x - 2000.0).abs() < 1e-9 && (at.y - 1500.0).abs() < 1e-9,
+        "{at:?}"
+    );
+    // Along it, or looking away, it is not met.
+    assert_eq!(meet(wall, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0]), None);
+    assert_eq!(meet(wall, [0.0, 0.0, 0.0], [0.0, -1.0, 0.0]), None);
+}

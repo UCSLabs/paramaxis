@@ -294,6 +294,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 283. Grids drawn only within a scope box, and 3D views cut to one, kept as file format 181
 284. Panel schedules: a schedule of the circuits of a selected panel, with load, current and rating, that goes on sheets, kept as file format 182
 285. Graphical column schedule: columns drawn against the levels under their grid crossings
+286. Model lines drawn in the 3D view, where each click meets the work plane
 
 Cloud features are excluded, as in the spec (21).
 
@@ -353,7 +354,7 @@ engineer to look at the results of the structural and energy checks.
 - Model lines on an upright plane are edited in an elevation or a section that looks straight at
   it, which has to be there already. On elevations and sections, new lines snap to ends and corners only.
   Model lines have no phase and
-  cannot be drawn in the 3D view, which does not show the grid of the work plane either. Model text is in Fira Sans
+  are drawn in the 3D view without snaps or a line following the pointer, and it does not show the grid of the work plane. Model text is in Fira Sans
   only, without kerning or letters that join, and reads from left to right. Its material is a colour
   from a short list, not one of the project's materials.
 - Whole tabs of the ribbon can be put away, but not single panels, and buttons added to the top
@@ -367,8 +368,8 @@ engineer to look at the results of the structural and energy checks.
   fewer for very large views, and edges as lines over them. CAD files get only the lines, as does a computer
   with no graphics processor. On sheets a 3D view shows the whole model without
   perspective, whatever part of it was in sight when it was saved. A template
-  says what categories and filters there are together, not one without the other, and has no cut height of its own to type. Views and sheets
-  cannot be put in schedules, and parameters of their own are only typed for one at a time. Title blocks say those of
+  says what categories and filters there are together, not one without the other, and has no cut height of its own to type. Parameters of views and
+  sheets' own are only typed for one at a time; the View List leaves out the four elevations and the usual 3D view. Title blocks say those of
   sheets only where a CAD file has their names in braces. Most dialogs
   make their changes at once, without Cancel. Help is a paragraph on each subject, with no pictures,
   and has none for single buttons. Our names for commands are mostly the spec's own.

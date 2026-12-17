@@ -51,7 +51,7 @@ pub use plan::{
     ceilings_on, components_on, elements_in, faces_at, layer_shapes_on, layers_on, lines_on,
     model_lines_on, pick_all, slabs_on, walls_on, with_symbols,
 };
-pub use plane_tool::ModelLineTool;
+pub use plane_tool::{ModelLineTool, meet};
 pub use run_tool::{RunSettings, RunTool};
 pub use shapes::Shape;
 pub use side_drag::{SideBox, SideDrag, SideMove, move_from_side, side_boxes};
