@@ -177,7 +177,7 @@ impl Document {
     }
 
     /// Whether the lines of a type of tag end in arrowheads.
-    pub(crate) fn tag_arrow(&self, kind: Option<ElementId>) -> bool {
+    pub fn tag_arrow(&self, kind: Option<ElementId>) -> bool {
         let values = kind
             .and_then(|k| self.type_record(k).ok())
             .map(|t| &t.values);
@@ -227,7 +227,7 @@ impl Document {
 
     /// The type that a new tag of something gets: that of the last one made
     /// for anything of its category.
-    pub(crate) fn tag_type_for(&self, target: ElementId) -> Option<ElementId> {
+    pub fn tag_type_for(&self, target: ElementId) -> Option<ElementId> {
         let category = self.category(target).ok()?;
         let tags = self.instances().filter(|(_, i)| {
             let about = i.shape.tagged();

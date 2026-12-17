@@ -295,6 +295,380 @@ const SAYS: &[(&str, &str)] = &[
         "Works out how much heat the building loses and gains.",
     ),
     ("Help", "Opens the help."),
+    ("3D", "Opens the usual 3D view of the whole model."),
+    ("3D view", "Opens the usual 3D view of the whole model."),
+    (
+        "Arrange tags",
+        "Moves tags apart so none overlap: those selected, or else all in the view.",
+    ),
+    (
+        "Assembly",
+        "Gives what is selected a plan and a sheet of its own, as one assembly.",
+    ),
+    (
+        "Assistant",
+        "Lets an AI assistant see and change the open project while you watch.",
+    ),
+    (
+        "Attach top",
+        "Makes the tops of the selected walls follow a roof, floor or ceiling you click.",
+    ),
+    (
+        "Beams on grids",
+        "Puts a beam along each selected grid line, between where it meets others.",
+    ),
+    (
+        "Close hidden views",
+        "Closes every view but those that are showing.",
+    ),
+    (
+        "Colour schemes…",
+        "Colours rooms or areas by a parameter, with a key to say what each colour means.",
+    ),
+    (
+        "Column schedule…",
+        "Draws each structural column as a bar against the levels, under its grid crossing.",
+    ),
+    (
+        "Columns at grids",
+        "Puts a column where each pair of selected grid lines cross.",
+    ),
+    (
+        "Connections",
+        "Joins the selected steel or concrete where its members meet.",
+    ),
+    (
+        "Coordinates…",
+        "Sets where the survey has a point, the height of 0 and which way is true north.",
+    ),
+    (
+        "Copy to clipboard",
+        "Copies what is selected, to paste here or in another window of Paramaxis.",
+    ),
+    (
+        "Corner",
+        "Trims or extends two walls or lines you click until they meet at a corner.",
+    ),
+    (
+        "Create parts",
+        "Splits the selected walls, floors or roofs into a part for each layer.",
+    ),
+    (
+        "Crop to a shape",
+        "Crops the view to an outline you draw, rather than a rectangle.",
+    ),
+    (
+        "Crop view",
+        "Shows only what is inside the view's crop, or everything again.",
+    ),
+    ("Cut", "Takes what is selected away and keeps it to paste."),
+    (
+        "Cut a section",
+        "Draws a section line, which makes a view looking across it.",
+    ),
+    (
+        "Cut and fill",
+        "Compares two surfaces of ground and says how much is dug out and filled.",
+    ),
+    (
+        "DWG/DXF setups…",
+        "Sets the layers, colours and lines that drawings get in DWG and DXF files.",
+    ),
+    ("Dark theme", "Switches between light and dark windows."),
+    (
+        "Demolish",
+        "Marks what is selected as taken down in the phase of the view.",
+    ),
+    (
+        "Design options…",
+        "Keeps other versions of part of the design, one of them chosen at a time.",
+    ),
+    (
+        "Detach top",
+        "Lets the tops of the selected walls go back to their own height.",
+    ),
+    (
+        "Detail levels…",
+        "Sets which scales show coarse, medium or fine detail.",
+    ),
+    (
+        "Disassemble",
+        "Breaks up the assemblies that the selected things belong to.",
+    ),
+    (
+        "Distances and bearings…",
+        "Lists or types the sides of the selected property line.",
+    ),
+    (
+        "Divide parts",
+        "Draws lines that split the selected parts into smaller ones.",
+    ),
+    (
+        "Edit family",
+        "Opens the family of what is selected in the family editor.",
+    ),
+    (
+        "Edit text…",
+        "Changes what the selected writing says, and how it looks.",
+    ),
+    (
+        "Exclude parts",
+        "Leaves the selected parts out, as if they had not been built.",
+    ),
+    (
+        "Export IFC…",
+        "Saves the model as an IFC file for other programs.",
+    ),
+    (
+        "Filter what is selected",
+        "Keeps only some categories of what is selected.",
+    ),
+    ("Filter…", "Keeps only some categories of what is selected."),
+    (
+        "Find/Replace",
+        "Looks for words in notes, in what is selected, this view or the whole project.",
+    ),
+    (
+        "Flip",
+        "Turns the selected thing the other way round, or has a stair start where it ended.",
+    ),
+    (
+        "Floors from mass",
+        "Makes a floor on each level that the selected mass crosses.",
+    ),
+    (
+        "Flow and pressure…",
+        "Adds up what terminals take and finds the worst way back to the plant.",
+    ),
+    (
+        "Ground",
+        "Draws the surface of the ground from points with heights.",
+    ),
+    (
+        "Ground area",
+        "Draws an outline on the ground, for a path, lawn or paving.",
+    ),
+    (
+        "Ground from survey…",
+        "Makes ground from a file of surveyed points.",
+    ),
+    (
+        "Halftone / Underlay…",
+        "Sets how light faded things and underlays are drawn.",
+    ),
+    ("History", "Lists every change, to go back to any of them."),
+    (
+        "Import CAD…",
+        "Puts a DWG or DXF drawing on the level of the plan in front, to draw over.",
+    ),
+    (
+        "Insulation",
+        "Draws a band of insulation between two clicks, as wide as you type.",
+    ),
+    (
+        "Keyboard shortcuts…",
+        "Lists the letters typed for each command, and lets you change them.",
+    ),
+    (
+        "Label contours",
+        "Draws a line across ground; each contour it crosses says its height.",
+    ),
+    (
+        "Layers…",
+        "Changes the layers of the selected type, their materials and thicknesses.",
+    ),
+    (
+        "Legend component",
+        "Shows a type on a legend without building one.",
+    ),
+    ("Light or dark", "Switches between light and dark windows."),
+    (
+        "Linework",
+        "Changes how single edges look in this view, by clicking them.",
+    ),
+    (
+        "Links…",
+        "Brings in other projects to see and check against, and keeps them up to date.",
+    ),
+    (
+        "Load group…",
+        "Brings in a group saved from another project.",
+    ),
+    (
+        "Mass",
+        "Draws a block that stands for a building, to make floors, walls and roofs from.",
+    ),
+    (
+        "Match type",
+        "Gives what you click next the type of the first thing you click.",
+    ),
+    (
+        "Measure",
+        "Measures between two clicks, without drawing anything.",
+    ),
+    ("Merge parts", "Joins the selected parts back into one."),
+    (
+        "North arrow",
+        "Places a north arrow, which points to true north.",
+    ),
+    (
+        "Panel schedule",
+        "Lists what each electrical board feeds, circuit by circuit.",
+    ),
+    (
+        "Panels…",
+        "Lists what each electrical board feeds and how much it takes.",
+    ),
+    ("Paste", "Puts what was copied where you click."),
+    (
+        "Paste in place",
+        "Puts what was copied where it was, in this view.",
+    ),
+    (
+        "Paste on levels…",
+        "Puts what was copied in the same place on the levels you choose.",
+    ),
+    (
+        "Path of travel",
+        "Finds the shortest walk between two clicks, round walls and furniture.",
+    ),
+    (
+        "Patterns…",
+        "Makes and changes the patterns that fill cut and surface faces.",
+    ),
+    (
+        "Project Browser",
+        "Shows or hides the list of views, sheets, schedules and families.",
+    ),
+    (
+        "Project standards…",
+        "Copies types, styles and settings from another open project.",
+    ),
+    (
+        "Properties",
+        "Shows or hides what can be changed about the selection or the view.",
+    ),
+    (
+        "Property line",
+        "Draws the edge of the site, or types it as distances and bearings.",
+    ),
+    (
+        "Redraw",
+        "Draws the selected stair again from its first run.",
+    ),
+    (
+        "Reset profile",
+        "Gives the selected wall back its plain rectangular outline.",
+    ),
+    ("Restore parts", "Puts back the parts that were left out."),
+    (
+        "Reveal what is hidden",
+        "Shows hidden things in another colour, to bring some back.",
+    ),
+    (
+        "Revisions…",
+        "Lists the revisions of the project and which sheets have them.",
+    ),
+    (
+        "Save group…",
+        "Saves the selected group to a file, to load in another project.",
+    ),
+    (
+        "Scale bar",
+        "Places a scale bar that goes with the scale of the view.",
+    ),
+    (
+        "Section box",
+        "Cuts the 3D view down to a box, with the cut faces filled in.",
+    ),
+    (
+        "Section box size…",
+        "Types the size, height and turn of the 3D view's section box.",
+    ),
+    (
+        "Select connected",
+        "Adds everything joined to the selected pipes, ducts or wiring.",
+    ),
+    (
+        "Services…",
+        "Lists runs that lead nowhere and devices with no circuit.",
+    ),
+    (
+        "Show hidden elements again",
+        "Brings back everything hidden in this view.",
+    ),
+    ("Side by side", "Shows the open views next to each other."),
+    (
+        "Site component",
+        "Places a tree, car or other thing on the site.",
+    ),
+    (
+        "Sort browser…",
+        "Filters the Project Browser, puts views in folders and sorts them.",
+    ),
+    (
+        "Span or way up",
+        "Writes UP or DN on a stair, or shows which way a floor spans.",
+    ),
+    (
+        "Spelling",
+        "Checks the spelling of the writing in the view.",
+    ),
+    (
+        "Structure…",
+        "Works out the forces in the structure from the loads put on it.",
+    ),
+    ("Symbol", "Places a symbol of your own."),
+    ("Tab views", "Puts all the open views in one pane, as tabs."),
+    (
+        "Tag by category",
+        "Tags everything of the categories you choose in the view at once.",
+    ),
+    (
+        "Tile views",
+        "Shows all the open views at once, side by side and one above another.",
+    ),
+    (
+        "Tread numbers",
+        "Numbers the steps of a stair you click, along one side.",
+    ),
+    (
+        "View reference",
+        "Writes where a drawing goes on, as in See 2 / A102.",
+    ),
+    (
+        "View templates…",
+        "Keeps settings for views, to give several views the same ones.",
+    ),
+    ("View to DWG…", "Saves the view in front as a DWG file."),
+    ("View to DXF…", "Saves the view in front as a DXF file."),
+    (
+        "Views from file…",
+        "Brings in drafting views, legends and schedules from another project.",
+    ),
+    ("Wall footings", "Puts a footing under each selected wall."),
+    (
+        "Wall joins",
+        "Chooses how walls meet at a corner you click: mitred, butted or squared off.",
+    ),
+    ("Walls", "Makes walls on the faces of the selected mass."),
+    (
+        "What views show…",
+        "Sets which categories each view shows, and how.",
+    ),
+    (
+        "Worksharing…",
+        "Makes the saved file the central one and starts your own copy beside it.",
+    ),
+    ("Write text", "Writes a note where you click."),
+    (
+        "From bearings…",
+        "Draws a property line from distances and bearings that you type.",
+    ),
+    (
+        "Heating and cooling…",
+        "Works out how much heating and cooling each room needs.",
+    ),
 ];
 
 /// What a button does, by the name on it, if there is anything to add.
@@ -319,5 +693,34 @@ mod tests {
         names.sort();
         names.dedup();
         assert_eq!(names.len(), SAYS.len(), "each once");
+    }
+
+    #[test]
+    fn each_button_has_one() {
+        let source = include_str!("app.rs");
+        let source = source.split("#[cfg(test)]").next().unwrap();
+        // Buttons are made from an icon and then a name.
+        let (mut missing, mut found) = (vec![], 0);
+        for (at, _) in source.match_indices("i::") {
+            let rest = &source[at + 3..];
+            let icon =
+                rest.find(|c: char| !(c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_'));
+            let Some(icon) = icon.filter(|n| *n > 0) else {
+                continue;
+            };
+            let Some(rest) = rest[icon..].strip_prefix(',') else {
+                continue;
+            };
+            let Some(rest) = rest.trim_start().strip_prefix('"') else {
+                continue;
+            };
+            let name = &rest[..rest.find('"').unwrap()];
+            found += 1;
+            if says(name).is_none() {
+                missing.push(name);
+            }
+        }
+        assert!(found > 200, "{found}");
+        assert!(missing.is_empty(), "{missing:?}");
     }
 }

@@ -3596,7 +3596,7 @@ impl canvas::Program<Message> for Canvas<'_> {
                             .into_iter()
                             .collect(),
                         angle: self.doc.tag_angle(tool.turn, target),
-                        arrow: false,
+                        arrow: self.doc.tag_arrow(self.doc.tag_type_for(target)),
                     };
                     mark.draw(&mut overlay, view, self.plan.scale, ACCENT);
                 }
