@@ -259,7 +259,7 @@ impl Document {
         if let Some(Value::Material(Some(m))) = made
             && let Ok(material) = self.material(*m)
         {
-            for part in &mut parts {
+            for part in parts.iter_mut().filter(|p| p.color != crate::Color::GLASS) {
                 part.color = material.coat.color;
                 part.texture = material.coat.texture;
             }
@@ -347,6 +347,7 @@ impl Document {
                 _ => usual.lower,
             },
             balusters: length(BuiltIn::BalusterSpacing, usual.balusters),
+            glass: matches!(get(BuiltIn::GlassPanels), Some(Value::YesNo(true))),
         }
     }
 }

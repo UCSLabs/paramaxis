@@ -130,10 +130,11 @@ use crate::{
 /// 197 walls that stand on the ground,
 /// 198 plans that show where walls meet,
 /// 199 arrowheads on the lines of tags,
-/// 200 second units under the line of dimensions, and
-/// 201 curtain walls with bare edges.
+/// 200 second units under the line of dimensions,
+/// 201 curtain walls with bare edges, and
+/// 202 railings with panes of glass.
 /// Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 201;
+pub const FORMAT_VERSION: u32 = 202;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.

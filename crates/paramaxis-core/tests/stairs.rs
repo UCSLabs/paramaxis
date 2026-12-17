@@ -275,6 +275,21 @@ fn railings_run_along_a_path() {
         t.set_parameter(kind, BuiltIn::LowerRails, Value::Integer(20))
     });
     assert!(refused.is_err());
+    // Or panes of glass between the posts, which stay glass.
+    let before = h.model.components()[&rail].prisms.len();
+    h.edit(|t| t.set_parameter(kind, BuiltIn::GlassPanels, Value::YesNo(true)));
+    let parts = &h.model.components()[&rail].prisms;
+    let panes: Vec<_> = parts.iter().filter(|p| p.color == Color::GLASS).collect();
+    // One between each two posts, as there are spaces between balusters.
+    assert_eq!(panes.len(), parts.len() - before);
+    assert!(panes.len() >= 4, "{}", panes.len());
+    assert!(panes.iter().all(|p| p.high - p.low == 900.0 - 40.0 - 200.0));
+    assert_eq!(h.p.value(kind, BuiltIn::GlassPanels), Value::YesNo(true));
+    let again = Document::from_file(&h.p.doc.to_file()).unwrap();
+    assert_eq!(
+        again.parameter(kind, BuiltIn::GlassPanels).unwrap().value,
+        Some(Value::YesNo(true))
+    );
 }
 
 /// The highest that a railing goes near a place, above what is under it.

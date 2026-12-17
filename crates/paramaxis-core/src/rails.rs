@@ -17,6 +17,8 @@ pub struct RailingMake {
     /// How far apart balusters are, from the middle of one to the next, or 0
     /// for none.
     pub balusters: f64,
+    /// Whether there is a pane of glass between each two posts.
+    pub glass: bool,
 }
 
 impl Default for RailingMake {
@@ -26,12 +28,16 @@ impl Default for RailingMake {
             post: 40.0,
             lower: 1,
             balusters: 0.0,
+            glass: false,
         }
     }
 }
 
 /// How wide a baluster is, each way.
 const BALUSTER: f64 = 20.0;
+/// How thick a pane of glass is, how far it stays off posts, and how far it is
+/// over the floor and under the handrail.
+const PANE: (f64, f64, f64, f64) = (12.0, 10.0, 100.0, 100.0);
 
 /// How far apart posts of stairs are, at most.
 const APART: f64 = 1000.0;
@@ -151,6 +157,30 @@ pub(crate) fn rails(stops: &[Stop], height: f64, make: RailingMake) -> Vec<Prism
                 let z = from.z + slope * along;
                 prisms.push(prism(outline, z, z + height - 40.0, STEEL));
             }
+        }
+        // Panes of glass between each two posts, or the ends.
+        for pair in ends.windows(2).filter(|_| make.glass) {
+            let (thick, off, over, under) = PANE;
+            let (a, b) = (pair[0], pair[1]);
+            let clear = |at: f64| match posts.iter().any(|p| (p - at).abs() < 1.0) {
+                true => half + off,
+                false => 0.0,
+            };
+            let (a, b) = (a + clear(a), b - clear(b));
+            if b - a < 50.0 {
+                continue;
+            }
+            let outline = frame.strip(a, b, thick / 2.0);
+            let z = from.z + slope * a;
+            prisms.push(Prism {
+                tilt: (frame.along.0 * slope, frame.along.1 * slope),
+                ..prism(
+                    outline,
+                    z + over,
+                    z + height - 40.0 - under,
+                    crate::Color::GLASS,
+                )
+            });
         }
         // Cut along the line that halves each corner.
         let mitre = |turn: f64, half: f64| {
