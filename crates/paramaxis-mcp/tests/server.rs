@@ -1246,6 +1246,46 @@ fn views_come_from_other_projects() {
 }
 
 #[test]
+fn standards_come_from_other_projects() {
+    let folder = std::env::temp_dir().join(format!("paramaxis-standards-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let folder = Folder(folder);
+    let library = folder.path("Library.paramaxis");
+    let mut server = opened();
+    let made = json!([{"op": "set_material", "name": "Larch"}]);
+    edit(&mut server, made).unwrap();
+    call(&mut server, "save_project", json!({"path": library})).unwrap();
+
+    let mut server = opened();
+    let there = call(&mut server, "copy_standards", json!({"path": library})).unwrap();
+    let kinds = there["can_be_copied"].as_array().unwrap();
+    let materials = kinds.iter().find(|k| k["kind"] == "Materials").unwrap();
+    assert!(
+        materials["names"]["new"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("Larch"))
+    );
+    let wrong = json!({"path": library, "kinds": ["Bricks"]});
+    assert!(
+        call(&mut server, "copy_standards", wrong)
+            .unwrap_err()
+            .contains("Materials")
+    );
+    let copy = json!({"path": library, "kinds": ["materials"]});
+    let done = call(&mut server, "copy_standards", copy).unwrap();
+    assert!(
+        done["copied"]["new"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("Larch"))
+    );
+    let again = call(&mut server, "copy_standards", json!({"path": library})).unwrap();
+    let left = again["can_be_copied"].as_array().unwrap();
+    assert!(!left.iter().any(|k| k["kind"] == "Materials"), "{again}");
+}
+
+#[test]
 fn projects_are_given_parameters() {
     let mut server = opened();
     let add = |name: &str, holds: &str, category: &str| {

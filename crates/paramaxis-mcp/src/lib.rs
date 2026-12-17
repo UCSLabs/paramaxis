@@ -45,7 +45,12 @@ can undo them. undo also takes back what the person did, so use it only for your
 last change. Saving and exporting ask the person first.";
 
 /// Tools that are for when nobody is at the app, who would choose files there.
-const ALONE: [&str; 3] = ["new_project", "open_project", "insert_views"];
+const ALONE: [&str; 4] = [
+    "new_project",
+    "open_project",
+    "insert_views",
+    "copy_standards",
+];
 /// And those that need them to be there.
 const TOGETHER: [&str; 4] = [
     "get_selection",
@@ -136,7 +141,7 @@ pub fn wants(line: &str) -> Wants {
     }
     let given = &message["params"]["arguments"];
     match message["params"]["name"].as_str() {
-        Some("edit" | "undo" | "redo" | "insert_views") => Wants::Change,
+        Some("edit" | "undo" | "redo" | "insert_views" | "copy_standards") => Wants::Change,
         Some("save_project") => Wants::Ask(Question::Save),
         Some("export_ifc" | "export_gbxml" | "export_pdf") => {
             let path = given["path"].as_str().unwrap_or_default();
@@ -400,6 +405,7 @@ impl Server {
                 Ok(result)
             }
             "insert_views" => self.insert_views(&args),
+            "copy_standards" => self.copy_standards(&args),
             "get_selection" => {
                 let selected = self.selected.iter().flatten();
                 let ids: Vec<_> = selected.map(|id| id.number()).collect();
@@ -489,6 +495,49 @@ impl Server {
             json!({"view": id.number(), "name": name})
         });
         Ok(json!({"inserted": views.collect::<Vec<_>>()}))
+    }
+
+    /// Copies kinds of thing, such as types and materials, from another project,
+    /// or without any kinds says what there are and how they differ.
+    fn copy_standards(&mut self, args: &Args<'_>) -> Outcome {
+        use paramaxis_core::Standard;
+        let project = self.project()?;
+        let path = PathBuf::from(args.text("path")?);
+        let wrong = |e: String| format!("{}: {e}", path.display());
+        if !has_extension(&path, "paramaxis") {
+            return Err(wrong("it is not a .paramaxis project".into()));
+        }
+        let text = fs::read_to_string(&path).map_err(|e| wrong(e.to_string()))?;
+        let other = Document::from_file(&text).map_err(|e| wrong(e.to_string()))?;
+        let said = |c: &paramaxis_core::Copied| json!({"new": c.new, "different": c.different, "cannot_be_copied": c.left});
+        let Some(wanted) = args.get("kinds") else {
+            let found = project.doc.compare_standards(&other).into_iter();
+            let found = found.filter(|(_, c)| !c.is_empty());
+            let kinds = found.map(|(kind, c)| json!({"kind": kind.name(), "names": said(&c)}));
+            return Ok(json!({"can_be_copied": kinds.collect::<Vec<_>>()}));
+        };
+        let wanted = wanted.as_array().ok_or("\"kinds\" must be a list")?;
+        let find = |n: &Json| {
+            let n = n.as_str().unwrap_or_default().trim();
+            let found = Standard::all().find(|k| k.name().eq_ignore_ascii_case(n));
+            found.ok_or_else(|| {
+                let names: Vec<_> = Standard::all().map(|k| format!("{:?}", k.name())).collect();
+                format!("there is no kind {n:?}. There are: {}", names.join(", "))
+            })
+        };
+        let kinds = wanted
+            .iter()
+            .map(find)
+            .collect::<Result<BTreeSet<_>, _>>()?;
+        let overwrite = args.flag("overwrite")?;
+        let mut copied = paramaxis_core::Copied::default();
+        let done = project.doc.transact("Transfer Project Standards", |t| {
+            copied = t.copy_standards(&other, &kinds, overwrite)?;
+            Ok(())
+        });
+        done.map_err(|e| e.to_string())?;
+        project.refresh();
+        Ok(json!({"copied": said(&copied), "overwritten": overwrite}))
     }
 
     /// Refuses to leave changes behind unless told to.
@@ -672,6 +721,24 @@ fn tools() -> Vec<Json> {
                     "items": {"type": "string"},
                     "description": "The names of those to copy.",
                 },
+            }),
+            &["path"],
+        ),
+        tool(
+            "copy_standards",
+            "Copies whole kinds of thing from another .paramaxis project into the open one, \
+             such as \"Materials\" or \"Types: Walls\", with what they need. Those here by \
+             the same name stay as they are unless overwrite is set. Without kinds it only \
+             says which there are and what is new or different.",
+            false,
+            json!({
+                "path": text("Full path of the other project."),
+                "kinds": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "The names of the kinds to copy, as listed without them.",
+                },
+                "overwrite": flag("Make those of the same name like the other project's."),
             }),
             &["path"],
         ),

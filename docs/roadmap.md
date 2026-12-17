@@ -351,6 +351,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 340. Openings in walls shown as parts
 341. Railings with panes of glass
 342. Assistants change how rooms are measured
+343. Assistants copy project standards
 
 Cloud features are excluded, as in the spec (21).
 
@@ -663,7 +664,7 @@ engineer to look at the results of the structural and energy checks.
 - Project standards come from a file, not from another window, and whole kinds at a time rather than
   one by one. Overwriting a type changes its sizes, layers and values, but not the parts of its family.
   Phases, sheets, revisions, services and load cases are not among them, schedules come by Views from
-  file instead, and an assistant cannot copy any.
+  file instead. Assistants copy them only with the app closed, as they bring in views from files.
 - Global parameters drive dimensions on plans, one length at a time, and nothing else: not
   parameters of elements, families or schedules. Those that say how long something is, and any worked out from them, cannot drive
   dimensions. Deleting one frees what it drove, which stays as long as it was.
