@@ -202,12 +202,24 @@ fn small<'a, M: Clone + 'a>(theme: &Theme, b: Button<M>) -> Element<'a, M> {
         .spacing(5)
         .height(Fill)
         .align_y(Center);
+    let height = BODY / STACK as f32 - 1.0;
     let pressed = button(content)
         .padding([0, 5])
-        .height(BODY / STACK as f32 - 1.0)
+        .height(height)
         .style(flat(b.active))
         .on_press_maybe(b.message);
-    hint(pressed, b.label, &b.keys, true)
+    // Types to start with open from beside it.
+    let choose = b.choices.map(|message| {
+        let arrow = container(text("▾").size(10)).center_y(Fill);
+        button(arrow)
+            .padding([0, 2])
+            .height(height)
+            .style(flat(false))
+            .on_press(message)
+    });
+    row![hint(pressed, b.label, &b.keys, true)]
+        .push(choose)
+        .into()
 }
 
 /// How much of a panel there is room for.
@@ -236,8 +248,9 @@ impl<M> Clone for About<M> {
 
 impl<M> Copy for About<M> {}
 
-fn small_width(label: &str) -> f32 {
-    label.chars().count() as f32 * 6.2 + 32.0
+fn small_width(b: &Button<impl Sized>) -> f32 {
+    let arrow = if b.choices.is_some() { 12.0 } else { 0.0 };
+    b.label.chars().count() as f32 * 6.2 + 32.0 + arrow
 }
 
 impl<M> Panel<'_, M> {
@@ -249,7 +262,7 @@ impl<M> Panel<'_, M> {
                 let large = self.large.iter().map(|b| width_of(&b.label) + 1.0);
                 let stacks = self.small.chunks(STACK).map(|stack| {
                     let widths = stack.iter().map(|b| match room {
-                        Room::Full => small_width(&b.label),
+                        Room::Full => small_width(b),
                         _ => 27.0,
                     });
                     widths.fold(0.0, f32::max) + 1.0

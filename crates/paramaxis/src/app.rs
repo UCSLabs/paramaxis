@@ -7158,8 +7158,10 @@ impl App {
                     ],
                     vec![
                         draft(i::VAULT, "Extruded roof", DraftKind::Roof),
-                        slab(i::CEILING, "Ceiling", Category::Ceilings),
-                        slab(i::SOFFIT, "Soffit", Category::Soffits),
+                        slab(i::CEILING, "Ceiling", Category::Ceilings)
+                            .choices(Message::Kinds(Some(Kinds::Of(Category::Ceilings)))),
+                        slab(i::SOFFIT, "Soffit", Category::Soffits)
+                            .choices(Message::Kinds(Some(Kinds::Of(Category::Soffits)))),
                     ],
                 ),
                 P::new(
@@ -7169,7 +7171,8 @@ impl App {
                             .choices(Message::Kinds(Some(Kinds::Of(Category::Stairs)))),
                     ],
                     vec![
-                        climb(i::RAMP, "Ramp", Category::Ramps),
+                        climb(i::RAMP, "Ramp", Category::Ramps)
+                            .choices(Message::Kinds(Some(Kinds::Of(Category::Ramps)))),
                         run(i::RAILING, "Railing", Command::Railing)
                             .active(matches!(self.tool, Some(Tool::Railing(_)))),
                         run(i::CURTAIN, "Curtain", Command::Curtain)
@@ -7232,7 +7235,10 @@ impl App {
                 ),
                 P::new(
                     "Foundation",
-                    vec![structure(i::FOOTING, "Footing", StructureKind::Footing)],
+                    vec![
+                        structure(i::FOOTING, "Footing", StructureKind::Footing)
+                            .choices(Message::Kinds(Some(Kinds::Of(Category::Foundations)))),
+                    ],
                     vec![on_selection(
                         i::WALL_FOOTING,
                         "Wall footings",
@@ -16362,6 +16368,32 @@ mod tests {
         let beams = ui.0.doc.types_in(Category::StructuralFraming);
         let _ = ui.0.update(Message::Start(beams[3]));
         assert!(matches!(&ui.0.tool, Some(Tool::Structure(t)) if t.settings.type_id == beams[3]));
+
+        // Small buttons have types to start with too, from the arrow beside them.
+        ui.0.tool = None;
+        ui.0.tab = Tab::Architecture;
+        for category in [Category::Ramps, Category::Foundations] {
+            let kind = *ui.0.doc.types_in(category).first().unwrap();
+            let _ = ui.0.update(Message::Start(kind));
+            let used = match &ui.0.tool {
+                Some(Tool::Stair(t)) => t.settings.type_id,
+                Some(Tool::Structure(t)) => t.settings.type_id,
+                _ => panic!("{category:?}"),
+            };
+            assert_eq!(used, kind);
+        }
+        let ceilings = ui.0.doc.types_in(Category::Ceilings);
+        let _ =
+            ui.0.update(Message::Kinds(Some(Kinds::Of(Category::Ceilings))));
+        let last = *ceilings.last().unwrap();
+        let family =
+            ui.0.doc
+                .family_of(last)
+                .and_then(|f| ui.0.doc.name(f))
+                .unwrap();
+        let name = format!("{family}: {}", ui.0.doc.name(last).unwrap());
+        ui.choose(&name);
+        assert!(matches!(&ui.0.tool, Some(Tool::Sketch(t)) if t.settings.type_id == last));
     }
 
     #[test]
