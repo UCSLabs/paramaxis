@@ -467,6 +467,8 @@ pub enum Command {
     ExcludeParts,
     /// Puts back all that were left out of what the selected ones are part of.
     RestoreParts,
+    /// Makes a schedule of the circuits of each panel selected.
+    PanelSchedule,
 }
 
 /// Structure made from what is selected.
@@ -4474,6 +4476,7 @@ impl App {
             | Command::MergeParts
             | Command::ExcludeParts
             | Command::RestoreParts
+            | Command::PanelSchedule
             | Command::Disassemble => self.organise(command),
             Command::Reveal if !matches!(self.active_view(), Some(Panel::Plan(_)) | None) => {
                 self.show_again();
@@ -6870,6 +6873,19 @@ impl App {
                 let parts = parts.filter(|id| self.doc.is_excluded(*id)).collect();
                 self.change("Restore Parts", |t| t.exclude_parts(&parts, false));
             }
+            Command::PanelSchedule => {
+                let mut made = vec![];
+                self.change("Panel Schedule", |t| {
+                    for id in selected.iter() {
+                        made.push(t.create_panel_schedule(*id)?);
+                    }
+                    Ok(())
+                });
+                if let Some(last) = made.last() {
+                    self.dock.open(Panel::Schedule(*last));
+                    self.sync_views();
+                }
+            }
             Command::Disassemble => {
                 let found = selected.iter().filter_map(|id| self.doc.assembly_of(*id));
                 let found: BTreeSet<_> = found.collect();
@@ -7395,7 +7411,11 @@ impl App {
                         open(i::FLOW, "Flow and pressure…", review::Page::Flows),
                         open(i::PANEL, "Panels…", review::Page::Panels),
                     ],
-                    vec![],
+                    vec![on_selection(
+                        i::SCHEDULE,
+                        "Panel schedule",
+                        Command::PanelSchedule,
+                    )],
                 ),
                 P::new(
                     "Energy",
@@ -17493,6 +17513,19 @@ mod tests {
             made.iter().all(|id| plan.shows(*id)),
             "lights show in plan too"
         );
+        // Its panel schedule is a schedule like any other, that opens.
+        ui.act(|s| drop(s.click("Analyse").unwrap()));
+        ui.act(|s| drop(s.click("Panel schedule").unwrap()));
+        let schedule = *ui.0.doc.schedules().last().unwrap();
+        let name = ui.0.doc.name(schedule).unwrap().to_string();
+        assert!(
+            name.starts_with("Panel Schedule - "),
+            "{name} {}",
+            ui.0.status()
+        );
+        assert!(ui.0.dock.is_open(Panel::Schedule(schedule)));
+        ui.centre_of("Load Name");
+        ui.centre_of("2 × Downlight");
     }
 
     #[test]

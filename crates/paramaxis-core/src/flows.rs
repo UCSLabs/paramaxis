@@ -4,6 +4,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::{FRAC_PI_2, PI};
 
+/// What currents are worked out at: single phase.
+pub const VOLTS: f64 = 230.0;
+
 use crate::services::{Network, Spot, away};
 use crate::transaction::Transaction;
 use crate::{BuildingModel, Document, ElementId, Parameter, Result, RunKind, SystemClass, Value};
@@ -388,26 +391,48 @@ impl Document {
         branches.terminals.sort_by(|a, b| b.loss.total_cmp(&a.loss));
     }
 
+    /// What a circuit feeds, such as "3 × Downlight, Socket Outlet".
+    pub fn circuit_feeds(&self, circuit: &crate::Circuit) -> String {
+        let mut kinds: BTreeMap<&str, usize> = BTreeMap::new();
+        for member in circuit.members() {
+            let name = self.family_of(*member).and_then(|f| self.name(f));
+            *kinds.entry(name.unwrap_or("?")).or_default() += 1;
+        }
+        let feeds = kinds.into_iter().map(|(name, n)| match n {
+            1 => name.to_string(),
+            n => format!("{n} × {name}"),
+        });
+        feeds.collect::<Vec<_>>().join(", ")
+    }
+
+    /// What a panel is called: its mark, or else its type.
+    pub fn panel_name(&self, panel: ElementId) -> String {
+        let mark = self
+            .parameter(panel, crate::BuiltIn::Mark)
+            .ok()
+            .and_then(|p| match p.value {
+                Some(Value::Text(t)) if !t.is_empty() => Some(t.to_string()),
+                _ => None,
+            });
+        let kind = || {
+            self.type_of(panel)
+                .and_then(|t| self.name(t))
+                .map(String::from)
+        };
+        mark.or_else(|| kind().ok()).unwrap_or_default()
+    }
+
     /// Every panel with the circuits it feeds, by number.
     pub fn panels(&self) -> Vec<(ElementId, Vec<PanelRow>)> {
         let mut panels: BTreeMap<ElementId, Vec<PanelRow>> = BTreeMap::new();
         for (id, circuit) in self.circuits() {
-            let mut kinds: BTreeMap<&str, usize> = BTreeMap::new();
-            for member in circuit.members() {
-                let name = self.family_of(*member).and_then(|f| self.name(f));
-                *kinds.entry(name.unwrap_or("?")).or_default() += 1;
-            }
-            let feeds = kinds.into_iter().map(|(name, n)| match n {
-                1 => name.to_string(),
-                n => format!("{n} × {name}"),
-            });
             let load = self.circuit_load(circuit);
             panels.entry(circuit.panel).or_default().push(PanelRow {
                 circuit: id,
                 number: circuit.number,
-                feeds: feeds.collect::<Vec<_>>().join(", "),
+                feeds: self.circuit_feeds(circuit),
                 load,
-                amps: load / 230.0,
+                amps: load / VOLTS,
                 rating: circuit.rating,
             });
         }

@@ -150,6 +150,7 @@ categories! {
     Views, "Views", Listed, true, false, [];
     Sheets, "Sheets", Listed, true, false, [];
     Schedules, "Schedules", Listed, true, false, [];
+    ElectricalCircuits, "Electrical Circuits", Listed, true, false, [];
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

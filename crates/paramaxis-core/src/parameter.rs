@@ -348,6 +348,12 @@ built_ins! {
     ViewTemplate, "View Template", Text, IdentityData, Instance;
     ScopeHeight, "Height", Length, Dimensions, Instance;
     ScopeBox, "Scope Box", Element, Constraints, Instance;
+    CircuitNumber, "Circuit Number", Integer, IdentityData, Instance;
+    CircuitPanel, "Panel", Text, IdentityData, Instance;
+    LoadName, "Load Name", Text, IdentityData, Instance;
+    ApparentLoad, "Apparent Load (VA)", Number, Other, Instance;
+    CircuitCurrent, "Current (A)", Number, Other, Instance;
+    CircuitRating, "Rating (A)", Number, Other, Instance;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

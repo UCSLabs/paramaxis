@@ -1021,6 +1021,7 @@ fn everything() -> (Project, ElementId) {
                 place("Socket Outlet", 9.0)?,
             );
             t.create_circuit(board, &[socket].into(), 32.0)?;
+            t.create_panel_schedule(board)?;
             let land = [(0.0, 0.0), (9000.0, 0.1 + 0.2), (9000.0, 9000.0)];
             let land = land.map(|(x, y)| corner(x, y - 90_000.0)).to_vec();
             t.create_property_line(l1, land.clone())?;
@@ -2899,12 +2900,19 @@ fn files_saved_by_format_180_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_181_still_open() {
+    let doc = Document::from_file(include_str!("data/format-181.paramaxis")).unwrap();
+    assert!(doc.levels().len() >= 2);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_181_still_open() {
-    assert_eq!(FORMAT_VERSION, 181);
-    let text = include_str!("data/format-181.paramaxis");
+fn files_saved_by_format_182_still_open() {
+    assert_eq!(FORMAT_VERSION, 182);
+    let text = include_str!("data/format-182.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

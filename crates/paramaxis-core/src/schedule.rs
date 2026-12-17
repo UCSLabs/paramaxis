@@ -609,6 +609,21 @@ impl Schedule {
                 (Column::Parameter(B::Area.into()), "Area", true),
                 (Column::Parameter(B::Volume.into()), "Volume", true),
             ],
+            Category::ElectricalCircuits => vec![
+                (Column::Parameter(B::CircuitNumber.into()), "Circuit", false),
+                (Column::Parameter(B::LoadName.into()), "Load Name", false),
+                (Column::Parameter(B::ApparentLoad.into()), "Load (VA)", true),
+                (
+                    Column::Parameter(B::CircuitCurrent.into()),
+                    "Current (A)",
+                    true,
+                ),
+                (
+                    Column::Parameter(B::CircuitRating.into()),
+                    "Rating (A)",
+                    false,
+                ),
+            ],
             Category::Symbols => vec![
                 (Column::Type, "Type", false),
                 (Column::Parameter(B::ViewName.into()), "View Name", false),
@@ -644,6 +659,7 @@ impl Schedule {
             Category::Sheets => "Sheet List".into(),
             Category::Views => "View List".into(),
             Category::Symbols => "Note Block".into(),
+            Category::ElectricalCircuits => "Panel Schedule".into(),
             _ => format!("{singular} Schedule"),
         };
         let first = |b: BuiltIn| ScheduleSort {
@@ -655,6 +671,7 @@ impl Schedule {
         };
         let sorting = match category {
             Category::Sheets => vec![first(B::SheetNumber)],
+            Category::ElectricalCircuits => vec![first(B::CircuitPanel), first(B::CircuitNumber)],
             Category::Views => vec![first(B::ViewType), first(B::ViewName)],
             _ => vec![],
         };
@@ -664,6 +681,8 @@ impl Schedule {
                 total: *total,
                 ..ScheduleField::new(*column, *heading)
             });
+        // A panel's load is added up below its circuits.
+        let grand_total = category == Category::ElectricalCircuits;
         Self {
             name,
             category,
@@ -671,7 +690,7 @@ impl Schedule {
             filters: vec![],
             sorting,
             itemize: true,
-            grand_total: false,
+            grand_total,
             calculations: vec![],
             phase: None,
             phase_filter: complete(),
@@ -846,8 +865,8 @@ impl Document {
             (Column::Type, "Type".to_string(), DataType::Text),
             (Column::Count, "Count".to_string(), DataType::Integer),
         ];
-        // Views and sheets have no families.
-        if lists(category).is_some() {
+        // Views, sheets and circuits have no families.
+        if lists(category).is_some() || category == Category::ElectricalCircuits {
             columns.drain(..2);
         }
         let built_in = Self::built_ins_of(category);
@@ -1214,6 +1233,11 @@ impl Document {
         let schedule = self.schedule(id)?;
         let derived = Derived::new(self, Some(model), false);
         let candidates = match lists(schedule.category) {
+            None if schedule.category == Category::ElectricalCircuits => {
+                let all = self.circuits().into_iter().map(|(id, _)| id);
+                all.filter(|id| only.is_none_or(|only| only.contains(id)))
+                    .collect()
+            }
             Some(shelf) => {
                 let all = self.listable(shelf).into_iter();
                 all.filter(|id| only.is_none_or(|only| only.contains(id)))

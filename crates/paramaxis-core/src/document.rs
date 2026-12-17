@@ -1858,6 +1858,14 @@ impl Document {
         use BuiltIn::*;
         match category {
             Category::Levels => &[Elevation, Name],
+            Category::ElectricalCircuits => &[
+                CircuitNumber,
+                CircuitPanel,
+                LoadName,
+                ApparentLoad,
+                CircuitCurrent,
+                CircuitRating,
+            ],
             Category::Sheets => &[
                 SheetNumber,
                 SheetName,
@@ -2519,6 +2527,7 @@ impl Document {
                 Shape::Component(_) => Self::instance_built_ins(Category::GenericModels),
             },
             Record::Sheet(_) => Self::instance_built_ins(Category::Sheets),
+            Record::Circuit(_) => Self::instance_built_ins(Category::ElectricalCircuits),
             Record::View(_) => Self::instance_built_ins(Category::Views),
             Record::Upright(u) if u.name.is_some() => Self::instance_built_ins(Category::Views),
             _ => return Err(wrong_kind(target, "type or instance")),
@@ -2541,6 +2550,9 @@ impl Document {
                 self.sheet(target).is_err()
             }
             ViewName => self.listed_as(target).is_none(),
+            // Worked out from the devices on it.
+            CircuitNumber | CircuitPanel | LoadName | ApparentLoad | CircuitCurrent
+            | CircuitRating => true,
             SheetSize | ViewType | AssociatedLevel | ViewScale | ViewDetail | ViewPhase
             | ViewTemplate => true,
             Length | Area | Volume | Perimeter | RiserCount | RiserHeight => true,
@@ -2809,6 +2821,14 @@ impl Document {
             B::Name => Value::Text(self.name(target)?.into()),
             B::ScopeHeight => Value::Length(self.scope_box_height(target)?),
             B::ScopeBox => Value::Element(self.grid_scope_box(target)),
+            B::CircuitNumber => Value::Integer(i64::from(self.circuit(target)?.number)),
+            B::CircuitPanel => Value::Text(self.panel_name(self.circuit(target)?.panel)),
+            B::LoadName => Value::Text(self.circuit_feeds(self.circuit(target)?)),
+            B::ApparentLoad => Value::Number(self.circuit_load(self.circuit(target)?)),
+            B::CircuitCurrent => {
+                Value::Number(self.circuit_load(self.circuit(target)?) / crate::flows::VOLTS)
+            }
+            B::CircuitRating => Value::Number(self.circuit(target)?.rating),
             // Only structure, services and sites have these.
             B::GroundDepth
             | B::Excavated

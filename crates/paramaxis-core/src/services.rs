@@ -1007,3 +1007,33 @@ pub(crate) fn usual_systems() -> impl Iterator<Item = ServiceSystem> {
         color: class.color(),
     })
 }
+
+impl Transaction<'_> {
+    /// A schedule of the circuits that a panel feeds, which can go on a sheet.
+    pub fn create_panel_schedule(&mut self, panel: ElementId) -> Result<ElementId> {
+        if !self.circuits().iter().any(|(_, c)| c.panel == panel) {
+            return Err(Error::InvalidValue(
+                "that panel feeds no circuits yet".into(),
+            ));
+        }
+        let name = self.panel_name(panel);
+        let mut schedule = crate::Schedule::standard(Category::ElectricalCircuits);
+        schedule.filters = vec![crate::ScheduleFilter {
+            column: crate::Column::Parameter(crate::BuiltIn::CircuitPanel.into()),
+            test: crate::Test::Equals,
+            value: Value::Text(name.clone()),
+        }];
+        let taken: Vec<_> = self
+            .schedules()
+            .iter()
+            .filter_map(|s| self.name(*s).ok())
+            .map(String::from)
+            .collect();
+        let base = format!("Panel Schedule - {name}");
+        let mut names = std::iter::once(base.clone()).chain((2..).map(|n| format!("{base} {n}")));
+        schedule.name = names
+            .find(|n| !taken.contains(n))
+            .expect("there is always another number");
+        self.create_schedule(schedule)
+    }
+}

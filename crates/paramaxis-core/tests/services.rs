@@ -246,6 +246,48 @@ fn circuits_add_up_and_follow_their_devices() {
     assert_eq!(p.doc.circuit_load(p.doc.circuit(circuit).unwrap()), 36.0);
     assert_eq!(p.doc.circuit_load(p.doc.circuit(other).unwrap()), 200.0);
 
+    // A panel schedule lists them, to go on a sheet, with the load added up.
+    let schedule = p
+        .doc
+        .transact("Schedule", |t| t.create_panel_schedule(board))
+        .unwrap();
+    let name = p.doc.name(schedule).unwrap().to_string();
+    assert!(name.starts_with("Panel Schedule - "), "{name}");
+    let model = BuildingModel::new(&p.doc);
+    let rows = p.doc.schedule_rows(schedule, &model).unwrap();
+    let fields = p.doc.schedule(schedule).unwrap().fields.clone();
+    let cell = |ids: &[ElementId], i: usize| {
+        let field = &fields[i];
+        let v = p.doc.schedule_value(ids, field.column, field.total, &model);
+        v.map(|v| p.doc.in_words(&v)).unwrap_or_default()
+    };
+    match &rows[..] {
+        [
+            ScheduleRow::Elements(a),
+            ScheduleRow::Elements(b),
+            ScheduleRow::Footer { count, .. },
+        ] => {
+            assert_eq!(a, &vec![circuit]);
+            assert_eq!(cell(a, 0), "1");
+            assert_eq!(cell(a, 1), "3 × Downlight");
+            assert_eq!(cell(b, 2), "200");
+            assert_eq!(*count, 2);
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(
+        p.doc
+            .parameter(circuit, BuiltIn::ApparentLoad)
+            .unwrap()
+            .read_only
+    );
+    // A panel that feeds nothing has none.
+    assert!(
+        p.doc
+            .transact("No", |t| t.create_panel_schedule(socket))
+            .is_err()
+    );
+
     // Wires go to the nearest first.
     let model = BuildingModel::new(&p.doc);
     let wires = p.doc.wires(p.l1, &model);

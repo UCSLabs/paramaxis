@@ -292,6 +292,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 281. Scope boxes: named rectangles drawn on plans that the plans using them are cropped to, followed when moved or turned, kept as file format 180
 282. Note Block: a schedule of the symbols placed in views, with the view each is in
 283. Grids drawn only within a scope box, and 3D views cut to one, kept as file format 181
+284. Panel schedules: a schedule of the circuits of a selected panel, with load, current and rating, that goes on sheets, kept as file format 182
 
 Cloud features are excluded, as in the spec (21).
 
