@@ -294,6 +294,26 @@ impl Transaction<'_> {
         })
     }
 
+    /// Has each edge that runs the same way as one of some walls follow the
+    /// nearest such, as if it had been picked along that wall. Gives how many do.
+    pub fn follow_walls_beside(&mut self, slab: ElementId, walls: &[ElementId]) -> Result<usize> {
+        let refits = match self.shaft(slab) {
+            Ok(shaft) => shaft.refits(),
+            Err(_) => self.slab(slab)?.refits(),
+        };
+        let mut picked = vec![];
+        for edge in refits.iter().flat_map(|r| r.edges()) {
+            let beside = walls.iter().filter_map(|w| {
+                let found = EdgeWall::beside(*w, &self.wall_geometry(*w).ok()?, edge)?;
+                Some((found.out.abs(), *w))
+            });
+            let nearest = beside.min_by(|a, b| a.0.total_cmp(&b.0));
+            picked.extend(nearest.map(|(_, w)| (edge, w)));
+        }
+        self.follow_walls(slab, &picked)?;
+        Ok(picked.len())
+    }
+
     /// Whether any walls, or what they are made of, are not as they were.
     pub(crate) fn walls_changed(&self) -> bool {
         self.touched().any(|(id, before)| {

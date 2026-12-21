@@ -355,6 +355,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 344. Assistants draw revision clouds and matchlines
 345. Assistants make guide grids and put them on sheets
 346. The survey point marked on plans
+347. Assistants make floors and shafts that follow walls
 
 Cloud features are excluded, as in the spec (21).
 
@@ -469,7 +470,7 @@ engineer to look at the results of the structural and energy checks.
 - Edges of floors, ceilings, roofs and soffits follow walls that they were picked from, but not other
   things they were picked along. If a wall leaves an edge no room, the boundary stays as it was and
   the status bar says so. Splitting a wall splits a straight edge of a floor or shaft that follows it, each part following its own wall, but not a curved one. Shafts follow walls picked for them as floors do; extruded roofs
-  follow nothing, and an assistant cannot ask for it. A shaft
+  follow nothing. Assistants have each edge of a floor, roof or shaft follow the nearest of some walls that it runs the same way as. A shaft
   that stops part way through a floor still cuts all of it, and shafts show in 3D and elevations as lines round them,
   not as solids. A roof
   that stops at another keeps only its largest part, ends upright there, and is not made longer to reach it; fascias and

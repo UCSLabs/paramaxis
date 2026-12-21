@@ -1304,6 +1304,50 @@ fn sheets_show_guide_grids() {
 }
 
 #[test]
+fn floors_and_shafts_follow_walls() {
+    let mut server = opened();
+    let made = edit(
+        &mut server,
+        json!([
+            {"op": "create_walls", "level": "L1", "as": "walls",
+             "points": [[0, 0], [6000, 0], [6000, 4000], [0, 4000], [0, 0]]},
+        ]),
+    )
+    .unwrap();
+    let walls = &made["results"][0]["ids"];
+    // Listed first, the west wall is not what the east edge keeps to.
+    let walls: Vec<_> = [3, 0, 1, 2].iter().map(|i| walls[*i].clone()).collect();
+    let made = edit(
+        &mut server,
+        json!([
+            {"op": "create_slab", "category": "Floors", "level": "L1", "follow_walls": walls,
+             "outline": [[-100, -100], [6100, -100], [6100, 4100], [-100, 4100]], "as": "floor"},
+            {"op": "create_shaft", "level": "L1", "top_level": "L2", "follow_walls": walls,
+             "outline": [[100, 100], [1000, 100], [1000, 1000], [100, 1000]]},
+        ]),
+    )
+    .unwrap();
+    let floor = made["results"][0]["ids"][0].clone();
+    let east = walls[2].clone();
+    edit(
+        &mut server,
+        json!([{"op": "move", "ids": [east], "by": [1000, 0]}]),
+    )
+    .unwrap();
+    let got = call(&mut server, "get_elements", json!({"ids": [floor]})).unwrap();
+    let text = got["elements"][0]["geometry"].to_string();
+    assert!(text.contains("7100") && text.contains("[-100,"), "{text}");
+    let away = json!([{"op": "create_slab", "category": "Floors", "level": "L1",
+                       "follow_walls": [walls[0]],
+                       "outline": [[2000, 2000], [3000, 2500], [2500, 3300]]}]);
+    assert!(
+        edit(&mut server, away)
+            .unwrap_err()
+            .contains("no edge runs the same way")
+    );
+}
+
+#[test]
 fn standards_come_from_other_projects() {
     let folder = std::env::temp_dir().join(format!("paramaxis-standards-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();

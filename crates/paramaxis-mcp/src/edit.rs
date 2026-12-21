@@ -53,6 +53,12 @@ use Kind::{
 };
 
 const LEVEL: Field = ("level", Id, "The level it is on.");
+const FOLLOW: Field = (
+    "follow_walls",
+    Ids,
+    "Walls that edges running the same way keep to, at the distance they are now, when the walls \
+     move or change thickness.",
+);
 const TOP_LEVEL: Field = (
     "top_level",
     Id,
@@ -206,6 +212,7 @@ const OPERATIONS: &[Operation] = &[
                 Number,
                 "How much higher it is at \"slope_to\" than at \"slope_from\", where it is at its offset.",
             ),
+            FOLLOW,
         ],
     },
     Operation {
@@ -625,7 +632,7 @@ const OPERATIONS: &[Operation] = &[
         name: "create_shaft",
         about: "Cuts a hole through every floor, ceiling and roof from a level up to another.",
         required: &[LEVEL, ("outline", Points, "")],
-        optional: &[TOP_LEVEL, HEIGHT],
+        optional: &[TOP_LEVEL, HEIGHT, FOLLOW],
     },
     Operation {
         name: "create_opening_through",
@@ -1870,7 +1877,9 @@ fn run(
         "create_shaft" => {
             let level = a.level(t, names, "level")?;
             let top = top(t, names, a)?.ok_or("give top_level or height")?;
-            one(t.create_shaft(level, 0.0, top, vec![a.points("outline")?])?)
+            let made = t.create_shaft(level, 0.0, top, vec![a.points("outline")?])?;
+            follow(t, names, a, made)?;
+            one(made)
         }
         "create_opening_through" => {
             let through = Through {
@@ -2422,7 +2431,29 @@ fn create_slab(
         bulges: vec![],
     };
     let offset = a.number_or("offset", 0.0)?;
-    Ok(vec![t.create_slab(kind, level, offset, boundary)?])
+    let made = t.create_slab(kind, level, offset, boundary)?;
+    follow(t, names, a, made)?;
+    Ok(vec![made])
+}
+
+/// Has the edges of a floor, roof or shaft that run beside walls follow them.
+fn follow(
+    t: &mut Transaction<'_>,
+    names: &Names,
+    a: &Args<'_>,
+    made: ElementId,
+) -> Result<(), Problem> {
+    if a.get("follow_walls").is_none() {
+        return Ok(());
+    }
+    let walls = a.ids(t, names, "follow_walls")?;
+    if walls.iter().any(|w| t.wall_geometry(*w).is_err()) {
+        return Err("\"follow_walls\" must all be walls".into());
+    }
+    if t.follow_walls_beside(made, &walls)? == 0 {
+        return Err("no edge runs the same way as any of those walls".into());
+    }
+    Ok(())
 }
 
 /// A layer: its thickness and material, whether it is structural, and whether
