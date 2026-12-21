@@ -6,9 +6,9 @@ use iced::futures::channel::mpsc;
 use iced::futures::{SinkExt, Stream, StreamExt};
 use iced::widget::{column, row, space, text};
 use iced::{Element, Fill, Task};
-use paramaxis_core::Document;
+use paramaxis_core::{Document, Point2};
 use paramaxis_mcp::live::{self, Call};
-use paramaxis_mcp::{Open, Question, Server, Wants, pdf, result_of, wants, write};
+use paramaxis_mcp::{Open, Pictured, Question, Server, Wants, pdf, result_of, wants, write};
 use serde_json::json;
 
 use crate::app::{App, Message as AppMessage};
@@ -139,9 +139,9 @@ impl App {
                 "the person is in the middle of something that this would spoil: try again \
                  in a moment",
             ),
-            _ => match paramaxis_mcp::picture(&call.line) {
-                Some(width) => {
-                    let answer = match width.and_then(|w| self.picture_of_3d(w)) {
+            _ => match paramaxis_mcp::picture(&call.line, &self.doc) {
+                Some(asked) => {
+                    let answer = match asked.and_then(|a| self.picture(a)) {
                         Ok((png, said)) => paramaxis_mcp::with_picture(&call.line, &png, &said),
                         Err(why) => result_of(&call.line, Err(why)),
                     };
@@ -153,6 +153,62 @@ impl App {
                 }
             },
         }
+    }
+
+    /// What is asked to be seen as a PNG, and what is said of it.
+    fn picture(
+        &mut self,
+        asked: paramaxis_mcp::Picture,
+    ) -> Result<(Vec<u8>, serde_json::Value), String> {
+        let Some((of, name)) = asked.of else {
+            return self.picture_of_3d(asked.width);
+        };
+        self.apply_drafts();
+        let (corners, drawing, scale) = match of {
+            Pictured::Sheet(id) => {
+                let ((across, up), drawing) =
+                    crate::sheet::on_paper(&self.doc, &self.model, &self.scene, id);
+                let corners = [Point2::new(0.0, 0.0), Point2::new(across, up)];
+                (Some(corners), drawing, None)
+            }
+            Pictured::View(view) => {
+                let scale = self.doc.scale_of(view);
+                let viewport = paramaxis_core::Viewport {
+                    view,
+                    at: Point2::new(0.0, 0.0),
+                    scale,
+                    part: None,
+                };
+                let sheet = paramaxis_core::Sheet::default();
+                let drawing =
+                    crate::drawing::of(&self.doc, &self.model, &self.scene, &sheet, &viewport);
+                let corners = crate::raster::extent(&drawing).map(|[low, high]| {
+                    // A margin round it, of a twentieth of its larger side.
+                    let margin = (high.x - low.x).max(high.y - low.y) / 20.0 + 1.0;
+                    [
+                        Point2::new(low.x - margin, low.y - margin),
+                        Point2::new(high.x + margin, high.y + margin),
+                    ]
+                });
+                (corners, drawing, Some(scale))
+            }
+        };
+        let [low, high] = corners.ok_or("there is nothing drawn in that view yet")?;
+        let (across, up) = (high.x - low.x, high.y - low.y);
+        // As wide as asked, unless that makes it more than twice as high.
+        let width = f64::from(asked.width);
+        let millimetre = (width / across).min(2.0 * width / up);
+        let png = crate::raster::png(&drawing, [low, high], millimetre)?;
+        let mut said = json!({
+            "view": name,
+            "width": (across * millimetre).round(),
+            "height": (up * millimetre).round(),
+            "millimetres_on_paper_per_pixel": 1.0 / millimetre,
+        });
+        if let Some(scale) = scale {
+            said["scale"] = json!(format!("1:{scale}"));
+        }
+        Ok((png, said))
     }
 
     /// The 3D view as a PNG, as wide as is asked, and what is said of it.

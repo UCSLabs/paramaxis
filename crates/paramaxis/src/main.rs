@@ -62,6 +62,7 @@ mod print;
 mod project_parameters;
 mod properties;
 mod purge;
+mod raster;
 mod recovery;
 mod referring;
 mod review;

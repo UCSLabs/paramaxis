@@ -188,7 +188,8 @@ is open in the app, while you watch:
        claude mcp add paramaxis -- "$PWD/target/release/paramaxis-cli" mcp
 
 What it changes shows at once and can be undone like your own work. It can see a picture of the
-project as your 3D view shows it, see and set what is selected, but cannot open another project, and has to ask you, in the app, before it saves or
+project as your 3D view shows it, or of any plan, elevation, section or sheet as it is drawn on
+paper, see and set what is selected, but cannot open another project, and has to ask you, in the app, before it saves or
 exports. It cannot change anything while you are in the middle of a sketch. The app listens on
 this computer only, and each side has to prove that it has a key that only you can read.
 

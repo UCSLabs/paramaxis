@@ -19,6 +19,7 @@ use paramaxis_exchange::{read_ifc, timestamp, write_gbxml, write_ifc};
 use serde_json::{Value as Json, json};
 
 use args::Args;
+pub use sheets::Pictured;
 
 /// Versions of the protocol that this can speak, the latest first.
 const VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
@@ -151,8 +152,15 @@ pub fn wants(line: &str) -> Wants {
     }
 }
 
-/// How wide a picture is asked for, if a message is for one.
-pub fn picture(line: &str) -> Option<Result<u32, String>> {
+/// A picture asked for: how wide, and of what if not the person's 3D view.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Picture {
+    pub width: u32,
+    pub of: Option<(Pictured, String)>,
+}
+
+/// What picture is asked for, if a message is for one.
+pub fn picture(line: &str, doc: &Document) -> Option<Result<Picture, String>> {
     let message: Json = serde_json::from_str(line).ok()?;
     if message["params"]["name"] != "get_picture" {
         return None;
@@ -161,12 +169,19 @@ pub fn picture(line: &str) -> Option<Result<u32, String>> {
         let given = message["params"]["arguments"].as_object();
         let empty = serde_json::Map::new();
         let args = Args::new(given.unwrap_or(&empty));
-        args.check(|key| key == "width")?;
+        args.check(|key| ["width", "view"].contains(&key))?;
         let width = args.number_or("width", 1280.0)?;
         if !(200.0..=1920.0).contains(&width) || width.fract() != 0.0 {
             return Err("width must be a whole number from 200 to 1920".to_string());
         }
-        Ok(width as u32)
+        let of = match args.get("view") {
+            Some(_) => Some(sheets::shown(doc, &args)?),
+            None => None,
+        };
+        Ok(Picture {
+            width: width as u32,
+            of,
+        })
     };
     Some(read())
 }
@@ -945,11 +960,20 @@ fn tools() -> Vec<Json> {
         ),
         tool(
             "get_picture",
-            "A picture of the project in 3D, as the person's 3D view shows it, to see what \
-             has been made. It is drawn from where their camera is, in their visual style.",
+            "A picture of the project, to see what has been made. Without a view it is the \
+             person's 3D view, from where their camera is, in their visual style. With one it \
+             is that view or sheet as it is drawn on paper.",
             true,
-            json!({"width": {"type": "integer", "minimum": 200, "maximum": 1920,
-                "description": "How wide, in pixels: 1280 if left out. It is 16 by 9."}}),
+            json!({
+                "width": {"type": "integer", "minimum": 200, "maximum": 1920,
+                    "description": "How wide, in pixels: 1280 if left out. The 3D view is 16 \
+                        by 9; a view or sheet is as high as its shape needs."},
+                "view": {"type": ["string", "integer"],
+                    "description": "A view or sheet, as list_views gives it: the number of a \
+                        plan, section, schedule or saved 3D view, the name of a level for its \
+                        floor plan, an elevation such as \"North\", \"3D\", \"Keynotes\", or \
+                        a sheet's number."},
+            }),
             &[],
         ),
         tool(

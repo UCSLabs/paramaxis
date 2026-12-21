@@ -356,6 +356,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 345. Assistants make guide grids and put them on sheets
 346. The survey point marked on plans
 347. Assistants make floors and shafts that follow walls
+348. Assistants see plans, elevations, sections and sheets
 
 Cloud features are excluded, as in the spec (21).
 
@@ -697,8 +698,9 @@ engineer to look at the results of the structural and energy checks.
   (MIT), but comments in its source also cite the format notes of LibreDWG, which
   is GPL. Worth a look by whoever decides on licensing before anything ships. Only
   `cad.rs` in `paramaxis-exchange` uses it.
-- Assistants see pictures of the project only as the person's 3D view shows it, from their
-  camera: not plans, sections or sheets. They cannot sketch families. Drawings are made by the
+- Assistants see the person's 3D view from their camera, and other views and sheets as they are
+  drawn on paper, where all writing is in Fira Sans and letters it lacks are question marks.
+  They cannot sketch families. Drawings are made by the
   app, so with it open they write sheets as PDFs when the person allows it; by themselves, and
   on the command line, they export IFC only. With several windows open to assistants, they
   reach the one opened last. Undo does not tell an assistant's changes from the person's. It

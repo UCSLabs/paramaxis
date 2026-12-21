@@ -2692,6 +2692,7 @@ dependencies = [
  "serde_json",
  "spellbook",
  "subsetter",
+ "tiny-skia",
  "ttf-parser",
 ]
 

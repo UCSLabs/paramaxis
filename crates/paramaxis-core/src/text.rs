@@ -245,17 +245,24 @@ fn capitals(face: &Face<'_>) -> f64 {
     f64::from(height.unwrap_or(700))
 }
 
-/// Fira Sans. Its licence is in the folder with it.
+/// Fira Sans: upright, bold, slanted and both. Its licence is in the folder with it.
+const FONT_FILES: [&[u8]; 4] = [
+    include_bytes!("../fonts/FiraSans-Regular.ttf"),
+    include_bytes!("../fonts/FiraSans-Bold.ttf"),
+    include_bytes!("../fonts/FiraSans-Italic.ttf"),
+    include_bytes!("../fonts/FiraSans-BoldItalic.ttf"),
+];
+
+/// The font that model text is in, as a TrueType file.
+pub fn font_file(bold: bool, italic: bool) -> &'static [u8] {
+    FONT_FILES[usize::from(bold) + 2 * usize::from(italic)]
+}
+
 fn face(style: TextStyle) -> &'static Face<'static> {
     static FACES: [OnceLock<Face<'static>>; 4] = [const { OnceLock::new() }; 4];
-    const FILES: [&[u8]; 4] = [
-        include_bytes!("../fonts/FiraSans-Regular.ttf"),
-        include_bytes!("../fonts/FiraSans-Bold.ttf"),
-        include_bytes!("../fonts/FiraSans-Italic.ttf"),
-        include_bytes!("../fonts/FiraSans-BoldItalic.ttf"),
-    ];
     let i = usize::from(style.bold) + 2 * usize::from(style.italic);
-    FACES[i].get_or_init(|| Face::parse(FILES[i], 0).expect("the font is part of the program"))
+    let file = font_file(style.bold, style.italic);
+    FACES[i].get_or_init(|| Face::parse(file, 0).expect("the font is part of the program"))
 }
 
 /// Collects the outline of a letter, in the units of its font.

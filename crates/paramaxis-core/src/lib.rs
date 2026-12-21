@@ -243,7 +243,7 @@ pub use symbols::Words;
 pub use tag_line::{TagEnd, TagHost, TagLine};
 pub use tag_space::TagsApart;
 pub use tag_turn::TagTurn;
-pub use text::{ModelText, TextAlign, TextFinish, TextStyle, runs_backwards};
+pub use text::{ModelText, TextAlign, TextFinish, TextStyle, font_file, runs_backwards};
 pub use timber::{TimberGrade, TimberUse};
 pub use transaction::{OpeningPlacement, Transaction};
 pub use transform::Transform;

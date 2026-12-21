@@ -2271,6 +2271,42 @@ pub fn chosen(doc: &Document, a: &Args<'_>) -> Result<Vec<ElementId>, String> {
     found.collect()
 }
 
+/// What a picture is of, when it is not of the person's 3D view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pictured {
+    Sheet(ElementId),
+    View(Placed),
+}
+
+/// What "view" asks to see, a view or a sheet, and what it is called.
+pub fn shown(doc: &Document, a: &Args<'_>) -> Result<(Pictured, String), String> {
+    let names = Names::new();
+    let given = a.need("view")?;
+    let sheet = doc.sheets().into_iter().find(|id| match given.as_str() {
+        Some(number) => doc
+            .sheet(*id)
+            .is_ok_and(|s| s.number.eq_ignore_ascii_case(number.trim())),
+        None => given.as_u64() == Some(id.number()),
+    });
+    if let Some(id) = sheet {
+        let sheet = doc.sheet(id).map_err(|e| e.to_string())?;
+        return Ok((
+            Pictured::Sheet(id),
+            format!("{} {}", sheet.number, sheet.name),
+        ));
+    }
+    let view = placed(doc, &names, a).map_err(|p| p.0)?;
+    let name = match view {
+        Placed::Elevation(facing) => format!("{} elevation", facing.name()),
+        Placed::Model => "3D".into(),
+        Placed::Keynotes => "Keynotes".into(),
+        Placed::Plan(id) | Placed::Section(id) | Placed::Schedule(id) | Placed::Saved(id) => {
+            doc.name(id).unwrap_or_default().to_string()
+        }
+    };
+    Ok((Pictured::View(view), name))
+}
+
 /// Adds the columns that a schedule is to work out.
 fn add_calculated(
     t: &Transaction<'_>,

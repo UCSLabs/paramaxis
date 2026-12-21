@@ -14903,6 +14903,48 @@ mod tests {
         }
         let wrong = read(ask(&mut ui, "get_picture", json!({"width": 5000}))).unwrap_err();
         assert!(wrong.contains("200 to 1920"), "{wrong}");
+        // And as a plan, an elevation or a sheet is drawn on paper.
+        let seen = |ui: &mut Ui, given: Json| {
+            let answer = ask(ui, "get_picture", given);
+            let answer: Json = serde_json::from_str(&answer.try_recv().unwrap().unwrap()).unwrap();
+            let content = &answer["result"]["content"];
+            assert_eq!(content[0]["mimeType"], "image/png", "{answer}");
+            use base64::Engine;
+            let data = content[0]["data"].as_str().unwrap();
+            let png = base64::engine::general_purpose::STANDARD
+                .decode(data)
+                .unwrap();
+            let picture = image::load_from_memory(&png).unwrap().to_rgb8();
+            let said: Json = serde_json::from_str(content[1]["text"].as_str().unwrap()).unwrap();
+            if let Some(folder) = std::env::var_os("PICTURES_OUT") {
+                let name = format!("{}.png", said["view"].as_str().unwrap());
+                std::fs::write(std::path::Path::new(&folder).join(name), &png).unwrap();
+            }
+            (picture, said)
+        };
+        let plan = ui.0.doc.views()[0].0;
+        let (picture, said) = seen(&mut ui, json!({"view": plan.number(), "width": 800}));
+        assert_eq!(picture.width(), 800);
+        assert_eq!(said["view"], ui.0.doc.name(plan).unwrap(), "{said}");
+        assert!(said["scale"].as_str().unwrap().starts_with("1:"), "{said}");
+        let dark =
+            |p: &image::RgbImage| p.pixels().filter(|c| c.0.iter().all(|v| *v < 100)).count();
+        assert!(dark(&picture) > 1000, "the walls are drawn");
+        let (picture, said) = seen(&mut ui, json!({"view": "north"}));
+        assert_eq!(said["view"], "North elevation");
+        assert!(dark(&picture) > 100);
+        let sheet =
+            json!({"name": "Plans", "operations": [{"op": "create_sheet", "name": "Plans"}]});
+        read(ask(&mut ui, "edit", sheet)).unwrap();
+        let number = ui.0.doc.sheet(ui.0.doc.sheets()[0]).unwrap().number.clone();
+        let (picture, said) = seen(&mut ui, json!({"view": number, "width": 600}));
+        assert!(said["view"].as_str().unwrap().ends_with("Plans"), "{said}");
+        assert!(said.get("scale").is_none());
+        assert!(picture.width() <= 600 && picture.height() <= 1200);
+        assert!(dark(&picture) > 100, "its title block");
+        let wrong = read(ask(&mut ui, "get_picture", json!({"view": "Nowhere"}))).unwrap_err();
+        assert!(wrong.contains("Nowhere"), "{wrong}");
+        ui.0.doc.undo(1);
 
         let first = *ui.0.model.walls().keys().next().unwrap();
         ui.0.set_selection([first].into());
