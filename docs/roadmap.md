@@ -357,6 +357,7 @@ tested and committed before the next begins. Section numbers refer to the spec.
 346. The survey point marked on plans
 347. Assistants make floors and shafts that follow walls
 348. Assistants see plans, elevations, sections and sheets
+349. Assistants tag and measure on elevations and sections
 
 Cloud features are excluded, as in the spec (21).
 
@@ -705,8 +706,9 @@ engineer to look at the results of the structural and energy checks.
   on the command line, they export IFC only. With several windows open to assistants, they
   reach the one opened last. Undo does not tell an assistant's changes from the person's. It
   has been driven by tests and by hand with the real app on macOS, not yet by an assistant. It
-  writes notes, tags and dimensions on plans only, all in one look, and cannot make title
-  blocks of their own.
+  writes notes all in one look. On elevations and sections its dimensions are each of heights
+  or of sides, not angles or radii, and its tags start in the middle of what they are about.
+  It cannot make title blocks of its own.
 - Phase filters of one's own and the graphic overrides of phases say nothing of cut or
   surface patterns, nor of materials. Categories with no status of their own in
   IFC, such as furniture and services, are written without one, and a file read back has two phases whatever it came from. Separation lines, grids and annotation have no phase.

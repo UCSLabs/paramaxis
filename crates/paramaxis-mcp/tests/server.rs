@@ -1348,6 +1348,71 @@ fn floors_and_shafts_follow_walls() {
 }
 
 #[test]
+fn elevations_and_sections_take_tags_and_dimensions() {
+    let mut server = opened();
+    let door = type_like(&mut server, "Doors", "");
+    let project = call(&mut server, "overview", json!({})).unwrap();
+    let levels: Vec<_> = project["levels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l["id"].clone())
+        .collect();
+    let made = edit(
+        &mut server,
+        json!([
+            {"op": "create_walls", "level": "L1", "as": "south", "points": [[0, 0], [6000, 0]]},
+            {"op": "create_walls", "level": "L1", "as": "walls",
+             "points": [[6000, 0], [6000, 4000], [0, 4000], [0, 0]]},
+            {"op": "create_openings", "wall": "$south", "type": door, "at": [[3000, 0]],
+             "as": "door"},
+            {"op": "create_section", "from": [-1000, 2000], "to": [7000, 2000], "as": "cut"},
+            {"op": "create_tags", "view": "South", "ids": "$door"},
+            {"op": "create_dimension", "view": "South", "ids": levels, "at": [-2000, 0]},
+            {"op": "create_dimension", "view": "$cut", "ids": "$walls", "to": "sides",
+             "at": [0, 3500]},
+            {"op": "create_tags", "view": "$cut", "ids": "$door", "offset": [0, 2500]},
+        ]),
+    )
+    .unwrap();
+    let made = |i: usize| made["results"][i]["ids"][0].clone();
+    let got = call(
+        &mut server,
+        "get_elements",
+        json!({"ids": [made(4), made(5), made(6), made(7)]}),
+    )
+    .unwrap();
+    let got = got["elements"].as_array().unwrap();
+    let categories: Vec<_> = got
+        .iter()
+        .map(|e| e["category"].as_str().unwrap())
+        .collect();
+    assert_eq!(categories, ["Tags", "Dimensions", "Dimensions", "Tags"]);
+    let leader = |e: &Json| e["parameters"][0]["value"].clone();
+    assert_eq!(
+        (leader(&got[0]), leader(&got[3])),
+        (json!(false), json!(true))
+    );
+    // What is tagged there already is left alone.
+    let again = json!([{"op": "create_tags", "view": "South", "ids": made(2)}]);
+    assert_eq!(
+        edit(&mut server, again).unwrap()["results"][0]["ids"],
+        json!([])
+    );
+    let wrong = |server: &mut Server, op: Json| edit(server, json!([op])).unwrap_err();
+    let one = json!({"op": "create_dimension", "view": "South", "ids": [levels[0]],
+                     "at": [0, 0]});
+    assert!(wrong(&mut server, one).contains("no heights"));
+    let bad = json!({"op": "create_dimension", "view": "South", "ids": levels, "to": "tops",
+                     "at": [0, 0]});
+    assert!(wrong(&mut server, bad).contains("heights or sides"));
+    let sheet = edit(&mut server, json!([{"op": "create_sheet", "name": "S"}])).unwrap();
+    let sheet = sheet["results"][0]["ids"][0].clone();
+    let on_sheet = json!({"op": "create_tags", "view": sheet, "ids": made(2)});
+    assert!(wrong(&mut server, on_sheet).contains("plans, elevations and sections"));
+}
+
+#[test]
 fn standards_come_from_other_projects() {
     let folder = std::env::temp_dir().join(format!("paramaxis-standards-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();

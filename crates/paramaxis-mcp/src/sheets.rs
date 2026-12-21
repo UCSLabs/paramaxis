@@ -20,10 +20,11 @@ use crate::edit::{Field, Operation, Problem, kind_of, value_of};
 use crate::read::{at, tidy};
 use crate::{Names, Outcome, Project};
 
-const PLAN: Field = (
+const ANNOTATED: Field = (
     "view",
     Id,
-    "A plan, by its number as list_views gives it, or a level for its floor plan.",
+    "A plan, by its number as list_views gives it, or a level for its floor plan; or an \
+     elevation such as \"North\", or the number of a section.",
 );
 const PLACED: Field = (
     "view",
@@ -482,17 +483,17 @@ pub const OPERATIONS: &[Operation] = &[
     },
     Operation {
         name: "create_tags",
-        about: "Labels elements on a plan with their marks, numbers or the like. Any that have \
-                a tag there already are left alone. Plans show the names and areas of rooms \
-                without one.",
-        required: &[PLAN, ("ids", Ids, "")],
+        about: "Labels elements on a plan, an elevation or a section with their marks, numbers \
+                or the like. Any that have a tag there already are left alone. Plans show the \
+                names and areas of rooms without one.",
+        required: &[ANNOTATED, ("ids", Ids, "")],
         optional: &[
             (
                 "offset",
                 Point,
-                "How far from the middle of each, east and north. If left out, doors and windows \
-                 have theirs just inside and others in the middle, or as near as there is no \
-                 other writing.",
+                "How far from the middle of each: east and north on a plan, right and up on an \
+                 elevation or a section. If left out, doors and windows on plans have theirs \
+                 just inside and others in the middle, or as near as there is no other writing.",
             ),
             (
                 "type",
@@ -537,18 +538,22 @@ pub const OPERATIONS: &[Operation] = &[
     },
     Operation {
         name: "create_dimension",
-        about: "Measures between walls, grids, doors and windows that are parallel, on a plan.",
+        about: "Measures between walls, grids, doors and windows that are parallel, on a plan; \
+                or between levels, grids and the sides, tops and bottoms of what is seen on an \
+                elevation or a section.",
         required: &[
-            PLAN,
+            ANNOTATED,
             ("ids", Ids, "Two or more, or one to measure across it."),
             ("at", Point, "A point for the line of dimensions to pass."),
         ],
         optional: &[(
             "to",
             Text,
-            "What to measure to: centres, outside or inside faces of walls, or edges, which are \
-             both faces of walls and both sides of openings. Centres if left out, or edges \
-             for one.",
+            "On a plan, what to measure to: centres, outside or inside faces of walls, or \
+             edges, which are both faces of walls and both sides of openings. Centres if left \
+             out, or edges for one. On an elevation or a section, heights (tops, bottoms and \
+             levels) or sides (left and right ends, or the middles of grids and of walls seen \
+             end on): heights if a level is among them, or else sides.",
         )],
     },
     Operation {
@@ -1744,6 +1749,9 @@ pub fn run(
             })
         }
         "create_tags" => {
+            if let Some(side) = drawn_on(t, names, a)? {
+                return side_tags(t, names, a, upright(side)?);
+            }
             let view = plan(t, names, a)?;
             let mut tagged: BTreeSet<_> = t.tagged(view).into_iter().collect();
             let by = a.get("offset").map(|_| a.point("offset")).transpose()?;
@@ -1812,6 +1820,9 @@ pub fn run(
             Ok(tags.into_iter().collect())
         }
         "create_dimension" => {
+            if let Some(side) = drawn_on(t, names, a)? {
+                return side_dimension(t, names, a, upright(side)?);
+            }
             let view = plan(t, names, a)?;
             let ids = a.ids(t, names, "ids")?;
             let between = references(t, a, &ids)?;
@@ -2269,6 +2280,101 @@ pub fn chosen(doc: &Document, a: &Args<'_>) -> Result<Vec<ElementId>, String> {
         found.ok_or_else(|| format!("there is no sheet {wanted}"))
     });
     found.collect()
+}
+
+/// An elevation or a section, and not a sheet.
+fn upright(side: Side) -> Result<Side, Problem> {
+    match side {
+        Side::Sheet(_) => Err("tags and dimensions go on plans, elevations and sections".into()),
+        side => Ok(side),
+    }
+}
+
+/// Tags on an elevation or a section.
+fn side_tags(
+    t: &mut Transaction<'_>,
+    names: &Names,
+    a: &Args<'_>,
+    side: Side,
+) -> Result<Vec<ElementId>, Problem> {
+    let by = a.get("offset").map(|_| a.point("offset")).transpose()?;
+    let kind = match a.get("type") {
+        Some(_) => Some(a.id(t, names, "type")?),
+        None => None,
+    };
+    let model = BuildingModel::new(t);
+    let mut tagged = t.tagged_on(side);
+    let mut made = vec![];
+    for id in a.ids(t, names, "ids")? {
+        if !tagged.insert(id) {
+            continue;
+        }
+        let middle = t.side_anchor(side, id, &model);
+        let middle = middle.ok_or_else(|| format!("{} is not seen on that view", id.number()))?;
+        let at = by.map_or(middle, |by| Point2::new(middle.x + by.x, middle.y + by.y));
+        let tag = Draft::Tag {
+            target: id,
+            at,
+            leader: by.is_some(),
+            turn: Default::default(),
+            line: Default::default(),
+            also: vec![],
+        };
+        let tag = t.create_draft_on(side, tag)?;
+        if let Some(kind) = kind {
+            t.change_type(tag, kind)?;
+        }
+        made.push(tag);
+    }
+    if by.is_none() && !made.is_empty() {
+        let model = BuildingModel::new(t);
+        let tags = made.iter().copied().collect();
+        t.keep_tags_apart(PasteOn::Side(side), &tags, &model)?;
+    }
+    Ok(made)
+}
+
+/// A string of dimensions on an elevation or a section.
+fn side_dimension(
+    t: &mut Transaction<'_>,
+    names: &Names,
+    a: &Args<'_>,
+    side: Side,
+) -> Result<Vec<ElementId>, Problem> {
+    let ids = a.ids(t, names, "ids")?;
+    let at = a.point("at")?;
+    let heights = match a.optional("to")?.map(str::trim) {
+        None => ids.iter().any(|id| t.levels().contains(id)),
+        Some(to) if to.eq_ignore_ascii_case("heights") => true,
+        Some(to) if to.eq_ignore_ascii_case("sides") => false,
+        Some(_) => return Err("on an elevation or a section, \"to\" is heights or sides".into()),
+    };
+    let model = BuildingModel::new(t);
+    use paramaxis_core::Edge;
+    let found = t.side_references(side, &ids, at, &model);
+    let is_level = |line: &Line2| (line.end.y - line.start.y).abs() < 1e-6;
+    // A wall seen end on, or a grid, is measured to its middle, not its sides.
+    let has_line = |id: ElementId| {
+        let mut lines = found
+            .iter()
+            .filter(|(r, _)| r.element == id && r.edge == Edge::Line);
+        lines.any(|(_, line)| is_level(line) == heights)
+    };
+    let references: Vec<_> = found
+        .iter()
+        .filter(|(reference, line)| match reference.edge {
+            Edge::Top | Edge::Bottom => heights && !has_line(reference.element),
+            Edge::Left | Edge::Right => !heights && !has_line(reference.element),
+            Edge::Line => is_level(line) == heights,
+        })
+        .map(|(reference, _)| *reference)
+        .collect();
+    if t.side_measure(side, &references, at, &model).is_none() {
+        let what = if heights { "heights" } else { "sides" };
+        return Err(format!("there are no {what} of those on that view to measure between").into());
+    }
+    let dimension = Draft::Dimension { references, at };
+    Ok(vec![t.create_draft_on(side, dimension)?])
 }
 
 /// What a picture is of, when it is not of the person's 3D view.
