@@ -2,6 +2,7 @@
 name = "paramaxis-tools"
 description = "Drawing tools for Paramaxis: floor plans, snapping and the wall tool"
 version.workspace = true
+license.workspace = true
 edition.workspace = true
 repository.workspace = true
 publish.workspace = true

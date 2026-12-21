@@ -213,7 +213,9 @@ The choice of UI toolkit is explained in `docs/iced-trial.md`.
 
 ## Licence
 
-Not yet decided.
+Paramaxis is under either of the [Apache License, Version 2.0](LICENSE-APACHE) or the
+[MIT licence](LICENSE-MIT), as you choose. Anything you contribute is under both, unless you say
+otherwise.
 
 Paramaxis is built with the work of others. Their licences are in the app under Help, then Licences
 and notices, and `paramaxis-cli notices` prints them. `notices/gather.py` collects them, and stops at
