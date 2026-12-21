@@ -1,14 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <rect x="100" y="100" width="824" height="824" rx="186" fill="#174a7c"/>
-  <!-- A building as its three faces, with the axes that it is set out by. -->
-  <g stroke="#ffffff" stroke-width="20" stroke-linejoin="round">
-    <path d="M512 270 L722 391 L512 512 L302 391 Z" fill="#ffffff"/>
-    <path d="M302 391 L512 512 L512 754 L302 633 Z" fill="#8fbce6"/>
-    <path d="M722 391 L512 512 L512 754 L722 633 Z" fill="#3f84c4"/>
-  </g>
-  <g stroke="#ffb347" stroke-width="22" stroke-linecap="round" fill="none">
-    <path d="M512 754 V848"/>
-    <path d="M302 391 L220 344"/>
-    <path d="M722 391 L804 344"/>
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="#0B0F17"/>
+  <g transform="translate(179.2 171.4) scale(1.3)">
+  <!-- A room corner: a wall with a doorway, a wall, and the floor, meeting at the origin. -->
+  <path d="M245.6 256.0L186.1 290.3L186.1 157.0L119.7 195.4L119.7 328.7L70.7 357.0L70.7 155.0L245.6 54.0Z" fill="#FFFFFF"/>
+  <path d="M266.4 256.0L441.3 357.0L441.3 155.0L266.4 54.0Z" fill="#94A3B8"/>
+  <path d="M256.0 274.0L430.9 375.0L256.0 476.0L81.1 375.0Z" fill="#4D6BFF"/>
   </g>
 </svg>

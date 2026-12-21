@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Paramaxis">
+  <!-- A room corner: a wall with a doorway, a wall, and the floor, meeting at the origin. -->
+  <path d="M245.6 256.0L186.1 290.3L186.1 157.0L119.7 195.4L119.7 328.7L70.7 357.0L70.7 155.0L245.6 54.0Z" fill="#FFFFFF"/>
+  <path d="M266.4 256.0L441.3 357.0L441.3 155.0L266.4 54.0Z" fill="#94A3B8"/>
+  <path d="M256.0 274.0L430.9 375.0L256.0 476.0L81.1 375.0Z" fill="#4D6BFF"/>
+</svg>
