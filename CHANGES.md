@@ -6,7 +6,7 @@ notes for the version that is running.
 A new version needs its number in `Cargo.toml`, under `[workspace.package]`, and a section here
 headed with the same number. The app shows the section that matches it.
 
-## 0.1.0 (not yet released)
+## 0.1.0 (21 December 2026)
 
 The first version, for trying out. Projects saved by it are file format 202, and later versions
 will open them.
@@ -29,7 +29,9 @@ will open them.
   analysis. Results of the last three are indicative only.
 - **Working with others.** Worksharing with a central file, links, and IFC, DWG and DXF in and
   out.
-- **Assistants.** A built-in MCP server and a command line, `paramaxis-cli`.
+- **Assistants.** A built-in MCP server and a command line, `paramaxis-cli`. Assistants can
+  model, draw on views and sheets, and see pictures of the 3D view, plans, elevations, sections
+  and sheets.
 - **On a Mac.** Projects open by double-clicking them in the Finder.
 - **Getting started.** A starter house under File, a guide to the first hour in Help, and
   pictures in Help of what the main topics are about.
