@@ -107,7 +107,7 @@ jobs:
   # An older Ubuntu on purpose: a build needs a glibc at least as new as the one it was made with.
   linux:
     needs: check
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

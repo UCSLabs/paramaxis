@@ -7,8 +7,8 @@ System Settings > Privacy & Security, scroll down and choose Open Anyway.
 **Windows (x64), `.exe`.** Run the installer. Its publisher is UCS Care Group Limited.
 
 **Linux (x86_64), `.tar.gz`.** Unpack it and run `./install.sh` in the folder. It installs in
-`~/.local`; `sudo ./install.sh /usr/local` installs for everyone. It needs glibc 2.39 or later:
-Ubuntu 24.04, Debian 13, Fedora 40, or newer.
+`~/.local`; `sudo ./install.sh /usr/local` installs for everyone. It needs glibc 2.35 or later:
+Ubuntu 22.04, Debian 12, Fedora 36, or newer.
 
 ## Checking a download
 

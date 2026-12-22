@@ -37,7 +37,7 @@ stays as it is.
 |---|---|---|
 | `paramaxis-X.Y.Z-macos-arm64.dmg` | Mac, Apple silicon | For this Mac only (ad hoc); no Developer ID |
 | `paramaxis-X.Y.Z-windows-x64.exe` | Windows, x64 | UCS Care Group Limited, Azure Artifact Signing |
-| `paramaxis-X.Y.Z-linux-x86_64.tar.gz` | Linux, x86_64, glibc 2.39 or later | None |
+| `paramaxis-X.Y.Z-linux-x86_64.tar.gz` | Linux, x86_64, glibc 2.35 or later | None |
 
 ## Access
 
