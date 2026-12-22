@@ -26,7 +26,7 @@ stays as it is.
 | R7 | Jobs that build hold no secrets. The job that signs never runs `cargo` or a program it was given. |
 | R8 | A release run signs `paramaxis.exe`, `paramaxis-cli.exe` and the installer, and stops if any signature is missing or does not verify. |
 | R9 | Signing and making the draft each wait for approval in the `release` environment. |
-| R10 | The draft holds the three files and `SHA256SUMS.txt`, and each file has GitHub build provenance. |
+| R10 | The draft holds the three files and `SHA256SUMS.txt`, and all four have GitHub build provenance. |
 | R11 | The notes are the version's section of `CHANGES.md` followed by fixed installing instructions, which say that the Mac build is not notarised. |
 | R12 | The workflow never publishes. A maintainer does, and publishing makes the tag `vX.Y.Z` at the commit that was built. |
 | R13 | `main` accepts changes only through a pull request with a green build. Admins can bypass this in an emergency. |

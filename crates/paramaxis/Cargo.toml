@@ -15,7 +15,7 @@ image = { version = "0.25", default-features = false, features = ["bmp", "jpeg",
 miniz_oxide.workspace = true
 paramaxis-core.workspace = true
 paramaxis-exchange.workspace = true
-paramaxis-mcp = { version = "0.1.0", path = "../paramaxis-mcp" }
+paramaxis-mcp = { path = "../paramaxis-mcp" }
 paramaxis-tools.workspace = true
 paramaxis-view.workspace = true
 pdf-writer.workspace = true

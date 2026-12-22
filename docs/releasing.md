@@ -26,7 +26,7 @@ whose `Build` run passed: Actions, Release, Run workflow, or
 
     gh workflow run release.yml -f kind=dry-run
 
-1. Run a `dry-run`, the default. It makes the three files, unsigned, keeps them for three days and
+1. Run a `dry-run`, the default. It makes the three files, unsigned, keeps them for a week and
    publishes nothing.
 2. Run a `release` (`-f kind=release`). Approve signing, then approve the draft, both in the
    `release` environment. Windows is signed by UCS Care Group Limited through Azure Artifact
@@ -35,7 +35,8 @@ whose `Build` run passed: Actions, Release, Run workflow, or
 
 The Mac build from the workflow is signed for one Mac only and is not notarised. If a release run
 fails, fix the cause and start another; it removes a draft that it could not fill. Delete a bad
-draft and run again. It does not run while the version has a release, a draft or a tag.
+draft, or one that a failed run left, and run again. Approve within a week: the builds are deleted
+after that. To stop a run, cancel it on GitHub and delete any draft it made. It does not run while the version has a release, a draft or a tag.
 
 ## Mac with a Developer ID
 
