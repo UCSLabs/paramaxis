@@ -27,6 +27,12 @@ jobs:
         run: cargo fmt --all --check
       - name: Lints
         run: cargo clippy --workspace --all-targets -- -D warnings
+      # Each screen test opens a renderer of its own, and enough of them at once make the
+      # runner's software GPU drop out (0x887A0005). This one needs no GPU.
+      - name: Screen tests without a GPU on Windows
+        if: runner.os == 'Windows'
+        shell: bash
+        run: echo "ICED_TEST_BACKEND=tiny-skia" >> "$GITHUB_ENV"
       - name: Tests
         run: cargo test --workspace
       - name: Mac app
