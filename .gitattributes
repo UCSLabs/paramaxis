@@ -1,0 +1,2 @@
+# The program reads some of these files as it is built, and needs the same line ends on Windows.
+* text=auto eol=lf
