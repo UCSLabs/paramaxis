@@ -2,7 +2,8 @@
 #   pwsh packaging/windows/sign.ps1 file.exe [another.exe ...]
 # Needs AZURE_SIGNING_ENDPOINT (such as https://neu.codesigning.azure.net),
 # AZURE_SIGNING_ACCOUNT and AZURE_CERT_PROFILE, the Azure CLI already signed in
-# (az login; in CI, azure/login with OIDC) and signtool from the Windows SDK.
+# (az login; in CI, azure/login with OIDC), the .NET 8 runtime or later, and the
+# x64 signtool from the Windows SDK.
 # It stops with an error if any of that is missing: nothing is left unsigned
 # without saying so.
 param(

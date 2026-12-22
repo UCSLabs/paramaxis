@@ -6,6 +6,16 @@ notes for the version that is running.
 A new version needs its number in `Cargo.toml`, under `[workspace.package]`, and a section here
 headed with the same number. The app shows the section that matches it.
 
+## 0.1.1 (23 December 2026)
+
+Paramaxis for Windows and Linux as well as the Mac. It does the same as 0.1.0, and projects are
+still file format 202.
+
+- **On Windows.** An installer for 64-bit Windows, signed by UCS Care Group Limited. It opens
+  `.paramaxis` files when they are double-clicked.
+- **On Linux.** A package for x86_64, with a script that installs it and its menu entry.
+- **New logo.** A new icon for the app on all three.
+
 ## 0.1.0 (21 December 2026)
 
 The first version, for trying out. Projects saved by it are file format 202, and later versions
