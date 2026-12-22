@@ -664,14 +664,12 @@ mod tests {
     #[test]
     fn the_notes_of_this_version_are_shown() {
         let new = whats_new();
-        assert!(new.len() > 5, "{new:?}");
-        assert!(new[0].starts_with("The first version"), "{new:?}");
-        let modelling = new.iter().find(|l| l.starts_with("- Modelling."));
-        let modelling = modelling.expect("a point of its own");
-        assert!(
-            modelling.ends_with("families drawn in Paramaxis."),
-            "{modelling}"
-        );
+        assert!(new.iter().any(|l| l.starts_with("- ")), "{new:?}");
+        // Text that goes on over several lines is one line, and each point has its own.
+        for two in new.windows(2) {
+            let ends = two[0].is_empty() || two[1].is_empty();
+            assert!(ends || two[1].starts_with("- "), "{two:?}");
+        }
         assert!(
             new.iter()
                 .all(|l| !l.contains("**") && !l.starts_with("##"))

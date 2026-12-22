@@ -17,12 +17,10 @@ foreach ($name in 'AZURE_SIGNING_ENDPOINT', 'AZURE_SIGNING_ACCOUNT', 'AZURE_CERT
 }
 $Files = $Files | ForEach-Object { (Resolve-Path $_).Path }
 
-$signtool = Get-Command signtool.exe -ErrorAction SilentlyContinue
-$signtool = if ($signtool) { $signtool.Source } else {
-    Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue |
-        Where-Object { $_.FullName -match '\\x64\\signtool\.exe$' } |
-        Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
-}
+# The x64 one, whatever is on the path: the signing client below is x64.
+$signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue |
+    Where-Object { $_.FullName -match '\\x64\\signtool\.exe$' } |
+    Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
 if (-not $signtool) { throw 'signtool.exe not found (install the Windows SDK)' }
 
 function Invoke-SignTool([string[]] $Arguments) {
