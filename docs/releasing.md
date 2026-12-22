@@ -19,9 +19,28 @@ What to do for each version that goes to anyone else, in order.
 
        cargo test --release -p paramaxis soak -- --ignored --nocapture
 
-## Mac
+## Release
 
-Needs an Apple Developer account, with a Developer ID Application certificate in the keychain,
+The `Release` workflow (`.github/workflows/release.yml`) is started by hand on `main`, at a commit
+whose `Build` run passed: Actions, Release, Run workflow, or
+
+    gh workflow run release.yml -f kind=dry-run
+
+1. Run a `dry-run`, the default. It makes the three files, unsigned, keeps them for three days and
+   publishes nothing.
+2. Run a `release` (`-f kind=release`). Approve signing, then approve the draft, both in the
+   `release` environment. Windows is signed by UCS Care Group Limited through Azure Artifact
+   Signing. The run ends with a draft release holding the three files and `SHA256SUMS.txt`, with
+   the version's section of `CHANGES.md` and `packaging/release-notes-install.md` as its notes.
+
+The Mac build from the workflow is signed for one Mac only and is not notarised. If a release run
+fails, fix the cause and start another; it removes a draft that it could not fill. Delete a bad
+draft and run again. It does not run while the version has a release, a draft or a tag.
+
+## Mac with a Developer ID
+
+This is how the Mac build will be signed once there is an Apple Developer account; the workflow
+does not do it yet. It needs a Developer ID Application certificate in the keychain,
 and an app-specific password for notarising saved once with
 
     xcrun notarytool store-credentials paramaxis --apple-id NAME --team-id TEAMID
@@ -36,25 +55,15 @@ staples the result to both. It ends by checking the image as Gatekeeper would. T
 identifier is `com.ucslabs.paramaxis`, in `packaging/mac/Info.plist`: it cannot change once a
 version has gone out.
 
-## Windows
+## Before publishing
 
-Needs a code signing certificate as a `.pfx` file, and `signtool` from the Windows SDK. Then
+1. Install each file from the draft on a computer, or a fresh virtual machine, that has never had
+   Paramaxis. Open the starter house, save it, and double-click the saved file.
+2. Check the Windows publisher and the checksums, and one file's provenance:
+   `gh attestation verify FILE -R UCSLabs/paramaxis`.
+3. Record the results, who checked and the date in the version's release issue.
 
-    $env:SIGN_WITH = "C:\path\to\certificate.pfx"; $env:SIGN_PASSWORD = "..."
-    powershell -ExecutionPolicy Bypass -File packaging\windows\build.ps1
+## Publish
 
-signs both programs and the installer, with a timestamp. Without a certificate it still builds,
-and Windows warns that the publisher is unknown.
-
-## Linux
-
-    packaging/linux/build.sh
-
-Nothing is signed. Give the checksum of the `.tar.gz` beside it:
-`sha256sum target/linux/*.tar.gz`.
-
-## After
-
-1. Install each one on a computer that has never had Paramaxis, open the starter house, save it,
-   and double-click the saved file.
-2. Tag the commit with the version, such as `v0.1.0`.
+Publish the draft on GitHub. That makes the tag `vX.Y.Z` at the commit that was built. Never
+replace the files of a published version: make a new one.

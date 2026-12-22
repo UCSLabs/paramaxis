@@ -47,7 +47,7 @@ mv "$new" "$app"
 mkdir "$work/disk"
 cp -R "$app" "$work/disk/"
 ln -s /Applications "$work/disk/Applications"
-dmg=$out/Paramaxis-$version.dmg
+dmg=$out/paramaxis-$version-macos-$(uname -m).dmg
 hdiutil create -quiet -ov -fs HFS+ -format UDZO -volname Paramaxis \
 	-srcfolder "$work/disk" "$dmg"
 if [ -n "${SIGN_AS:-}" ]; then
@@ -63,4 +63,4 @@ if [ -n "${NOTARY_PROFILE:-}" ]; then
 	xcrun stapler staple "$app"
 	spctl --assess --type open --context context:primary-signature --verbose "$dmg"
 fi
-echo "$app and $out/Paramaxis-$version.dmg"
+echo "$app and $dmg"
