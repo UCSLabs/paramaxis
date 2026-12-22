@@ -9,8 +9,8 @@ set -eu
 cd "$(dirname "$0")/../.."
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 arch=$(uname -m)
-cargo build --release -p paramaxis -p paramaxis-mcp
-name=Paramaxis-$version-linux-$arch
+cargo build --release --locked -p paramaxis -p paramaxis-mcp
+name=paramaxis-$version-linux-$arch
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 pack=$work/$name
