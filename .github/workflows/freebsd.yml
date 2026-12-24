@@ -40,7 +40,8 @@ jobs:
           cpu: 4
           mem: 12288
           prepare: |
-            pkg install -y git curl pkgconf libxkbcommon wayland libX11 libXcursor libXrandr libXi libxcb mesa-libs vulkan-loader fontconfig freetype2
+            # Fonts too: the tests lay out text, and a bare VM has none.
+            pkg install -y git curl pkgconf libxkbcommon wayland libX11 libXcursor libXrandr libXi libxcb mesa-libs vulkan-loader fontconfig freetype2 dejavu
             # rustup-init 1.29.1, pinned and checked before it runs:
             # https://static.rust-lang.org/rustup/archive/1.29.1/x86_64-unknown-freebsd/rustup-init
             curl --proto '=https' --tlsv1.2 -fsSL -o /tmp/rustup-init https://static.rust-lang.org/rustup/archive/1.29.1/x86_64-unknown-freebsd/rustup-init
