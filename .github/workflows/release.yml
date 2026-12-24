@@ -252,7 +252,11 @@ jobs:
 
   draft:
     needs: [check, mac, linux, freebsd, windows-sign]
-    if: inputs.kind == 'release'
+    # The other three must have succeeded; FreeBSD may have failed, or timed out.
+    if: >-
+      always() && inputs.kind == 'release' && needs.check.result == 'success' &&
+      needs.mac.result == 'success' && needs.linux.result == 'success' &&
+      needs.windows-sign.result == 'success'
     runs-on: ubuntu-latest
     environment: release
     permissions:
@@ -265,24 +269,37 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Each in a folder of its own, so that no build can supply another's file.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: dist-*
-          path: dist
-          merge-multiple: true
-      - name: Exactly the files, and their checksums
+          path: built
+      - name: Exactly the files, each from its own build, and their checksums
         run: |
+          mkdir dist
+          # One file from each build, of the name that build makes and no other.
+          take() {
+            local from=built/dist-$1 file=paramaxis-$VERSION-$2
+            local have
+            have=$(find "$from" -mindepth 1 -printf '%P\n' 2>/dev/null | LC_ALL=C sort)
+            if [ "$have" != "$file" ]; then
+              printf '::error::the %s build should give only %s, and gave:\n%s\n' "$1" "$file" "$have"
+              return 1
+            fi
+            cp -- "$from/$file" dist/
+          }
+          take mac macos-arm64.dmg
+          take linux linux-x86_64.tar.gz
+          take windows windows-x64.exe
           # FreeBSD's is the only one that may be missing.
-          freebsd=paramaxis-$VERSION-freebsd-x86_64.tar.gz
-          if [ ! -e "dist/$freebsd" ]; then
+          if [ -d built/dist-freebsd ] && [ -n "$(ls -A built/dist-freebsd)" ]; then
+            take freebsd freebsd-x86_64.tar.gz
+          else
             echo "::warning::no FreeBSD build: the draft is without it. See the freebsd job's log."
-            freebsd=
           fi
-          want=$(printf 'paramaxis-%s-%s\n' "$VERSION" linux-x86_64.tar.gz "$VERSION" macos-arm64.dmg "$VERSION" windows-x64.exe; [ -z "$freebsd" ] || echo "$freebsd")
-          want=$(LC_ALL=C sort <<<"$want")
-          have=$(find dist -mindepth 1 -printf '%P\n' | LC_ALL=C sort)
-          if [ "$have" != "$want" ]; then
-            printf '::error::expected these files:\n%s\ngot these:\n%s\n' "$want" "$have"
+          others=$(find built -mindepth 1 -maxdepth 1 -printf '%P\n' | grep -vxE 'dist-(mac|linux|windows|freebsd)' || true)
+          if [ -n "$others" ]; then
+            printf '::error::builds that are not expected:\n%s\n' "$others"
             exit 1
           fi
           (cd dist && sha256sum -- *) >"$RUNNER_TEMP/SHA256SUMS.txt"
