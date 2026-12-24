@@ -51,8 +51,10 @@ jobs:
             set -e
             . "$HOME/.cargo/env"
             git config --global --add safe.directory "*"
-            # Out of the shared folder, which is slow, and no GPU in the VM.
+            # Out of the shared folder, which is slow, and no GPU in the VM. Without debug
+            # information: with it, linking the app's tests runs the VM out of memory.
             export CARGO_TARGET_DIR=/var/tmp/paramaxis-target CARGO_BUILD_JOBS=4 ICED_TEST_BACKEND=tiny-skia
+            export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
             cargo clippy --locked --workspace --all-targets -- -D warnings
             cargo test --locked --workspace
             sh packaging/freebsd/build.sh
