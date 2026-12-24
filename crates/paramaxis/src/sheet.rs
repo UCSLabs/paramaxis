@@ -663,7 +663,7 @@ fn room_for(
     let met = lines.filter_map(|ends| {
         let [(x0, y0), (x1, y1)] = ends.map(seen);
         let crosses = (y0 > middle) != (y1 > middle);
-        crosses.then(|| x0 + (x1 - x0) * (middle - y0) / (y1 - y0))
+        crosses.then_some(x0 + (x1 - x0) * (middle - y0) / (y1 - y0))
     });
     let others = block.texts.iter().filter(|t| !std::ptr::eq(*t, text));
     let others = others.map(|t| seen(t.at));
