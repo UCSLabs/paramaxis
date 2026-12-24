@@ -78,7 +78,7 @@ pub(crate) fn split(line: Line2, diggers: &[Digger]) -> Vec<Line2> {
         .filter_map(|edge| {
             let (a, b) = (line.left_of(edge.start), line.left_of(edge.end));
             let (c, d) = (edge.left_of(line.start), edge.left_of(line.end));
-            ((a > 0.0) != (b > 0.0) && (c > 0.0) != (d > 0.0)).then(|| length * c / (c - d))
+            ((a > 0.0) != (b > 0.0) && (c > 0.0) != (d > 0.0)).then_some(length * c / (c - d))
         })
         .collect();
     cuts.extend([0.0, length]);

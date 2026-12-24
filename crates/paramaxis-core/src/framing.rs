@@ -103,7 +103,7 @@ fn reach(outline: &[Point2], from: Point2, (dx, dy): (f64, f64), half: f64) -> O
         let (a, b) = (place(a), place(&outline[(i + 1) % outline.len()]));
         let crossing = [-half, half].into_iter().filter_map(|side| {
             let (p, q) = (a.1 - side, b.1 - side);
-            ((p > 0.0) != (q > 0.0)).then(|| a.0 + (b.0 - a.0) * p / (p - q))
+            ((p > 0.0) != (q > 0.0)).then_some(a.0 + (b.0 - a.0) * p / (p - q))
         });
         let own = (a.1.abs() <= half).then_some(a.0);
         far = crossing.chain(own).chain(far).reduce(f64::max);

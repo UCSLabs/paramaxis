@@ -1,7 +1,8 @@
-# Makes a version's builds for Mac, Windows and Linux. Started by hand on main
+# Makes a version's builds for Mac, Windows, Linux and FreeBSD. Started by hand on main
 # (Actions, Release, Run workflow), at a commit whose Build run for the push
 # passed. See docs/releasing.md.
 #   dry-run  (the default) unsigned, kept as artifacts for a week. No secrets.
+#            FreeBSD, which builds in a slow VM, is left out unless asked for.
 #   release  Windows signed, everything put in a draft release. Publishing the
 #            draft is left to a maintainer.
 # The jobs that build hold no secrets and share no cache; the job that signs
@@ -18,6 +19,10 @@ on:
           - dry-run
           - release
         default: dry-run
+      freebsd:
+        description: "Also build FreeBSD in a dry run (in a VM; slow). A release run always tries it."
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -125,6 +130,48 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # In a FreeBSD VM on Linux, as GitHub has no FreeBSD runners. A FreeBSD build
+  # that fails holds back nothing else: the draft then has no FreeBSD file, and
+  # says so in a warning.
+  freebsd:
+    needs: check
+    if: inputs.kind == 'release' || inputs.freebsd
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and pack in a FreeBSD VM
+        continue-on-error: true
+        uses: vmactions/freebsd-vm@ce0e1b31d546d0c27ad43c9ec18f10bca2487915 # v1.6.1
+        with:
+          release: "15.1"
+          usesh: true
+          cpu: 4
+          mem: 12288
+          prepare: |
+            pkg install -y git curl pkgconf libxkbcommon wayland libX11 libXcursor libXrandr libXi libxcb mesa-libs vulkan-loader fontconfig freetype2
+            # rustup-init 1.29.1, pinned and checked before it runs:
+            # https://static.rust-lang.org/rustup/archive/1.29.1/x86_64-unknown-freebsd/rustup-init
+            curl --proto '=https' --tlsv1.2 -fsSL -o /tmp/rustup-init https://static.rust-lang.org/rustup/archive/1.29.1/x86_64-unknown-freebsd/rustup-init
+            [ "$(sha256 -q /tmp/rustup-init)" = af29791be32fd2f926865a983edc97f452078e6d1b4a6037d12ca2f8e67ffa3d ] || { echo "rustup-init does not match its pinned sha256"; exit 1; }
+            chmod +x /tmp/rustup-init
+            /tmp/rustup-init -y --profile minimal --default-toolchain stable
+          run: |
+            set -e
+            . "$HOME/.cargo/env"
+            git config --global --add safe.directory "*"
+            export CARGO_TARGET_DIR=/var/tmp/paramaxis-target CARGO_BUILD_JOBS=4
+            sh packaging/freebsd/build.sh
+            rm -rf /var/tmp/paramaxis-target
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-freebsd
+          path: target/freebsd/*.tar.gz
+          if-no-files-found: warn
+          retention-days: 7
+
   windows-build:
     needs: check
     runs-on: windows-latest
@@ -204,8 +251,12 @@ jobs:
           retention-days: 7
 
   draft:
-    needs: [check, mac, linux, windows-sign]
-    if: inputs.kind == 'release'
+    needs: [check, mac, linux, freebsd, windows-sign]
+    # The other three must have succeeded; FreeBSD may have failed, or timed out.
+    if: >-
+      always() && inputs.kind == 'release' && needs.check.result == 'success' &&
+      needs.mac.result == 'success' && needs.linux.result == 'success' &&
+      needs.windows-sign.result == 'success'
     runs-on: ubuntu-latest
     environment: release
     permissions:
@@ -218,17 +269,37 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Each in a folder of its own, so that no build can supply another's file.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: dist-*
-          path: dist
-          merge-multiple: true
-      - name: Exactly the three files, and their checksums
+          path: built
+      - name: Exactly the files, each from its own build, and their checksums
         run: |
-          want=$(printf 'paramaxis-%s-%s\n' "$VERSION" linux-x86_64.tar.gz "$VERSION" macos-arm64.dmg "$VERSION" windows-x64.exe)
-          have=$(find dist -mindepth 1 -printf '%P\n' | LC_ALL=C sort)
-          if [ "$have" != "$want" ]; then
-            printf '::error::expected these files:\n%s\ngot these:\n%s\n' "$want" "$have"
+          mkdir dist
+          # One file from each build, of the name that build makes and no other.
+          take() {
+            local from=built/dist-$1 file=paramaxis-$VERSION-$2
+            local have
+            have=$(find "$from" -mindepth 1 -printf '%P\n' 2>/dev/null | LC_ALL=C sort)
+            if [ "$have" != "$file" ]; then
+              printf '::error::the %s build should give only %s, and gave:\n%s\n' "$1" "$file" "$have"
+              return 1
+            fi
+            cp -- "$from/$file" dist/
+          }
+          take mac macos-arm64.dmg
+          take linux linux-x86_64.tar.gz
+          take windows windows-x64.exe
+          # FreeBSD's is the only one that may be missing.
+          if [ -d built/dist-freebsd ] && [ -n "$(ls -A built/dist-freebsd)" ]; then
+            take freebsd freebsd-x86_64.tar.gz
+          else
+            echo "::warning::no FreeBSD build: the draft is without it. See the freebsd job's log."
+          fi
+          others=$(find built -mindepth 1 -maxdepth 1 -printf '%P\n' | grep -vxE 'dist-(mac|linux|windows|freebsd)' || true)
+          if [ -n "$others" ]; then
+            printf '::error::builds that are not expected:\n%s\n' "$others"
             exit 1
           fi
           (cd dist && sha256sum -- *) >"$RUNNER_TEMP/SHA256SUMS.txt"
@@ -264,9 +335,10 @@ jobs:
           done
           trap - EXIT
 
+          files=$(($(find dist -mindepth 1 | wc -l) + 1))
           state=$(gh api "repos/$GITHUB_REPOSITORY/releases/$id" --jq '"\(.draft) \(.assets | length)"')
-          if [ "$state" != "true 4" ]; then
-            echo "::error::the release is not a draft with four files (draft, files: $state): look at it before publishing"
+          if [ "$state" != "true $files" ]; then
+            echo "::error::the release is not a draft with $files files (draft, files: $state): look at it before publishing"
             exit 1
           fi
           echo "Draft of Paramaxis $VERSION made: check it, then publish it (docs/releasing.md)"

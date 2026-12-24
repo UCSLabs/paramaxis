@@ -779,7 +779,7 @@ impl Schedule {
         self.sorting.retain(|s| keep(&s.column));
         for calculation in &mut self.calculations {
             if let Some(share) = &mut calculation.share {
-                share.by = share.by.filter(&keep);
+                share.by = share.by.filter(keep);
             }
         }
     }

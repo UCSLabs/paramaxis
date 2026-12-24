@@ -42,8 +42,9 @@ the development files of xkbcommon and Wayland:
     packaging/linux/build.sh
 
 It packs the program in `target/linux` with `install.sh`, which puts it in `~/.local` with a menu
-entry and the `.paramaxis` file type. `.github/workflows/build.yml` builds and tests all three on
-GitHub, and keeps what each installs from. The `Release` workflow, started by hand, makes the
+entry and the `.paramaxis` file type. On FreeBSD, `packaging/freebsd/build.sh` does the same in
+`target/freebsd`. `.github/workflows/build.yml` builds and tests the first three on GitHub, and keeps
+what each installs from; `.github/workflows/freebsd.yml` does FreeBSD every night, in a FreeBSD VM. The `Release` workflow, started by hand, makes the
 files of a version and a draft release; `docs/releasing.md` says how, and how to check it.
 
 | | |
