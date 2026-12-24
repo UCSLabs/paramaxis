@@ -26,12 +26,18 @@ whose `Build` run passed: Actions, Release, Run workflow, or
 
     gh workflow run release.yml -f kind=dry-run
 
-1. Run a `dry-run`, the default. It makes the three files, unsigned, keeps them for a week and
-   publishes nothing.
+1. Run a `dry-run`, the default. It makes the Mac, Windows and Linux files, unsigned, keeps them
+   for a week and publishes nothing. Add `-f freebsd=true` to build FreeBSD as well, in a FreeBSD
+   VM; it takes an hour or more.
 2. Run a `release` (`-f kind=release`). Approve signing, then approve the draft, both in the
    `release` environment. Windows is signed by UCS Care Group Limited through Azure Artifact
-   Signing. The run ends with a draft release holding the three files and `SHA256SUMS.txt`, with
+   Signing. The run ends with a draft release holding the four files and `SHA256SUMS.txt`, with
    the version's section of `CHANGES.md` and `packaging/release-notes-install.md` as its notes.
+
+A release run always builds FreeBSD, but a FreeBSD build that fails holds back nothing else: the
+draft then has the other three files and the run shows a warning. Publish it without FreeBSD, or
+fix the build and run again. The `FreeBSD` workflow builds and tests it every night, so a problem
+there usually shows before a release.
 
 The Mac build from the workflow is signed for one Mac only and is not notarised. If a release run
 fails, fix the cause and start another; it removes a draft that it could not fill. Delete a bad
