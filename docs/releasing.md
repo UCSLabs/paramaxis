@@ -26,7 +26,8 @@ whose `Build` run passed: Actions, Release, Run workflow, or
 
     gh workflow run release.yml -f kind=dry-run
 
-1. Run a `dry-run`, the default. It makes every file but FreeBSD's, unsigned, checks that each
+1. Run a `dry-run`, the default. It may run on a branch too (`--ref BRANCH`), to try out a change
+   to the workflow or the packaging. It makes every file but FreeBSD's, unsigned, checks that each
    build gave just its own, installs and starts the `.deb` and the x64 `.msi`, keeps them for a
    week and publishes nothing. Add `-f freebsd=true` to build FreeBSD as well, in a FreeBSD VM;
    it takes an hour or more.

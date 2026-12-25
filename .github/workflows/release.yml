@@ -6,7 +6,9 @@
 #   paramaxis-VER-linux-{x86_64,aarch64}.{tar.gz,deb,rpm,AppImage,AppImage.zsync,flatpak}
 #   paramaxis-VER-freebsd-x86_64.tar.gz
 #   SHA256SUMS.txt, its signatures SHA256SUMS.txt.sig and .asc, and paramaxis-VER.intoto.jsonl
+# Two kinds of run:
 #   dry-run  (the default) unsigned, kept as artifacts for a week. No secrets.
+#            It may run on a branch, to try out a change to this.
 #            FreeBSD, which builds in a slow VM, is left out unless asked for.
 #   release  Windows signed, everything put in a draft release. Publishing the
 #            draft is left to a maintainer.
@@ -53,7 +55,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # A dry run, which signs and publishes nothing, may try out a branch.
       - name: On main, at a commit whose build passed
+        if: inputs.kind == 'release'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
