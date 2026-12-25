@@ -69,7 +69,7 @@ version has gone out.
 2. Check the Windows publisher and the checksums, and one file's provenance:
    `gh attestation verify FILE -R UCSLabs/paramaxis`.
 3. If the draft has no FreeBSD file, take FreeBSD out of the notes: the opening line, the
-   FreeBSD bullet, its install section and its checksum line, and "all four".
+   FreeBSD bullet, its install section and its checksum line; and "all four" becomes "all three".
 4. Record the results, who checked and the date in the version's release issue.
 
 ## Publish
