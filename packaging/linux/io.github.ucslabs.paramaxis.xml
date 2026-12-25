@@ -3,7 +3,7 @@
   <mime-type type="application/x-paramaxis">
     <comment>Paramaxis project</comment>
     <sub-class-of type="application/json"/>
-    <icon name="paramaxis"/>
+    <icon name="io.github.ucslabs.paramaxis"/>
     <glob pattern="*.paramaxis"/>
   </mime-type>
   <mime-type type="model/ifc">

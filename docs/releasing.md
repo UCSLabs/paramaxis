@@ -26,18 +26,54 @@ whose `Build` run passed: Actions, Release, Run workflow, or
 
     gh workflow run release.yml -f kind=dry-run
 
-1. Run a `dry-run`, the default. It makes the Mac, Windows and Linux files, unsigned, keeps them
-   for a week and publishes nothing. Add `-f freebsd=true` to build FreeBSD as well, in a FreeBSD
-   VM; it takes an hour or more.
+1. Run a `dry-run`, the default. It makes every file but FreeBSD's, unsigned, checks that each
+   build gave just its own, installs and starts the `.deb` and the x64 `.msi`, keeps them for a
+   week and publishes nothing. Add `-f freebsd=true` to build FreeBSD as well, in a FreeBSD VM;
+   it takes an hour or more.
 2. Run a `release` (`-f kind=release`). Approve signing, then approve the draft, both in the
    `release` environment. Windows is signed by UCS Care Group Limited through Azure Artifact
-   Signing. The run ends with a draft release holding the four files and `SHA256SUMS.txt`, with
-   the version's section of `CHANGES.md` and `packaging/release-notes-install.md` as its notes.
+   Signing. The run ends with a draft release holding the files below, with the version's section
+   of `CHANGES.md` and `packaging/release-notes-install.md` as its notes.
+
+| Files | Made by |
+|---|---|
+| `paramaxis-X.Y.Z-macos-universal.dmg`, `paramaxis-cli-X.Y.Z-macos-universal.zip` | `mac`, one build for Apple silicon and Intel |
+| `paramaxis-X.Y.Z-windows-{x64,x86,arm64}.msi` and `-portable.zip` | `windows-build`, then `windows-package` with WiX 5, which signs |
+| `paramaxis-X.Y.Z-linux-{x86_64,aarch64}.{tar.gz,deb,rpm,AppImage,AppImage.zsync}` | `linux`, on Ubuntu 22.04 for glibc 2.35, with nfpm and appimagetool |
+| `paramaxis-X.Y.Z-linux-{x86_64,aarch64}.flatpak` | `flatpak`, from the `.tar.gz` |
+| `paramaxis-X.Y.Z-freebsd-x86_64.tar.gz` | `freebsd`, in a FreeBSD 15.1 VM |
+| `SHA256SUMS.txt`, `SHA256SUMS.txt.sig`, `SHA256SUMS.txt.asc` | `draft`: the checksums of all the others, and their signatures |
+| `paramaxis-X.Y.Z.intoto.jsonl` | `draft`: the build provenance of all the others |
 
 A release run always builds FreeBSD, but a FreeBSD build that fails holds back nothing else: the
-draft then has the other three files and the run shows a warning. Publish it without FreeBSD,
-after taking FreeBSD out of the notes, or fix the build and run again. The `FreeBSD` workflow
-builds and tests it every night, so a problem there usually shows before a release.
+draft is then without its file and the run shows a warning. Publish it without FreeBSD, after
+taking FreeBSD out of the notes, or fix the build and run again. The `FreeBSD` workflow builds
+and tests it every night, so a problem there usually shows before a release.
+
+## The signing keys
+
+The checksums are signed twice, each only once its key is a secret of the `release`
+environment; until then the draft has no such file and the run says so in a warning.
+
+- `PARAMAXIS_RELEASE_KEY`: Paramaxis's own ed25519 key, for `SHA256SUMS.txt.sig`. Its public half
+  is `packaging/release-key.pem`. To make one, on a computer you trust:
+
+      openssl genpkey -algorithm ed25519 -outform DER | base64 > release-key.txt
+      base64 -d < release-key.txt | openssl pkey -inform DER -pubout > packaging/release-key.pem
+
+  Put the contents of `release-key.txt` in the secret, commit `packaging/release-key.pem`, and
+  keep `release-key.txt` somewhere safe and offline, or delete it.
+- `PARAMAXIS_GPG_KEY`: a GPG key without a passphrase, armoured, for `SHA256SUMS.txt.asc` and the
+  signature in each `.deb`. Its public half is `packaging/release-gpg.asc`:
+
+      gpg --batch --passphrase '' --quick-gen-key "Paramaxis releases" ed25519 sign never
+      gpg --armor --export "Paramaxis releases" > packaging/release-gpg.asc
+      gpg --armor --export-secret-keys "Paramaxis releases"
+
+  The last prints what goes in the secret.
+
+Signing fails, rather than signing with the wrong key, if a secret is not the key whose public
+half is in the repository.
 
 The Mac build from the workflow is signed for one Mac only and is not notarised. If a release run
 fails, fix the cause and start another; it removes a draft that it could not fill. Delete a bad
@@ -69,7 +105,8 @@ version has gone out.
 2. Check the Windows publisher and the checksums, and one file's provenance:
    `gh attestation verify FILE -R UCSLabs/paramaxis`.
 3. If the draft has no FreeBSD file, take FreeBSD out of the notes: the opening line, the
-   FreeBSD bullet, its install section and its checksum line; and "all four" becomes "all three".
+   FreeBSD bullet and row of the table, and its checksum command; and "all four" becomes
+   "all three".
 4. Record the results, who checked and the date in the version's release issue.
 
 ## Publish

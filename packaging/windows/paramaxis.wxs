@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The Windows installer, made with WiX 5 by build.ps1 beside this:
+
+    wix build paramaxis.wxs -arch x64 -ext WixToolset.UI.wixext -ext WixToolset.Util.wixext
+      -d Version=1.2.3 -d BinDir=... -d IconPath=... -d LicenseRtf=... -o out.msi
+
+  It installs for everyone, in Program Files\Paramaxis, with Paramaxis in the Start menu, and
+  opens .paramaxis files with it. It shows the licence, then the progress, then offers to open
+  Paramaxis.
+
+  The UpgradeCode and the component GUIDs are Paramaxis's own, for good: Windows takes every
+  installer with one UpgradeCode for the same program. Never copy them into another program's.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <Package
+      Name="Paramaxis"
+      Manufacturer="UCS Labs"
+      Version="$(var.Version)"
+      UpgradeCode="D92D1351-63A4-44FC-BA5D-75AF2170E913"
+      Scope="perMachine"
+      Compressed="yes"
+      Language="1033">
+    <SummaryInformation Description="Paramaxis building design" Manufacturer="UCS Labs" />
+    <!-- Any other version replaces the one installed, older or newer. Projects are the user's
+         own files, wherever they keep them, either way. -->
+    <MajorUpgrade AllowDowngrades="yes" />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <Icon Id="Paramaxis.ico" SourceFile="$(var.IconPath)" />
+    <Property Id="ARPPRODUCTICON" Value="Paramaxis.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/UCSLabs/paramaxis" />
+    <Property Id="ARPURLUPDATEINFO" Value="https://github.com/UCSLabs/paramaxis/releases" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/UCSLabs/paramaxis/issues" />
+
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.LicenseRtf)" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Open Paramaxis" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
+    <Property Id="WixShellExecTarget" Value="[#ParamaxisExe]" />
+    <CustomAction Id="OpenParamaxis" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)" DllEntry="WixShellExec"
+        Impersonate="yes" Return="ignore" />
+    <UI>
+      <ui:WixUI Id="WixUI_Minimal" />
+      <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="OpenParamaxis"
+          Condition="WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT Installed" />
+    </UI>
+
+    <StandardDirectory Id="ProgramFiles6432Folder">
+      <Directory Id="INSTALLFOLDER" Name="Paramaxis" />
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder" />
+
+    <Feature Id="Main" Title="Paramaxis" Level="1">
+      <ComponentGroupRef Id="ParamaxisFiles" />
+    </Feature>
+  </Package>
+
+  <Fragment>
+    <ComponentGroup Id="ParamaxisFiles" Directory="INSTALLFOLDER">
+      <Component Id="ParamaxisApp" Guid="663C15EF-01E7-4009-9086-57A5CC66A2B6">
+        <File Id="ParamaxisExe" Source="$(var.BinDir)\paramaxis.exe" KeyPath="yes">
+          <Shortcut Id="StartMenuShortcut" Directory="ProgramMenuFolder" Name="Paramaxis"
+              Description="Design buildings as models, and draw them" WorkingDirectory="INSTALLFOLDER"
+              Advertise="yes" Icon="Paramaxis.ico" IconIndex="0" />
+        </File>
+        <RegistryValue Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\App Paths\paramaxis.exe" Value="[#ParamaxisExe]" Type="string" />
+      </Component>
+
+      <!-- .paramaxis files are Paramaxis's own and open with it. IFC files list it under Open
+           with, without taking them from another program. Removed again on uninstall. -->
+      <Component Id="ParamaxisFileTypes" Guid="EE598FCC-89EB-4F8D-9B20-ACA34AFBD663">
+        <File Id="ParamaxisIcon" Source="$(var.IconPath)" Name="Paramaxis.ico" KeyPath="yes" />
+        <ProgId Id="Paramaxis.Project" Description="Paramaxis project" Icon="ParamaxisIcon" IconIndex="0">
+          <Extension Id="paramaxis" ContentType="application/x-paramaxis">
+            <Verb Id="open" Command="Open" TargetFile="ParamaxisExe" Argument="&quot;%1&quot;" />
+          </Extension>
+        </ProgId>
+        <RegistryValue Root="HKLM" Key="Software\Classes\.paramaxis\OpenWithProgids" Name="Paramaxis.Project" Value="" Type="string" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\.ifc\OpenWithProgids" Name="Paramaxis.Project" Value="" Type="string" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\Applications\paramaxis.exe" Name="FriendlyAppName" Value="Paramaxis" Type="string" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\Applications\paramaxis.exe\SupportedTypes" Name=".paramaxis" Value="" Type="string" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\Applications\paramaxis.exe\SupportedTypes" Name=".ifc" Value="" Type="string" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\Applications\paramaxis.exe\shell\open\command" Value="&quot;[#ParamaxisExe]&quot; &quot;%1&quot;" Type="string" />
+      </Component>
+
+      <Component Id="ParamaxisCli" Guid="0AF3B67C-DD3A-4817-96A7-4AE98441BAA0">
+        <File Id="ParamaxisCliExe" Source="$(var.BinDir)\paramaxis-cli.exe" KeyPath="yes" />
+      </Component>
+      <Component Id="ParamaxisLicences">
+        <File Id="LicenceMit" Source="$(var.BinDir)\LICENSE-MIT" KeyPath="yes" />
+        <File Id="LicenceApache" Source="$(var.BinDir)\LICENSE-APACHE" />
+      </Component>
+    </ComponentGroup>
+  </Fragment>
+</Wix>

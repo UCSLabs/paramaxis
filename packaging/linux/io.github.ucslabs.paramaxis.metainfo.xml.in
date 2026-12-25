@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- What software centres show for Paramaxis. build.sh puts in the version and the date. -->
+<component type="desktop-application">
+  <id>io.github.ucslabs.paramaxis</id>
+  <name>Paramaxis</name>
+  <summary>Design buildings as models, and draw them</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT OR Apache-2.0</project_license>
+  <developer id="io.github.ucslabs">
+    <name>UCS Labs</name>
+  </developer>
+  <description>
+    <p>
+      Paramaxis models a building in 3D, with walls, floors, roofs, stairs, doors and windows,
+      and draws its plans, elevations, sections, schedules and sheets from the model.
+    </p>
+    <p>
+      AI assistants can use it too, through its MCP server and its command line,
+      paramaxis-cli. It opens and saves IFC, DWG and DXF.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.ucslabs.paramaxis.desktop</launchable>
+  <url type="homepage">https://github.com/UCSLabs/paramaxis</url>
+  <url type="bugtracker">https://github.com/UCSLabs/paramaxis/issues</url>
+  <provides>
+    <binary>paramaxis</binary>
+    <binary>paramaxis-cli</binary>
+    <mediatype>application/x-paramaxis</mediatype>
+  </provides>
+  <categories>
+    <category>Graphics</category>
+    <category>Engineering</category>
+  </categories>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="@VERSION@" date="@DATE@"/>
+  </releases>
+</component>

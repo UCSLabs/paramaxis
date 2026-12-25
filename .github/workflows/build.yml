@@ -40,15 +40,21 @@ jobs:
         run: cargo build --release -p paramaxis -p paramaxis-mcp && sh packaging/mac/build.sh
       - name: Windows installer
         if: runner.os == 'Windows'
-        run: powershell -ExecutionPolicy Bypass -File packaging\windows\build.ps1
+        shell: pwsh
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          wix extension add -g WixToolset.UI.wixext/5.0.2 WixToolset.Util.wixext/5.0.2
+          ./packaging/windows/build.ps1 -Arch x64
       - name: Linux package
         if: runner.os == 'Linux'
-        run: sh packaging/linux/build.sh
+        run: bash packaging/linux/build.sh --formats tar
       - uses: actions/upload-artifact@v4
         with:
           name: paramaxis-${{ runner.os }}
           path: |
             target/mac/*.dmg
-            target/windows/*.exe
+            target/mac/*.zip
+            target/windows/*.msi
+            target/windows/*.zip
             target/linux/*.tar.gz
           if-no-files-found: error

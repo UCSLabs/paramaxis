@@ -136,6 +136,20 @@ fn main() -> iced::Result {
     // Plans are drawn as triangles, which need smoothing.
     .antialiasing(true)
     .exit_on_close_request(false)
+    .window(window())
     .window_size((1600.0, 1000.0))
     .run()
+}
+
+/// On Linux the window is known by the name of its desktop entry, so that the
+/// desktop shows it with its icon and name.
+fn window() -> iced::window::Settings {
+    iced::window::Settings {
+        #[cfg(target_os = "linux")]
+        platform_specific: iced::window::settings::PlatformSpecific {
+            application_id: "io.github.ucslabs.paramaxis".into(),
+            ..Default::default()
+        },
+        ..Default::default()
+    }
 }

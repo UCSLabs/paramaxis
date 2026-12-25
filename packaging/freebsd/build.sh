@@ -23,13 +23,18 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 pack=$work/$name
 # The same files as on Linux. BSD install has no -D, so the folders come first.
+id=io.github.ucslabs.paramaxis
+date=$(git log -1 --format=%cs 2>/dev/null || date -u +%F)
 mkdir -p "$pack/bin" "$pack/share/applications" "$pack/share/mime/packages" \
-	"$pack/share/icons/hicolor/scalable/apps"
+	"$pack/share/icons/hicolor/scalable/apps" "$pack/share/metainfo" "$pack/share/doc/paramaxis"
 install -m 755 "$bin/paramaxis" "$bin/paramaxis-cli" "$pack/bin/"
 strip "$pack/bin/paramaxis" "$pack/bin/paramaxis-cli"
-install -m 644 packaging/linux/paramaxis.desktop "$pack/share/applications/"
-install -m 644 packaging/linux/paramaxis.xml "$pack/share/mime/packages/"
-install -m 644 packaging/icon.svg "$pack/share/icons/hicolor/scalable/apps/paramaxis.svg"
+install -m 644 packaging/linux/$id.desktop "$pack/share/applications/"
+install -m 644 packaging/linux/$id.xml "$pack/share/mime/packages/"
+install -m 644 packaging/icon.svg "$pack/share/icons/hicolor/scalable/apps/$id.svg"
+sed -e "s/@VERSION@/$version/" -e "s/@DATE@/$date/" packaging/linux/$id.metainfo.xml.in \
+	>"$pack/share/metainfo/$id.metainfo.xml"
+install -m 644 LICENSE-MIT LICENSE-APACHE README.md CHANGES.md "$pack/share/doc/paramaxis/"
 install -m 755 packaging/linux/install.sh "$pack/"
 mkdir -p target/freebsd
 tar -C "$work" -czf "target/freebsd/$name.tar.gz" "$name"
