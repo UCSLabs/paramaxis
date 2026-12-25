@@ -15,7 +15,7 @@ use crate::manage;
 use crate::review::Page;
 use crate::tool::Tool;
 
-static README: &str = include_str!("../../../README.md");
+static USING: &str = include_str!("../../../docs/using.md");
 static CHANGES: &str = include_str!("../../../CHANGES.md");
 static FIRST_HOUR: &str = include_str!("../../../docs/first-hour.md");
 
@@ -105,7 +105,7 @@ fn read_whats_new() -> Vec<String> {
 
 /// What there is help about, by name, and what it says.
 static TOPICS: LazyLock<Vec<(&str, &str)>> = LazyLock::new(|| {
-    let rows = README.lines().filter_map(|line| {
+    let rows = USING.lines().filter_map(|line| {
         let row = line.strip_prefix("| ")?.strip_suffix(" |")?;
         row.split_once(" | ")
     });
