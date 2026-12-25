@@ -1,7 +1,14 @@
-# Makes a version's builds for Mac, Windows, Linux and FreeBSD. Started by hand on main
+# Makes a version's files for Mac, Windows, Linux and FreeBSD. Started by hand on main
 # (Actions, Release, Run workflow), at a commit whose Build run for the push
-# passed. See docs/releasing.md.
+# passed. See docs/releasing.md. The files:
+#   paramaxis-VER-macos-universal.dmg, paramaxis-cli-VER-macos-universal.zip
+#   paramaxis-VER-windows-{x64,x86,arm64}.msi, paramaxis-VER-windows-{x64,x86,arm64}-portable.zip
+#   paramaxis-VER-linux-{x86_64,aarch64}.{tar.gz,deb,rpm,AppImage,AppImage.zsync,flatpak}
+#   paramaxis-VER-freebsd-x86_64.tar.gz
+#   SHA256SUMS.txt, its signatures SHA256SUMS.txt.sig and .asc, and paramaxis-VER.intoto.jsonl
+# Two kinds of run:
 #   dry-run  (the default) unsigned, kept as artifacts for a week. No secrets.
+#            It may run on a branch, to try out a change to this.
 #            FreeBSD, which builds in a slow VM, is left out unless asked for.
 #   release  Windows signed, everything put in a draft release. Publishing the
 #            draft is left to a maintainer.
@@ -48,7 +55,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # A dry run, which signs and publishes nothing, may try out a branch.
       - name: On main, at a commit whose build passed
+        if: inputs.kind == 'release'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -91,9 +100,12 @@ jobs:
             exit 1
           fi
 
+  # One app for Apple silicon and Intel Macs, and paramaxis-cli on its own.
   mac:
     needs: check
     runs-on: macos-latest
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0" # as LSMinimumSystemVersion in packaging/mac/Info.plist
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -101,18 +113,30 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master (no releases; pinned by hash) # zizmor: ignore[ref-version-mismatch]
         with:
           toolchain: stable
-      - run: cargo build --release --locked -p paramaxis -p paramaxis-mcp && sh packaging/mac/build.sh
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+      - run: |
+          cargo build --release --locked -p paramaxis -p paramaxis-mcp \
+            --target aarch64-apple-darwin --target x86_64-apple-darwin
+          ARCH=universal sh packaging/mac/build.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-mac
-          path: target/mac/*.dmg
+          path: |
+            target/mac/*.dmg
+            target/mac/*.zip
           if-no-files-found: error
           retention-days: 7
 
   # An older Ubuntu on purpose: a build needs a glibc at least as new as the one it was made with.
   linux:
     needs: check
-    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-22.04, deb: amd64 }
+          - { arch: aarch64, runner: ubuntu-22.04-arm, deb: arm64 }
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -120,13 +144,81 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master (no releases; pinned by hash) # zizmor: ignore[ref-version-mismatch]
         with:
           toolchain: stable
-      - name: Libraries for Linux
-        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libvulkan-dev
-      - run: sh packaging/linux/build.sh
+      # nfpm 2.47.0, pinned and checked before it is installed:
+      # https://github.com/goreleaser/nfpm/releases/tag/v2.47.0
+      - name: Libraries for Linux, and the tools that pack
+        env:
+          DEB_ARCH: ${{ matrix.deb }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libxkbcommon-dev libwayland-dev libvulkan-dev \
+            desktop-file-utils appstream zsync file xvfb libxkbcommon-x11-0 libegl1 mesa-vulkan-drivers
+          curl --proto '=https' --tlsv1.2 -fsSL -o "$RUNNER_TEMP/nfpm.deb" \
+            "https://github.com/goreleaser/nfpm/releases/download/v2.47.0/nfpm_2.47.0_${DEB_ARCH}.deb"
+          case $DEB_ARCH in
+            amd64) expected=3f1cf344bd0b57373ca55636a78c08b0491f7293d609a456a9ac3b0b150fda97 ;;
+            arm64) expected=27419eb382695a7942be8ad52259f3ec1854fad001b3ae4baed34ce39a223b97 ;;
+          esac
+          echo "$expected  $RUNNER_TEMP/nfpm.deb" | sha256sum -c -
+          sudo dpkg -i "$RUNNER_TEMP/nfpm.deb"
+      - run: bash packaging/linux/build.sh
+      # The .deb for real: installed with what it needs, the window started on a
+      # screen of its own, and taken away again.
+      - name: Install, start and remove the .deb
+        run: |
+          dpkg-deb --info target/linux/*.deb
+          sudo apt-get install -y ./target/linux/*.deb
+          paramaxis-cli --version
+          code=0
+          timeout 20 xvfb-run -a paramaxis >"$RUNNER_TEMP/window.log" 2>&1 || code=$?
+          # Still open when the time was up (124) is a window that started.
+          if [ "$code" != 124 ]; then
+            cat "$RUNNER_TEMP/window.log"
+            echo "::error::the window did not stay open (exit $code)"
+            exit 1
+          fi
+          sudo apt-get remove -y paramaxis
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: dist-linux
-          path: target/linux/*.tar.gz
+          name: dist-linux-${{ matrix.arch }}
+          path: target/linux/*
+          if-no-files-found: error
+          retention-days: 7
+
+  # The Flatpak, made from the .tar.gz above: the same programs.
+  flatpak:
+    needs: linux
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-24.04 }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist-linux-${{ matrix.arch }}
+          path: built
+      - name: flatpak-builder
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder librsvg2-common
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: The Flatpak
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -- built/paramaxis-*-linux-"$ARCH".tar.gz
+          [ -f "$1" ] || { echo "::error::no .tar.gz for $ARCH"; exit 1; }
+          bash packaging/linux/flatpak.sh "$1"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-flatpak-${{ matrix.arch }}
+          path: target/linux/*.flatpak
           if-no-files-found: error
           retention-days: 7
 
@@ -174,6 +266,13 @@ jobs:
 
   windows-build:
     needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, target: x86_64-pc-windows-msvc }
+          - { arch: x86, target: i686-pc-windows-msvc }
+          - { arch: arm64, target: aarch64-pc-windows-msvc }
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -182,81 +281,178 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master (no releases; pinned by hash) # zizmor: ignore[ref-version-mismatch]
         with:
           toolchain: stable
-      - run: ./packaging/windows/build.ps1 -BuildOnly
+          targets: ${{ matrix.target }}
+      - run: ./packaging/windows/build.ps1 -Arch ${{ matrix.arch }} -BuildOnly
         shell: pwsh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: windows-programs
+          name: windows-programs-${{ matrix.arch }}
           path: |
-            target/release/paramaxis.exe
-            target/release/paramaxis-cli.exe
+            target/${{ matrix.target }}/release/paramaxis.exe
+            target/${{ matrix.target }}/release/paramaxis-cli.exe
           if-no-files-found: error
           retention-days: 7
 
-  # Dry run: the installer, unsigned.
-  windows-installer:
+  # The installer and the portable zip of each, unsigned in a dry run and signed
+  # in a release run. The signing one never runs cargo or a program it was given.
+  windows-package:
     needs: windows-build
-    if: inputs.kind == 'dry-run'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, target: x86_64-pc-windows-msvc }
+          - { arch: x86, target: i686-pc-windows-msvc }
+          - { arch: arm64, target: aarch64-pc-windows-msvc }
     runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: windows-programs
-          path: target/release
-      - run: ./packaging/windows/build.ps1 -SkipBuild
-        shell: pwsh
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: dist-windows
-          path: target/windows/*.exe
-          if-no-files-found: error
-          retention-days: 7
-
-  # Release run: the programs and the installer, signed. Never runs cargo.
-  windows-sign:
-    needs: windows-build
-    if: inputs.kind == 'release'
-    runs-on: windows-latest
-    environment: release
+    environment: ${{ inputs.kind == 'release' && 'release' || '' }}
     permissions:
       contents: read
-      id-token: write # the Azure sign-in (OIDC)
+      id-token: write # the Azure sign-in (OIDC), in a release run
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: windows-programs
-          path: target/release
+          name: windows-programs-${{ matrix.arch }}
+          path: prebuilt/${{ matrix.target }}/release
+      # WiX 5.0.2 and its two extensions, each checked against its pinned sha256
+      # before it is installed, from the checked file.
+      - name: WiX
+        shell: pwsh
+        run: |
+          $version = '5.0.2'
+          $pins = @{
+            'wix'                    = 'f30ef0c74e2a986126539c5780be93ac24e8136eaf723b1937b26272703ae173'
+            'wixtoolset.ui.wixext'   = '5ef2c707614b9f70b6bbadd2d4abcb4124efee215e9b16bfbc80113079a604c7'
+            'wixtoolset.util.wixext' = 'dda1cc1b4d3b2305b1246f167c6af6fcded5000be84b3bbff3dda4f442bf4740'
+          }
+          $dir = Join-Path $env:RUNNER_TEMP 'wix-nupkg'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          foreach ($id in $pins.Keys) {
+            $file = Join-Path $dir "$id.$version.nupkg"
+            Invoke-WebRequest -Uri "https://api.nuget.org/v3-flatcontainer/$id/$version/$id.$version.nupkg" -OutFile $file
+            $got = (Get-FileHash -Algorithm SHA256 -Path $file).Hash.ToLowerInvariant()
+            if ($got -ne $pins[$id]) { throw "$id $version does not match its pinned sha256 (got $got)" }
+          }
+          dotnet tool install --global wix --version $version --add-source $dir
+          if ($LASTEXITCODE -ne 0) { throw 'dotnet tool install wix failed' }
+          wix extension add -g "WixToolset.UI.wixext/$version" "WixToolset.Util.wixext/$version"
+          if ($LASTEXITCODE -ne 0) { throw 'wix extension add failed' }
       - uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        if: inputs.kind == 'release'
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           allow-no-subscriptions: true
-      - run: ./packaging/windows/build.ps1 -SkipBuild -Sign
+      - name: The installer and the portable zip, unsigned
+        if: inputs.kind != 'release'
         shell: pwsh
         env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/prebuilt
+        run: ./packaging/windows/build.ps1 -Arch ${{ matrix.arch }} -SkipBuild
+      - name: The installer and the portable zip, signed
+        if: inputs.kind == 'release'
+        shell: pwsh
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/prebuilt
           AZURE_SIGNING_ENDPOINT: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
           AZURE_SIGNING_ACCOUNT: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
           AZURE_CERT_PROFILE: ${{ secrets.AZURE_CERT_PROFILE }}
+        run: ./packaging/windows/build.ps1 -Arch ${{ matrix.arch }} -SkipBuild -Sign
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: dist-windows
-          path: target/windows/*.exe
+          name: dist-windows-${{ matrix.arch }}
+          path: |
+            target/windows/*.msi
+            target/windows/*.zip
           if-no-files-found: error
           retention-days: 7
 
+  # What windows-package made, for real, in a job with no secrets: the portable
+  # command line answers, and on x64 the installer puts the files in place, lists
+  # Paramaxis among the installed programs and takes it all away again. ARM64
+  # does not run on these runners.
+  windows-check:
+    needs: windows-package
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, x86]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist-windows-${{ matrix.arch }}
+          path: built
+      - name: The portable command line
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'portable'
+          Expand-Archive -Path (Get-Item built/*-portable.zip).FullName -DestinationPath $dir -Force
+          $cli = (Get-ChildItem -Path $dir -Recurse -Filter paramaxis-cli.exe | Select-Object -First 1).FullName
+          if (-not $cli) { throw 'no paramaxis-cli.exe in the portable zip' }
+          & $cli --version
+          if ($LASTEXITCODE -ne 0) { throw "paramaxis-cli --version failed ($LASTEXITCODE)" }
+      - name: Install, check and uninstall
+        if: matrix.arch == 'x64'
+        shell: pwsh
+        run: |
+          $msi = (Get-Item built/*.msi).FullName
+          $p = Start-Process msiexec.exe -ArgumentList @('/i', "`"$msi`"", '/qn', '/norestart', '/l*v', "$env:RUNNER_TEMP\install.log") -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content "$env:RUNNER_TEMP\install.log" -Tail 60; throw "install failed ($($p.ExitCode))" }
+          $dir = Join-Path $env:ProgramFiles 'Paramaxis'
+          foreach ($f in 'paramaxis.exe', 'paramaxis-cli.exe') { if (-not (Test-Path (Join-Path $dir $f))) { throw "$f is not in $dir" } }
+          & (Join-Path $dir 'paramaxis-cli.exe') --version
+          $entry = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' | Where-Object { $_.DisplayName -eq 'Paramaxis' }
+          if (-not $entry) { throw 'Paramaxis is not among the installed programs' }
+          $entry | Format-List DisplayName, DisplayVersion, Publisher, PSChildName
+          if ((Get-ItemProperty 'Registry::HKEY_CLASSES_ROOT\.paramaxis').'(default)' -ne 'Paramaxis.Project') { throw '.paramaxis files do not open with Paramaxis' }
+          $p = Start-Process msiexec.exe -ArgumentList @('/x', $entry.PSChildName, '/qn', '/norestart') -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "uninstall failed ($($p.ExitCode))" }
+          if (Test-Path (Join-Path $dir 'paramaxis.exe')) { throw 'uninstalling left paramaxis.exe behind' }
+
+  # A dry run's files gathered and checked as a release run's are, with the
+  # checksums. Nothing is signed or published.
+  dry-run-files:
+    needs: [check, mac, linux, flatpak, freebsd, windows-package, windows-check]
+    if: >-
+      always() && inputs.kind == 'dry-run' && needs.check.result == 'success' &&
+      needs.mac.result == 'success' && needs.linux.result == 'success' &&
+      needs.flatpak.result == 'success' && needs.windows-package.result == 'success' &&
+      needs.windows-check.result == 'success'
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: dist-*
+          path: built
+      - name: Exactly the files, each from its own build
+        run: packaging/gather.sh "$VERSION" built dist
+      - name: Checksums
+        working-directory: dist
+        run: sha256sum -- * | tee SHA256SUMS.txt
+      - name: The notes
+        run: |
+          {
+            awk -v v="$VERSION" '/^## /{f = ($2 == v); next} f' CHANGES.md
+            sed "s/@VERSION@/$VERSION/g" packaging/release-notes-install.md
+          } >>"$GITHUB_STEP_SUMMARY"
+
   draft:
-    needs: [check, mac, linux, freebsd, windows-sign]
-    # The other three must have succeeded; FreeBSD may have failed, or timed out.
+    needs: [check, mac, linux, flatpak, freebsd, windows-package, windows-check]
+    # All the others must have succeeded; FreeBSD may have failed, or timed out.
     if: >-
       always() && inputs.kind == 'release' && needs.check.result == 'success' &&
       needs.mac.result == 'success' && needs.linux.result == 'success' &&
-      needs.windows-sign.result == 'success'
+      needs.flatpak.result == 'success' && needs.windows-package.result == 'success' &&
+      needs.windows-check.result == 'success'
     runs-on: ubuntu-latest
     environment: release
     permissions:
@@ -274,41 +470,38 @@ jobs:
         with:
           pattern: dist-*
           path: built
-      - name: Exactly the files, each from its own build, and their checksums
-        run: |
-          mkdir dist
-          # One file from each build, of the name that build makes and no other.
-          take() {
-            local from=built/dist-$1 file=paramaxis-$VERSION-$2
-            local have
-            have=$(find "$from" -mindepth 1 -printf '%P\n' 2>/dev/null | LC_ALL=C sort)
-            if [ "$have" != "$file" ]; then
-              printf '::error::the %s build should give only %s, and gave:\n%s\n' "$1" "$file" "$have"
-              return 1
-            fi
-            cp -- "$from/$file" dist/
-          }
-          take mac macos-arm64.dmg
-          take linux linux-x86_64.tar.gz
-          take windows windows-x64.exe
-          # FreeBSD's is the only one that may be missing.
-          if [ -d built/dist-freebsd ] && [ -n "$(ls -A built/dist-freebsd)" ]; then
-            take freebsd freebsd-x86_64.tar.gz
-          else
-            echo "::warning::no FreeBSD build: the draft is without it. See the freebsd job's log."
-          fi
-          others=$(find built -mindepth 1 -maxdepth 1 -printf '%P\n' | grep -vxE 'dist-(mac|linux|windows|freebsd)' || true)
-          if [ -n "$others" ]; then
-            printf '::error::builds that are not expected:\n%s\n' "$others"
-            exit 1
-          fi
-          (cd dist && sha256sum -- *) >"$RUNNER_TEMP/SHA256SUMS.txt"
-          cat "$RUNNER_TEMP/SHA256SUMS.txt"
-      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+      - name: Exactly the files, each from its own build
+        run: packaging/gather.sh "$VERSION" built dist
+      # A GPG signature in each .deb, made before the checksums. Without the key
+      # there is none, and that is said.
+      - name: Sign the .deb packages (GPG)
+        env:
+          PARAMAXIS_GPG_KEY: ${{ secrets.PARAMAXIS_GPG_KEY }}
+        run: packaging/sign-gpg.sh debs dist
+      - name: Checksums
+        working-directory: dist
+        run: sha256sum -- * | tee SHA256SUMS.txt
+      # Paramaxis's own signature of the checksums (ed25519, by the runner's
+      # OpenSSL), and a GPG one. Each is left out, and that said, without its key.
+      - name: Sign the checksums
+        env:
+          PARAMAXIS_RELEASE_KEY: ${{ secrets.PARAMAXIS_RELEASE_KEY }}
+        run: packaging/sign-sums.sh dist
+      - name: Sign the checksums (GPG)
+        env:
+          PARAMAXIS_GPG_KEY: ${{ secrets.PARAMAXIS_GPG_KEY }}
+        run: packaging/sign-gpg.sh sums dist
+      - name: Attest build provenance
+        id: attest
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: |
-            dist/*
-            ${{ runner.temp }}/SHA256SUMS.txt
+          subject-path: dist/*
+      # The same attestation as a file beside the others, for checking a release
+      # without GitHub's command line. Not in SHA256SUMS.txt: it is made after it.
+      - name: Provenance file
+        env:
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: cp -- "$BUNDLE" "dist/paramaxis-$VERSION.intoto.jsonl"
       - name: Make the draft
         env:
           GH_TOKEN: ${{ github.token }}
@@ -323,22 +516,22 @@ jobs:
 
           notes=$RUNNER_TEMP/notes.md
           awk -v v="$VERSION" '/^## /{f = ($2 == v); next} f' CHANGES.md >"$notes"
-          cat packaging/release-notes-install.md >>"$notes"
+          sed "s/@VERSION@/$VERSION/g" packaging/release-notes-install.md >>"$notes"
           id=$(gh api -X POST "repos/$GITHUB_REPOSITORY/releases" \
             -f tag_name="v$VERSION" -f target_commitish="$GITHUB_SHA" -f name="Paramaxis $VERSION" \
             -F draft=true -F body=@"$notes" --jq .id)
           # If an upload fails, take away this draft, by its id, and no other.
           trap 'gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id"' EXIT
-          for file in dist/* "$RUNNER_TEMP/SHA256SUMS.txt"; do
+          for file in dist/*; do
             gh api "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$id/assets?name=${file##*/}" \
               -H "Content-Type: application/octet-stream" --input "$file" --jq .name
           done
           trap - EXIT
 
-          files=$(($(find dist -mindepth 1 | wc -l) + 1))
+          files=$(find dist -mindepth 1 | wc -l)
           state=$(gh api "repos/$GITHUB_REPOSITORY/releases/$id" --jq '"\(.draft) \(.assets | length)"')
           if [ "$state" != "true $files" ]; then
             echo "::error::the release is not a draft with $files files (draft, files: $state): look at it before publishing"
             exit 1
           fi
-          echo "Draft of Paramaxis $VERSION made: check it, then publish it (docs/releasing.md)"
+          echo "Draft of Paramaxis $VERSION made with $files files: check it, then publish it (docs/releasing.md)"

@@ -1,7 +1,11 @@
 #!/bin/sh
-# Puts the release build into Paramaxis.app, and that into a disk image.
+# Puts the release build into Paramaxis.app, and that into a disk image, and
+# paramaxis-cli on its own into a zip:
 #   packaging/mac/build.sh [folder to put them in]
-# Build first: cargo build --release
+# Build first: cargo build --release -p paramaxis -p paramaxis-mcp
+# With ARCH=universal, for Apple silicon and Intel Macs in one, build both first:
+#   cargo build --release -p paramaxis -p paramaxis-mcp \
+#     --target aarch64-apple-darwin --target x86_64-apple-darwin
 #
 # It is signed for this Mac only. Others refuse it until it is signed with a
 # Developer ID and notarised by Apple: give the name of one in SIGN_AS, such as
@@ -32,7 +36,18 @@ mkdir -p "$new/Contents/MacOS" "$new/Contents/Resources"
 iconutil -c icns -o "$new/Contents/Resources/Paramaxis.icns" "$work/Paramaxis.iconset"
 sed "s/@VERSION@/$version/" packaging/mac/Info.plist >"$new/Contents/Info.plist"
 plutil -lint -s "$new/Contents/Info.plist"
-cp target/release/paramaxis target/release/paramaxis-cli "$new/Contents/MacOS/"
+if [ "${ARCH:-}" = universal ]; then
+	arch=universal
+	for program in paramaxis paramaxis-cli; do
+		lipo -create -output "$work/$program" \
+			target/aarch64-apple-darwin/release/$program target/x86_64-apple-darwin/release/$program
+		lipo -info "$work/$program"
+	done
+else
+	arch=$(uname -m)
+	cp target/release/paramaxis target/release/paramaxis-cli "$work/"
+fi
+cp "$work/paramaxis" "$work/paramaxis-cli" "$new/Contents/MacOS/"
 if [ -n "${SIGN_AS:-}" ]; then
 	set -- --options runtime --timestamp --sign "$SIGN_AS"
 else
@@ -47,7 +62,7 @@ mv "$new" "$app"
 mkdir "$work/disk"
 cp -R "$app" "$work/disk/"
 ln -s /Applications "$work/disk/Applications"
-dmg=$out/paramaxis-$version-macos-$(uname -m).dmg
+dmg=$out/paramaxis-$version-macos-$arch.dmg
 hdiutil create -quiet -ov -fs HFS+ -format UDZO -volname Paramaxis \
 	-srcfolder "$work/disk" "$dmg"
 if [ -n "${SIGN_AS:-}" ]; then
@@ -63,4 +78,13 @@ if [ -n "${NOTARY_PROFILE:-}" ]; then
 	xcrun stapler staple "$app"
 	spctl --assess --type open --context context:primary-signature --verbose "$dmg"
 fi
-echo "$app and $dmg"
+
+# paramaxis-cli on its own, for assistants and scripts, signed as the app is.
+cli=$work/paramaxis-cli-$version-macos-$arch
+mkdir "$cli"
+cp "$app/Contents/MacOS/paramaxis-cli" LICENSE-MIT LICENSE-APACHE README.md "$cli/"
+zip=$out/paramaxis-cli-$version-macos-$arch.zip
+rm -f "$zip"
+ditto -c -k --norsrc --noextattr --keepParent "$cli" "$zip"
+"$cli/paramaxis-cli" --version
+echo "$app, $dmg and $zip"

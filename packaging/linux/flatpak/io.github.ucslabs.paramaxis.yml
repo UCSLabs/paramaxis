@@ -1,0 +1,37 @@
+# The Flatpak of each release, paramaxis-VERSION-linux-ARCH.flatpak, made by
+# packaging/linux/flatpak.sh from that release's own .tar.gz: the same programs
+# as the other Linux files, built on Ubuntu 22.04, and nothing compiled here.
+# flatpak.sh unpacks the .tar.gz into stage/ beside a copy of this file. The
+# freedesktop runtime has the libraries the window loads, and the GPU driver
+# comes from its GL extension.
+id: io.github.ucslabs.paramaxis
+runtime: org.freedesktop.Platform
+runtime-version: '25.08'
+sdk: org.freedesktop.Sdk
+command: paramaxis
+finish-args:
+  # The window: Wayland, and X11 where there is no Wayland.
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  # The GPU, for the 3D view.
+  - --device=dri
+  # Open and Save go through the desktop's file chooser, which lets in the file
+  # chosen. Documents is open as well, for files given by name or opened again
+  # from the recent list.
+  - --filesystem=xdg-documents
+  # Not given: the network, and the rest of the home folder.
+modules:
+  - name: paramaxis
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 bin/paramaxis /app/bin/paramaxis
+      - install -Dm755 bin/paramaxis-cli /app/bin/paramaxis-cli
+      - install -Dm644 share/applications/io.github.ucslabs.paramaxis.desktop /app/share/applications/io.github.ucslabs.paramaxis.desktop
+      - install -Dm644 share/mime/packages/io.github.ucslabs.paramaxis.xml /app/share/mime/packages/io.github.ucslabs.paramaxis.xml
+      - install -Dm644 share/metainfo/io.github.ucslabs.paramaxis.metainfo.xml /app/share/metainfo/io.github.ucslabs.paramaxis.metainfo.xml
+      - install -Dm644 share/icons/hicolor/scalable/apps/io.github.ucslabs.paramaxis.svg /app/share/icons/hicolor/scalable/apps/io.github.ucslabs.paramaxis.svg
+      - mkdir -p /app/share/doc && cp -R share/doc/paramaxis /app/share/doc/
+    sources:
+      - type: dir
+        path: stage

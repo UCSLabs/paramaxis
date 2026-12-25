@@ -27,22 +27,24 @@ For a Mac app in a disk image, after `cargo build --release`:
 
     packaging/mac/build.sh
 
-It goes in `target/mac`, for the kind of processor that it was built on, and is signed for that
-Mac only until there is a developer account to sign it for others. The icon is `packaging/icon.svg`.
+It goes in `target/mac`, for the kind of processor that it was built on (or for both, with
+`ARCH=universal`), with `paramaxis-cli` on its own in a zip, and is signed for that Mac only
+until there is a developer account to sign it for others. The icon is `packaging/icon.svg`.
 
-For a Windows installer, on Windows with Rust and Inno Setup 6:
+For a Windows installer, on Windows with Rust and WiX 5:
 
-    powershell -ExecutionPolicy Bypass -File packaging\windows\build.ps1
+    pwsh packaging\windows\build.ps1 -Arch x64
 
-It goes in `target\windows`, installs for one user unless they choose everyone, and opens
+It goes in `target\windows` with a portable zip, installs for everyone on the computer, and opens
 `.paramaxis` files when they are double-clicked. Printing there sends a PDF through whatever
 reads PDFs, if it can print to a chosen printer; otherwise use Preview. For Linux, with Rust and
 the development files of xkbcommon and Wayland:
 
-    packaging/linux/build.sh
+    packaging/linux/build.sh --formats tar
 
 It packs the program in `target/linux` with `install.sh`, which puts it in `~/.local` with a menu
-entry and the `.paramaxis` file type. On FreeBSD, `packaging/freebsd/build.sh` does the same in
+entry and the `.paramaxis` file type; without `--formats` it makes the `.deb`, `.rpm` and AppImage
+too, and `packaging/linux/flatpak.sh` makes a Flatpak of it. On FreeBSD, `packaging/freebsd/build.sh` does the same as the `.tar.gz` in
 `target/freebsd`. `.github/workflows/build.yml` builds and tests the first three on GitHub, and keeps
 what each installs from; `.github/workflows/freebsd.yml` does FreeBSD every night, in a FreeBSD VM. The `Release` workflow, started by hand, makes the
 files of a version and a draft release; `docs/releasing.md` says how, and how to check it.

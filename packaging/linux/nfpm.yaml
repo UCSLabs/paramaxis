@@ -1,0 +1,69 @@
+# The .deb and .rpm, made by nfpm (https://nfpm.goreleaser.com) when build.sh
+# runs it. build.sh puts the tree of files it made in place of @ROOT@, and gives
+# VERSION and NFPM_ARCH.
+name: paramaxis
+arch: ${NFPM_ARCH}
+platform: linux
+version: ${VERSION}
+version_schema: semver
+release: 1
+section: graphics
+priority: optional
+maintainer: UCS Labs
+vendor: UCS Labs
+homepage: https://github.com/UCSLabs/paramaxis
+license: MIT OR Apache-2.0
+description: |-
+  Design buildings as models, and draw them.
+  Paramaxis models a building in 3D and draws its plans, elevations, sections,
+  schedules and sheets from the model. AI assistants can use it too, through
+  its MCP server and its command line, paramaxis-cli.
+
+# The programs link only glibc and libgcc_s. The window (X11 or Wayland, and
+# xkbcommon) and the GPU (Vulkan, or EGL and GL) are loaded as it starts, so
+# they are named here rather than found by the package tools.
+overrides:
+  deb:
+    depends:
+      - libc6 (>= 2.35)
+      - libgcc-s1
+      - libxkbcommon0
+      - libxkbcommon-x11-0
+      - libvulkan1 | libegl1
+    recommends:
+      - libwayland-client0
+      - libx11-6
+      - libx11-xcb1
+      - libxcursor1
+      - libxi6
+      - libxrandr2
+      - mesa-vulkan-drivers
+      - xdg-desktop-portal
+  rpm:
+    depends:
+      - libxkbcommon.so.0()(64bit)
+      - libxkbcommon-x11.so.0()(64bit)
+      - (libvulkan.so.1()(64bit) or libEGL.so.1()(64bit))
+    recommends:
+      - libwayland-client.so.0()(64bit)
+      - libX11.so.6()(64bit)
+      - libXcursor.so.1()(64bit)
+      - libXi.so.6()(64bit)
+      - libXrandr.so.2()(64bit)
+      - mesa-vulkan-drivers
+      - xdg-desktop-portal
+
+contents:
+  - src: "@ROOT@/usr/bin/paramaxis"
+    dst: /usr/bin/paramaxis
+    file_info: { mode: 0755 }
+  - src: "@ROOT@/usr/bin/paramaxis-cli"
+    dst: /usr/bin/paramaxis-cli
+    file_info: { mode: 0755 }
+  - src: "@ROOT@/usr/share/"
+    dst: /usr/share/
+    type: tree
+
+scripts:
+  postinstall: packaging/linux/postinst.sh
+  postremove: packaging/linux/postinst.sh
