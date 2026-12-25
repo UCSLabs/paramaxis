@@ -6,6 +6,21 @@ notes for the version that is running.
 A new version needs its number in `Cargo.toml`, under `[workspace.package]`, and a section here
 headed with the same number. The app shows the section that matches it.
 
+## 0.1.2 (25 December 2026)
+
+The same Paramaxis as 0.1.1, packaged for more computers and in more ways. Projects are still
+file format 202.
+
+- **On Windows.** An `.msi` installer for x64, x86 and ARM64, signed by UCS Care Group Limited,
+  and a portable zip of each. Uninstall 0.1.1 first, as it used another kind of installer.
+- **On a Mac.** One disk image for Apple silicon and Intel, and `paramaxis-cli` in a zip of its
+  own.
+- **On Linux.** x86_64 and aarch64, each as a `.deb`, an `.rpm`, an AppImage that can update
+  itself, a Flatpak and a `.tar.gz`. The app is now known to the desktop as
+  `io.github.ucslabs.paramaxis`.
+- **Checking a download.** Every file is in `SHA256SUMS.txt`, with a record of how GitHub built
+  it.
+
 ## 0.1.1 (24 December 2026)
 
 Paramaxis for Windows, Linux and FreeBSD as well as the Mac. It does the same as 0.1.0, and

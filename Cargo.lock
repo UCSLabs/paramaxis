@@ -2671,7 +2671,7 @@ dependencies = [
 
 [[package]]
 name = "paramaxis"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "base64",
  "getrandom",
@@ -2698,7 +2698,7 @@ dependencies = [
 
 [[package]]
 name = "paramaxis-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "base64",
  "i_overlay",
@@ -2709,7 +2709,7 @@ dependencies = [
 
 [[package]]
 name = "paramaxis-exchange"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "acadrust",
  "e57",
@@ -2719,7 +2719,7 @@ dependencies = [
 
 [[package]]
 name = "paramaxis-mcp"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "base64",
  "getrandom",
@@ -2732,7 +2732,7 @@ dependencies = [
 
 [[package]]
 name = "paramaxis-tools"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "glam 0.30.10",
  "paramaxis-core",
@@ -2740,7 +2740,7 @@ dependencies = [
 
 [[package]]
 name = "paramaxis-view"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "bytemuck",
  "earcut",
