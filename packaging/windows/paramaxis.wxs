@@ -86,9 +86,11 @@
       <Component Id="ParamaxisCli" Guid="0AF3B67C-DD3A-4817-96A7-4AE98441BAA0">
         <File Id="ParamaxisCliExe" Source="$(var.BinDir)\paramaxis-cli.exe" KeyPath="yes" />
       </Component>
-      <Component Id="ParamaxisLicences">
+      <Component Id="ParamaxisLicenceMit">
         <File Id="LicenceMit" Source="$(var.BinDir)\LICENSE-MIT" KeyPath="yes" />
-        <File Id="LicenceApache" Source="$(var.BinDir)\LICENSE-APACHE" />
+      </Component>
+      <Component Id="ParamaxisLicenceApache">
+        <File Id="LicenceApache" Source="$(var.BinDir)\LICENSE-APACHE" KeyPath="yes" />
       </Component>
     </ComponentGroup>
   </Fragment>
