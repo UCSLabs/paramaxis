@@ -6,7 +6,7 @@ notes for the version that is running.
 A new version needs its number in `Cargo.toml`, under `[workspace.package]`, and a section here
 headed with the same number. The app shows the section that matches it.
 
-## 0.1.2 (25 December 2026)
+## 0.1.2 (26 December 2026)
 
 The same Paramaxis as 0.1.1, packaged for more computers and in more ways. Projects are still
 file format 202.
