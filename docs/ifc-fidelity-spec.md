@@ -38,7 +38,7 @@ recognised there as the same, in the same place and with its data.
 | R7 | Received property sets and classifications, of elements and types, are shown read-only in Properties, labelled as received, and written back unchanged. |
 | R8 | Received quantities are written back for elements that were not edited, and dropped for those that were. |
 | R9 | An imported model is written at its original coordinates. |
-| R10 | A block keeps the exact shape it came with, in views and on export. |
+| R10 | A block keeps the shape it came with. Export writes back its description as received, so curves stay exact; views may draw curves as short straight lines. |
 | R11 | Anything with a shape that the importer now skips, such as reinforcing bars, comes in as a block. |
 | R12 | What still cannot be kept, such as annotation, is listed on import and again before exporting that project. |
 | R13 | Exporting a project that came from IFC2x3 warns that it goes back as IFC4. |
