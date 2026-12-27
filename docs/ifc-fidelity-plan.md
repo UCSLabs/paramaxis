@@ -1,0 +1,73 @@
+# IFC fidelity: implementation plan
+
+Status: awaiting Martin Ball's approval. Requirement numbers are from `docs/ifc-fidelity-spec.md`.
+
+Each step is one pull request, usable by itself, with its tests, a line in `docs/roadmap.md` and
+its known gaps brought up to date. Steps 1 and 2 stand alone. Step 4 needs 3, and steps 5 to 7
+need 4.
+
+## 1. Import never fails on one element (R1)
+
+- The whole import is one transaction, and `Document` refuses it at the end if any element is
+  invalid (`document.rs`, "no valid size, or no longer fit in their wall"). The message does not say
+  what kind they are, so first find out what is refused in the Revit samples, and why. If the cause
+  is ours, such as a wall read too short, fix that.
+- Then have each element checked as it is made, and make a block of any that would be refused.
+- **Check:** a small test file for each cause found opens, with a note. The
+  Revit architecture and services samples open.
+
+## 2. Validation in CI (R2, R3)
+
+- A test writes sample files to a folder: the starter house, and a new sample with the rest of R3.
+- A Linux job installs the pinned IfcOpenShell and runs a short Python script of our own over them.
+  IfcOpenShell is used only there and is not shipped.
+- Fix what the wider sample shows, in this pull request.
+- **Check:** the job passes, and fails when an entity is broken on purpose. Then Martin makes it a
+  required check for `main`.
+
+## 3. Identity and data (R4 to R9, R13)
+
+- `paramaxis-core`: keep, for each element and type, its GlobalId, received property sets,
+  quantities and classifications, and whether it was edited. Keep those of the project, site,
+  building and storeys, the original origin and the IFC version. Share sets that are the same, as
+  Revit repeats them by the thousand. This is a new file format version; older projects open as now.
+- Copy, paste, array, mirror and split follow R5, all through one place in the core.
+- `ifc_read.rs` and `ifc_write.rs`: read all of it, and write it back. Elements made in Paramaxis
+  keep the GlobalIds that they are given now.
+- Properties: a read-only section for each received set.
+- **Check:** a round trip with no edits keeps every GlobalId, property and position. With one wall
+  split and one element copied, only the new ones have new GlobalIds.
+
+## 4. Exact shapes for blocks (R10 to R12)
+
+- `paramaxis-core`: a solid held as a mesh, shared by every block with the same shape. Plans,
+  sections, 3D and clash checks use it.
+- Import uses it wherever a shape is now simplified or skipped. Export writes it as it is.
+- The list of what was lost is kept with the project and shown before export.
+- **Check:** the volume and extent of each block match the file's, before and after a round trip.
+  The Revit structure sample keeps its 3,680 bars. Measure R17 here, as this step costs the most.
+
+## 5. Beams and structural columns (R14)
+
+- Write the matching rule once, for steps 5 to 7.
+- Recognise sections from their outlines, as Revit writes steel as plain outlines and not as named
+  sections: rectangle, round, I, channel, angle and tube.
+- **Check:** each section there and back, a rounded I section, and one just outside each limit that
+  stays a block. Try Martin's Revit model before merging.
+
+## 6. Pipes, ducts, cable trays and conduits (R15)
+
+- Read segments of IFC4, and IFC2x3's flow segments with their types, into runs and systems.
+- Leave out our fitting where an imported one touches the end of a run.
+- **Check:** two pipes with an imported elbow show one elbow, and one goes back.
+
+## 7. Stairs (R16)
+
+- Read flights and landings, from their own shapes and the riser and tread numbers in the file.
+- **Check:** a straight stair and one with a landing become native; spiral and winder stairs stay
+  blocks.
+
+## Undoing it
+
+Steps 1, 2 and 5 to 7 can be reverted by themselves. Steps 3 and 4 change the file format: once
+released, projects saved with them do not open in older versions, so fix forwards.

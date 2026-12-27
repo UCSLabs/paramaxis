@@ -732,7 +732,7 @@ engineer to look at the results of the structural and energy checks.
   windows, openings and rooms. Everything else, stairs included, becomes a family
   of upright blocks, and shapes that are not upright become the block that holds
   them. Property sets and identifiers are not kept, curtain walls get the standard
-  grid, and there are no class mappings or templates. IFC files cannot be linked.
+  grid, and there are no class mappings or templates. `docs/ifc-fidelity-spec.md` says what is planned.
 - IFC export has only been checked by this program's own reader and against the
   number of values each entity should have. It needs opening in other programs,
   and a run through an IFC validator.

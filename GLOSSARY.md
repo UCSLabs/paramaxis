@@ -1,6 +1,30 @@
 # Paramaxis
 
-The words used for making and publishing a version of Paramaxis.
+The words used for exchanging models with other programs, and for making and publishing a version of
+Paramaxis.
+
+## Exchange
+
+**Round trip**:
+Opening another program's IFC file, editing it here and sending it back, with what was not edited
+still recognised there as the same.
+_Avoid_: Sync, import and export
+
+**Native element**:
+An element that Paramaxis has a tool for, such as a wall or a beam, and edits by its own measurements.
+_Avoid_: Real element, editable element
+
+**Block**:
+An imported element that is only a shape in a category, because no native element matches it.
+_Avoid_: Generic, proxy, dumb solid
+
+**GlobalId**:
+The identifier that an element has in IFC files, the same in every program that handles it.
+_Avoid_: GUID, IFC id, element number
+
+**Received property set**:
+A named group of properties that came with an imported element, kept as it was sent and not edited here.
+_Avoid_: Project parameters, custom properties, metadata
 
 ## Releases
 
