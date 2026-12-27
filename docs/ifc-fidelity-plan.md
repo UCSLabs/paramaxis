@@ -46,8 +46,8 @@ need 4. Steps 6 and 7 also need the matching rule from step 5.
   sections, 3D and clash checks use it.
 - Import uses it wherever a shape is now simplified or skipped.
 - A mesh is not exact for curves, as circles are read as 32 points. So the description of the shape is
-  kept as received too, shared in the same way, and export writes that back. The mesh is for views,
-  sections and clash checks. (Decided by Martin Ball, 27 December 2026.)
+  kept as received too, shared in the same way, and export writes that back, unless the shape or
+  size was edited. The mesh is for views, sections and clash checks. (Decided by Martin Ball, 27 December 2026.)
 - Linked files use it too. `Linked` (`link.rs`) holds only upright prisms, and reading a link drops the
   import notes, so change both.
 - The list of what was lost is kept with the project and shown before export.
