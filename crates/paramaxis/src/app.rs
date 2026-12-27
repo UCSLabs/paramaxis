@@ -14317,13 +14317,44 @@ mod tests {
         click(&mut ui, spot("0", 0.0, "0", 0.0));
         ui.choose("Outline");
         assert_eq!(ui.0.doc.solids(family).unwrap().len(), 3, "given up");
-        let kinds = [family::PartKind::Blend, family::PartKind::Turned];
+        let kinds = [
+            family::PartKind::Blend,
+            family::PartKind::Turned,
+            family::PartKind::Sweep,
+            family::PartKind::Revolve,
+        ];
         for (i, kind) in kinds.into_iter().enumerate() {
             // Their buttons are further down than there is room for here.
             send(&mut ui, M::AddPart(kind));
             let solids = ui.0.doc.solids(family).unwrap();
             assert_eq!(solids.len(), 4 + i, "{}", ui.0.status());
         }
+        // The revolve goes half way round, and the sweep's profile is turned over.
+        send(&mut ui, M::Typed(family::Slot::Angle(6, 1), "180".into()));
+        send(&mut ui, M::Submitted);
+        send(&mut ui, M::Flip(5, true));
+        let solids = ui.0.doc.solids(family).unwrap();
+        use paramaxis_core::SolidShape::{Revolve, Sweep};
+        assert!(matches!(solids[6].shape, Revolve { end, .. } if end == 180.0));
+        assert!(matches!(solids[5].shape, Sweep { flip: true, .. }));
+        // As they start, and as changed, they can be built.
+        let kinds = ui.0.doc.types_of(family);
+        assert!(!kinds.is_empty());
+        for kind in kinds {
+            let built = ui.0.doc.prisms(kind, None, 0.0);
+            assert!(
+                built.is_ok_and(|p| !p.is_empty()),
+                "{:?}",
+                ui.0.doc.prisms(kind, None, 0.0)
+            );
+        }
+        send(&mut ui, M::Typed(family::Slot::Angle(6, 0), "east".into()));
+        send(&mut ui, M::Submitted);
+        assert!(
+            ui.0.status().contains("an angle in degrees"),
+            "{}",
+            ui.0.status()
+        );
     }
 
     #[test]

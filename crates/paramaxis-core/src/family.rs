@@ -62,6 +62,10 @@ fn yes() -> bool {
     true
 }
 
+fn is_zero(v: &f64) -> bool {
+    *v == 0.0
+}
+
 /// All shapes stand upright. In doors and windows, x runs along the wall from
 /// the middle of the opening, y towards the exterior from the middle of the
 /// wall, and z up from the sill.
@@ -104,6 +108,31 @@ pub enum SolidShape {
         width: String,
         from: String,
         to: String,
+    },
+    /// A closed profile carried along a path in plan, as a moulding or a rail
+    /// is. The profile's corners are across, to the left of the way the path
+    /// goes, and up. It is closed if the path ends where it starts.
+    Sweep {
+        path: Vec<[String; 2]>,
+        profile: Vec<[String; 2]>,
+        /// How far the profile is moved across and up.
+        offset: [String; 2],
+        /// How far the profile is turned, anticlockwise, in degrees.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        angle: f64,
+        /// Whether the profile is turned over, left for right.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        flip: bool,
+    },
+    /// A closed profile turned about an upright axis, from one angle to
+    /// another. The profile's corners are a radius and a height, and one that
+    /// keeps off the axis leaves a hollow.
+    Revolve {
+        centre: [String; 2],
+        profile: Vec<[String; 2]>,
+        /// Degrees anticlockwise from east, where it starts and ends.
+        start: f64,
+        end: f64,
     },
     /// Not solid: lines that only plans show, from each point to the next.
     Line {
@@ -372,6 +401,20 @@ impl SolidShape {
                 from,
                 to,
             } => path.iter().flatten().chain([width, from, to]).collect(),
+            Self::Sweep {
+                path,
+                profile,
+                offset,
+                ..
+            } => path
+                .iter()
+                .chain(profile)
+                .chain([offset])
+                .flatten()
+                .collect(),
+            Self::Revolve {
+                centre, profile, ..
+            } => centre.iter().chain(profile.iter().flatten()).collect(),
             Self::Line { path } => path.iter().flatten().collect(),
             Self::Arc { centre, from, to } => centre.iter().chain(from).chain(to).collect(),
             Self::Words { at, height, .. } => at.iter().chain([height]).collect(),
@@ -409,6 +452,23 @@ impl SolidShape {
                 from,
                 to,
             } => path.iter_mut().flatten().chain([width, from, to]).collect(),
+            Self::Sweep {
+                path,
+                profile,
+                offset,
+                ..
+            } => path
+                .iter_mut()
+                .chain(profile)
+                .chain([offset])
+                .flatten()
+                .collect(),
+            Self::Revolve {
+                centre, profile, ..
+            } => centre
+                .iter_mut()
+                .chain(profile.iter_mut().flatten())
+                .collect(),
             Self::Line { path } => path.iter_mut().flatten().collect(),
             Self::Arc { centre, from, to } => centre.iter_mut().chain(from).chain(to).collect(),
             Self::Words { at, height, .. } => at.iter_mut().chain([height]).collect(),
@@ -420,10 +480,15 @@ impl SolidShape {
         let pairs = |count: usize| (0..count).map(|i| (2 * i, 2 * i + 1)).collect();
         match self {
             Self::Box { .. } => vec![(0, 1), (3, 1), (3, 4), (0, 4)],
-            Self::Cylinder { .. } | Self::Turned { .. } | Self::Words { .. } => vec![(0, 1)],
+            Self::Cylinder { .. }
+            | Self::Turned { .. }
+            | Self::Revolve { .. }
+            | Self::Words { .. } => vec![(0, 1)],
             Self::Extrusion { corners, .. } => pairs(corners.len()),
             Self::Blend { corners, top, .. } => pairs(corners.len() + top.len()),
-            Self::Strip { path, .. } | Self::Line { path } => pairs(path.len()),
+            Self::Strip { path, .. } | Self::Sweep { path, .. } | Self::Line { path } => {
+                pairs(path.len())
+            }
             Self::Arc { .. } => pairs(3),
         }
     }
@@ -465,6 +530,75 @@ impl SolidShape {
                     .map(|w| (ring(w[0]), Some(ring(w[1])), w[0].y, w[1].y))
                     .collect()
             }
+            Self::Sweep {
+                path,
+                profile,
+                angle,
+                flip,
+                ..
+            } => {
+                let path = pairs(0, path.len());
+                let (dx, dy) = (v[v.len() - 2], v[v.len() - 1]);
+                let (sin, cos) = angle.to_radians().sin_cos();
+                let corner = |p: Point2| {
+                    let (x, y) = (p.x * cos - p.y * sin, p.x * sin + p.y * cos);
+                    let x = if *flip { -x } else { x };
+                    Point2::new(x + dx, y + dy)
+                };
+                let shape: Loop = pairs(path.len() * 2, profile.len())
+                    .into_iter()
+                    .map(corner)
+                    .collect();
+                let mut built = vec![];
+                for Slice {
+                    low,
+                    high,
+                    near,
+                    far,
+                } in bands(&shape)
+                {
+                    let below = band(&path, near.0, far.0);
+                    let above = band(&path, near.1, far.1);
+                    for (bottom, top) in below.into_iter().zip(above) {
+                        built.push((bottom, Some(top), low, high));
+                    }
+                }
+                built
+            }
+            Self::Revolve {
+                profile,
+                start,
+                end,
+                ..
+            } => {
+                let centre = Point2::new(v[0], v[1]);
+                let shape = pairs(2, profile.len());
+                let mut span = end - start;
+                if span <= 0.0 {
+                    span += 360.0;
+                }
+                let span = span.min(360.0);
+                // Pieces of half a turn at most, so that each is one outline.
+                let pieces = (span / 180.0).ceil().max(1.0) as usize;
+                let mut built = vec![];
+                for Slice {
+                    low,
+                    high,
+                    near: inner,
+                    far: outer,
+                } in bands(&shape)
+                {
+                    for k in 0..pieces {
+                        let from = start + span * k as f64 / pieces as f64;
+                        let to = start + span * (k + 1) as f64 / pieces as f64;
+                        let solid = inner.0.max(0.0) < 0.5 && inner.1.max(0.0) < 0.5;
+                        let bottom = sector(centre, inner.0, outer.0, from, to, solid);
+                        let top = sector(centre, inner.1, outer.1, from, to, solid);
+                        built.push((bottom, Some(top), low, high));
+                    }
+                }
+                built
+            }
             Self::Strip { path, .. } => {
                 let path = pairs(0, path.len());
                 let half = v[v.len() - 3] / 2.0;
@@ -491,6 +625,18 @@ impl SolidShape {
             }
             Self::Strip { path, .. } if path.len() < 2 => {
                 invalid("a strip needs a path of two points or more")
+            }
+            Self::Sweep { path, .. } if path.len() < 2 => {
+                invalid("a sweep needs a path of two points or more")
+            }
+            Self::Sweep { profile, .. } | Self::Revolve { profile, .. } if profile.len() < 3 => {
+                invalid("a profile needs three corners or more")
+            }
+            Self::Revolve { start, end, .. } if !start.is_finite() || !end.is_finite() => {
+                invalid("the angles of a revolve have to be numbers")
+            }
+            Self::Sweep { angle, .. } if !angle.is_finite() => {
+                invalid("the angle of a profile has to be a number")
             }
             _ => Ok(()),
         }
@@ -530,6 +676,12 @@ impl SolidShape {
 
 /// Each length of a strip along a path, cut to meet the next.
 fn strip(path: &[Point2], half: f64) -> Vec<Loop> {
+    band(path, -half, half)
+}
+
+/// Each length of a band along a path, from one distance to the left of it to
+/// another, cut to meet the next. Distances to the right are less than 0.
+fn band(path: &[Point2], right: f64, left: f64) -> Vec<Loop> {
     let mut path = path.to_vec();
     path.dedup_by(|a, b| (a.x - b.x).hypot(a.y - b.y) < 0.01);
     let count = path.len();
@@ -549,7 +701,7 @@ fn strip(path: &[Point2], half: f64) -> Vec<Loop> {
         let (x, y) = (-a.1 - b.1, a.0 + b.0);
         let size = (x * x + y * y) / 2.0;
         // Doubling back on itself would make a spike without end.
-        let k = half / size.max(0.1);
+        let k = 1.0 / size.max(0.1);
         (x * k, y * k)
     };
     let lengths = (0..count - 1).map(|i| {
@@ -566,13 +718,84 @@ fn strip(path: &[Point2], half: f64) -> Vec<Loop> {
         let (a, b) = (path[i], path[i + 1]);
         let (p, q) = (reach(previous, Some(way(i))), reach(Some(way(i)), next));
         vec![
-            Point2::new(a.x - p.0, a.y - p.1),
-            Point2::new(b.x - q.0, b.y - q.1),
-            Point2::new(b.x + q.0, b.y + q.1),
-            Point2::new(a.x + p.0, a.y + p.1),
+            Point2::new(a.x + p.0 * right, a.y + p.1 * right),
+            Point2::new(b.x + q.0 * right, b.y + q.1 * right),
+            Point2::new(b.x + q.0 * left, b.y + q.1 * left),
+            Point2::new(a.x + p.0 * left, a.y + p.1 * left),
         ]
     });
     lengths.collect()
+}
+
+/// One piece of a slice of a profile, between the heights of two corners.
+struct Slice {
+    low: f64,
+    high: f64,
+    /// How far across its near and far sides are, at the bottom and the top.
+    near: (f64, f64),
+    far: (f64, f64),
+}
+
+/// A closed profile in slices between the heights of its corners, each in as
+/// many pieces as it is there.
+fn bands(profile: &[Point2]) -> Vec<Slice> {
+    let count = profile.len();
+    if count < 3 {
+        return vec![];
+    }
+    let mut heights: Vec<f64> = profile.iter().map(|p| p.y).collect();
+    heights.sort_by(f64::total_cmp);
+    heights.dedup_by(|a, b| (*a - *b).abs() < 0.01);
+    let edges = (0..count).map(|i| (profile[i], profile[(i + 1) % count]));
+    let edges: Vec<(Point2, Point2)> = edges.collect();
+    let across = |(a, b): (Point2, Point2), y: f64| {
+        let t = (y - a.y) / (b.y - a.y);
+        a.x + (b.x - a.x) * t
+    };
+    let mut slices = vec![];
+    for w in heights.windows(2) {
+        let (low, high) = (w[0], w[1]);
+        let middle = (low + high) / 2.0;
+        // The sides that cross the middle of the slice cross all of it.
+        let mut sides: Vec<(f64, (f64, f64))> = edges
+            .iter()
+            .filter(|(a, b)| (a.y - middle) * (b.y - middle) < 0.0)
+            .map(|&e| (across(e, middle), (across(e, low), across(e, high))))
+            .collect();
+        sides.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for [near, far] in sides.as_chunks::<2>().0 {
+            slices.push(Slice {
+                low,
+                high,
+                near: near.1,
+                far: far.1,
+            });
+        }
+    }
+    slices
+}
+
+/// An outline in plan between two radii about a centre, from one angle to
+/// another in degrees, anticlockwise. If it is solid, it comes to the centre.
+fn sector(centre: Point2, inner: f64, outer: f64, from: f64, to: f64, solid: bool) -> Loop {
+    let steps = ((to - from).abs() / 360.0 * f64::from(SIDES))
+        .ceil()
+        .max(1.0) as usize;
+    let at = |radius: f64, i: usize| {
+        let turn = (from + (to - from) * i as f64 / steps as f64).to_radians();
+        Point2::new(
+            centre.x + radius * turn.cos(),
+            centre.y + radius * turn.sin(),
+        )
+    };
+    // A point would have no area to draw.
+    let outer = outer.max(inner + 0.5).max(0.5);
+    let mut outline: Loop = (0..=steps).map(|i| at(outer, i)).collect();
+    match solid {
+        true => outline.push(centre),
+        false => outline.extend((0..=steps).rev().map(|i| at(inner.max(0.25), i))),
+    }
+    outline
 }
 
 /// Takes one upright solid out of another.
@@ -866,9 +1089,15 @@ impl Document {
                     3.. => signed_area(l).abs(),
                     _ => 0.0,
                 });
-                // Turned parts are in slices, which can be thin, and come to a point.
-                let turned = matches!(solid.shape, SolidShape::Turned { .. });
-                let least = if turned { 0.01 } else { MIN_SIZE };
+                // Turned parts, sweeps and revolves are in slices, which can be
+                // thin, and come to a point.
+                let sliced = matches!(
+                    solid.shape,
+                    SolidShape::Turned { .. }
+                        | SolidShape::Sweep { .. }
+                        | SolidShape::Revolve { .. }
+                );
+                let least = if sliced { 0.01 } else { MIN_SIZE };
                 areas.any(|a| a >= MIN_SIZE * MIN_SIZE) && high - low >= least
             };
             if built.is_empty() || !built.iter().all(solid_enough) {
@@ -887,7 +1116,9 @@ impl Document {
             let coat = made.and_then(|id| self.material(id).ok()).map(|m| m.coat);
             let round = matches!(
                 solid.shape,
-                SolidShape::Cylinder { .. } | SolidShape::Turned { .. }
+                SolidShape::Cylinder { .. }
+                    | SolidShape::Turned { .. }
+                    | SolidShape::Revolve { .. }
             );
             let built = built.into_iter().map(|(outline, top, low, high)| Prism {
                 inside: None,
@@ -1214,8 +1445,9 @@ const FORMAT: &str = "paramaxis-family";
 /// 2 has blends, turned parts, strips and voids, 3 reference
 /// planes, 4 parts that only show at some levels of detail, 5
 /// parts that some sides or plans do not show, 6 materials and frames, 7
-/// lines for plans, 8 writing, and 9 parts drawn as subcategories.
-const VERSION: u32 = 9;
+/// lines for plans, 8 writing, 9 parts drawn as subcategories, and 10
+/// sweeps and revolves.
+const VERSION: u32 = 10;
 
 #[derive(Serialize, Deserialize)]
 struct FamilyFile {

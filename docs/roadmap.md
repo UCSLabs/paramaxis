@@ -409,6 +409,7 @@ sets, select by ID, review warnings and view range.
 347. Assistants make floors and shafts that follow walls
 348. Assistants see plans, elevations, sections and sheets
 349. Assistants tag and measure on elevations and sections
+350. Sweeps of any profile along a path, and revolves that are hollow or go part way round (16.5)
 
 Cloud features are excluded, as in the spec (21).
 
@@ -599,9 +600,10 @@ engineer to look at the results of the structural and energy checks.
   was. Only model lines use them: everything else goes on a level, except that extruded roofs can start
   at a plane or grid that faces the view.
 - Parts of a family are drawn and dragged from above only: heights, blends and turned parts are
-  typed. Turned parts have an upright axis, go all the way round and have no hollows. Strips are
-  flat, with a rectangular section. Voids take out of the parts before them in the list, have to
-  be upright, and leave blends and turned parts whole. Reference planes
+  typed. Sweeps follow a path in plan, not one that climbs, and their profiles are typed, not
+  sketched or loaded from a profile family. Revolves turn about an upright axis only. There are
+  no swept blends. Voids take out of the parts before them in the list, have to be upright, and
+  leave blends, turned parts, sweeps and revolves whole. Reference planes
   are square to the family, and where each one is is a formula rather than a labelled dimension.
   There are no angled ones or reference lines, those at a height are moved by typing, and nothing
   in a project snaps or is dimensioned to them. Families in the library are not built on them yet. There are no families inside

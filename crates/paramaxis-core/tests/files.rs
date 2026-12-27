@@ -288,12 +288,36 @@ fn everything() -> (Project, ElementId) {
                 ),
                 shaped(
                     SolidShape::Strip {
-                        path,
+                        path: path.clone(),
                         width: "9".into(),
                         from,
                         to,
                     },
                     true,
+                ),
+                shaped(
+                    SolidShape::Sweep {
+                        path,
+                        profile: vec![place("-5", "0"), place("5", "0"), place("0", "8")],
+                        offset: place("0", "40"),
+                        angle: 15.0,
+                        flip: true,
+                    },
+                    false,
+                ),
+                shaped(
+                    SolidShape::Revolve {
+                        centre: place("0", "0"),
+                        profile: vec![
+                            place("10", "300"),
+                            place("40", "300"),
+                            place("40", "320"),
+                            place("10", "320"),
+                        ],
+                        start: 30.0,
+                        end: 300.0,
+                    },
+                    false,
                 ),
             ];
             let of = NewParameter::new("Seat Of", DataType::Material, ParameterScope::Type);
@@ -3083,12 +3107,19 @@ fn files_saved_by_format_201_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_202_still_open() {
+    let doc = Document::from_file(include_str!("data/format-202.paramaxis")).unwrap();
+    assert!(doc.levels().len() >= 2);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_202_still_open() {
-    assert_eq!(FORMAT_VERSION, 202);
-    let text = include_str!("data/format-202.paramaxis");
+fn files_saved_by_format_203_still_open() {
+    assert_eq!(FORMAT_VERSION, 203);
+    let text = include_str!("data/format-203.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }

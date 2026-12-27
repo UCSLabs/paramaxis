@@ -387,6 +387,154 @@ fn strips_turn_corners_without_gaps() {
     near(total, 20.0 * (1600.0 + 500.0));
 }
 
+fn sweep(path: &[[&str; 2]], profile: &[[&str; 2]]) -> SolidShape {
+    SolidShape::Sweep {
+        path: list(path),
+        profile: list(profile),
+        offset: ["0".into(), "0".into()],
+        angle: 0.0,
+        flip: false,
+    }
+}
+
+/// Least and most of x, y and height over all of them.
+fn bounds(prisms: &[Prism]) -> [f64; 6] {
+    let mut b = [
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+    ];
+    for p in prisms {
+        for c in p.outline.iter().chain(p.top_outline()) {
+            b = [
+                b[0].min(c.x),
+                b[1].max(c.x),
+                b[2].min(c.y),
+                b[3].max(c.y),
+                b[4],
+                b[5],
+            ];
+        }
+        b[4] = b[4].min(p.low);
+        b[5] = b[5].max(p.high);
+    }
+    b.map(|v| (v * 1000.0).round() / 1000.0)
+}
+
+#[test]
+fn sweeps_carry_their_profile_along_the_path() {
+    let mut d = desk();
+    let around = [
+        ["0", "0"],
+        ["Width", "0"],
+        ["Width", "500"],
+        ["0", "500"],
+        ["0", "0"],
+    ];
+    // A ridge 20 wide and 10 high, its middle on the path.
+    let ridge = [["-10", "0"], ["10", "0"], ["0", "10"]];
+    let prisms = d.build(vec![part(sweep(&around, &ridge))]).unwrap();
+    assert_eq!(prisms.len(), 4);
+    let total: f64 = prisms.iter().map(volume).sum();
+    // Its area by the length of the path, which goes round 1600 by 500.
+    near(total, 100.0 * 4200.0);
+
+    // A channel, open at the top: its sides are pieces of their own.
+    let channel = [
+        ["-20", "0"],
+        ["20", "0"],
+        ["20", "40"],
+        ["10", "40"],
+        ["10", "10"],
+        ["-10", "10"],
+        ["-10", "40"],
+        ["-20", "40"],
+    ];
+    let straight = [["0", "0"], ["1000", "0"]];
+    let prisms = d.build(vec![part(sweep(&straight, &channel))]).unwrap();
+    assert_eq!(prisms.len(), 3);
+    near(prisms.iter().map(volume).sum(), (1600.0 - 600.0) * 1000.0);
+}
+
+#[test]
+fn profiles_of_sweeps_move_turn_and_flip() {
+    let mut d = desk();
+    let straight = [["0", "0"], ["1000", "0"]];
+    let wedge = [["0", "0"], ["30", "0"], ["0", "30"]];
+    let built = |d: &mut Desk, offset: [&str; 2], angle: f64, flip: bool| {
+        let mut shape = sweep(&straight, &wedge);
+        if let SolidShape::Sweep {
+            offset: o,
+            angle: a,
+            flip: f,
+            ..
+        } = &mut shape
+        {
+            *o = offset.map(String::from);
+            *a = angle;
+            *f = flip;
+        }
+        bounds(&d.build(vec![part(shape)]).unwrap())
+    };
+    // Across is to the left of the way the path goes, here north.
+    assert_eq!(
+        built(&mut d, ["0", "0"], 0.0, false),
+        [0.0, 1000.0, 0.0, 30.0, 0.0, 30.0]
+    );
+    assert_eq!(
+        built(&mut d, ["0", "0"], 0.0, true),
+        [0.0, 1000.0, -30.0, 0.0, 0.0, 30.0]
+    );
+    assert_eq!(
+        built(&mut d, ["100", "50"], 0.0, false),
+        [0.0, 1000.0, 100.0, 130.0, 50.0, 80.0]
+    );
+    // Turned a quarter anticlockwise, across becomes up.
+    assert_eq!(
+        built(&mut d, ["0", "0"], 90.0, false),
+        [0.0, 1000.0, -30.0, 0.0, 0.0, 30.0]
+    );
+}
+
+#[test]
+fn revolves_can_be_hollow_and_go_part_way_round() {
+    let mut d = desk();
+    let revolve = |profile: &[[&str; 2]], start: f64, end: f64| {
+        part(SolidShape::Revolve {
+            centre: ["0".into(), "0".into()],
+            profile: list(profile),
+            start,
+            end,
+        })
+    };
+    // A ring 50 thick about a hole of radius 100.
+    let ring = [["100", "0"], ["150", "0"], ["150", "200"], ["100", "200"]];
+    let prisms = d.build(vec![revolve(&ring, 0.0, 360.0)]).unwrap();
+    assert_eq!(prisms.len(), 2);
+    assert!(prisms.iter().all(|p| p.is_round));
+    let round = 12.0 * (std::f64::consts::TAU / 24.0).sin();
+    near(
+        prisms.iter().map(volume).sum(),
+        round * (150.0f64.powi(2) - 100.0f64.powi(2)) * 200.0,
+    );
+
+    // A quarter of a drum, in the north-east only.
+    let drum = [["0", "0"], ["100", "0"], ["100", "50"], ["0", "50"]];
+    let prisms = d.build(vec![revolve(&drum, 0.0, 90.0)]).unwrap();
+    assert_eq!(prisms.len(), 1);
+    near(volume(&prisms[0]), round / 4.0 * 10_000.0 * 50.0);
+    assert_eq!(bounds(&prisms), [0.0, 100.0, 0.0, 100.0, 0.0, 50.0]);
+
+    let why = d
+        .build(vec![revolve(&drum[..2], 0.0, 90.0)])
+        .unwrap_err()
+        .to_string();
+    assert!(why.contains("three corners"), "{why}");
+}
+
 #[test]
 fn voids_are_taken_out_of_what_is_before_them() {
     let mut d = desk();
