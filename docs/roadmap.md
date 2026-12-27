@@ -432,6 +432,7 @@ Missing in the table above was not checked.
 348. Assistants see plans, elevations, sections and sheets
 349. Assistants tag and measure on elevations and sections
 350. Sweeps of any profile along a path, and revolves that are hollow or go part way round (16.5)
+351. IFC files open even if some of what is in them cannot be built here, with notes of what became only a shape and why
 
 Cloud features are excluded, as in the spec (21).
 
@@ -758,6 +759,10 @@ engineer to look at the results of the structural and energy checks.
 - IFC export has only been checked by this program's own reader and against the
   number of values each entity should have. It needs opening in other programs,
   and a run through an IFC validator.
+- Openings with nothing in them are cut in imported walls as rectangles, whatever their shape. One
+  that would take away the whole wall, alone or with others, is not cut. Linked IFC files do not
+  say what was simplified or left out. A large services model of 29 MB takes about 10 seconds to
+  open, as every shape is checked as a family of its own.
 - DWG and DXF export writes plans, elevations, sections and sheets, with layers and colours from
   named setups (one layer per category, not a separate one for what is cut), in index or true
   colours, five units and the 2007 to 2018 versions. There are no saved sets of views to export

@@ -50,8 +50,8 @@ pub fn read_ifc(text: &str) -> Result<Imported, String> {
     // Rooms go in once there are walls to find around them.
     let model = BuildingModel::new(&doc);
     let roofs = std::mem::take(&mut import.under_roofs);
+    import.attach(&mut doc, &model, &roofs);
     let result = doc.transact("Import IFC", |t| {
-        import.attach(t, &model, &roofs);
         import.rooms(t);
         Ok(())
     });
@@ -205,13 +205,15 @@ struct Wall {
     line: Line2,
     level: ElementId,
     elevation: f64,
+    /// The area of the openings in it so far, counted twice where they overlap.
+    taken: f64,
 }
 
 /// A wall whose top may follow a roof.
 struct UnderRoof {
     wall: ElementId,
-    /// Where in plan to look for a roof.
-    middle: Point2,
+    /// Its middle is where to look for a roof.
+    line: Line2,
     /// Elevations of its lowest and highest points.
     low: f64,
     high: f64,
@@ -234,6 +236,8 @@ struct Import<'a> {
     walls: HashMap<u64, Wall>,
     under_roofs: Vec<UnderRoof>,
     made_types: HashMap<String, ElementId>,
+    /// Names of families that are taken, in small letters.
+    families: BTreeSet<String>,
     made_materials: HashMap<String, ElementId>,
     /// Taken off every position, so that sites far from the origin are near it.
     shift: [f64; 2],
@@ -241,6 +245,10 @@ struct Import<'a> {
     statuses: HashMap<u64, PhaseStatus>,
     simplified: usize,
     skipped: BTreeMap<String, usize>,
+    /// What became a block that is usually more than that, by why and by kind.
+    blocks: BTreeMap<String, BTreeMap<String, usize>>,
+    /// Openings that would have left nothing of their wall.
+    uncut: usize,
 }
 
 impl<'a> Import<'a> {
@@ -258,11 +266,14 @@ impl<'a> Import<'a> {
             walls: HashMap::new(),
             under_roofs: vec![],
             made_types: HashMap::new(),
+            families: BTreeSet::new(),
             made_materials: HashMap::new(),
             shift: [0.0; 2],
             statuses: HashMap::new(),
             simplified: 0,
             skipped: BTreeMap::new(),
+            blocks: BTreeMap::new(),
+            uncut: 0,
         };
         let mut sorted: Vec<_> = entities.iter().collect();
         sorted.sort_by_key(|(id, _)| **id);
@@ -332,13 +343,24 @@ impl<'a> Import<'a> {
                 count(self.simplified, "thing")
             ));
         }
-        let skipped: Vec<_> = self
-            .skipped
-            .iter()
-            .map(|(kind, n)| format!("{n} {kind}"))
-            .collect();
-        if !skipped.is_empty() {
-            notes.push(format!("left out: {}", skipped.join(", ")));
+        let list = |kinds: &BTreeMap<String, usize>| {
+            let kinds: Vec<_> = kinds
+                .iter()
+                .map(|(kind, n)| format!("{n} {kind}"))
+                .collect();
+            kinds.join(", ")
+        };
+        for (why, kinds) in &self.blocks {
+            notes.push(format!("only shapes, as {why}: {}", list(kinds)));
+        }
+        if self.uncut > 0 {
+            notes.push(format!(
+                "{} not cut, as nothing would be left of the wall",
+                count(self.uncut, "opening")
+            ));
+        }
+        if !self.skipped.is_empty() {
+            notes.push(format!("left out: {}", list(&self.skipped)));
         }
         if self.shift != [0.0; 2] {
             notes.push("moved near the origin from a long way off".into());
@@ -346,13 +368,23 @@ impl<'a> Import<'a> {
         notes
     }
 
+    fn kind(&self, id: u64) -> String {
+        let kind = &self.entity(id).kind;
+        kind.trim_start_matches("IFC").to_lowercase()
+    }
+
     fn skip(&mut self, id: u64) {
-        let kind = self
-            .entity(id)
-            .kind
-            .trim_start_matches("IFC")
-            .to_lowercase();
-        *self.skipped.entry(kind).or_default() += 1;
+        *self.skipped.entry(self.kind(id)).or_default() += 1;
+    }
+
+    /// Puts something in as its shape alone, as it cannot be more for the reason given.
+    fn block(&mut self, t: &mut Transaction<'_>, id: u64, why: &str) {
+        if self.component(t, id).is_err() {
+            return self.skip(id);
+        }
+        let kind = self.kind(id);
+        let kinds = self.blocks.entry(why.into()).or_default();
+        *kinds.entry(kind).or_default() += 1;
     }
 
     fn frame(&self, id: u64) -> Frame {
@@ -468,10 +500,17 @@ impl<'a> Import<'a> {
                 {
                     self.slab(t, id, Category::Soffits)
                 }
-                _ => Err(Error::InvalidValue("not native".into())),
+                _ => {
+                    if self.component(t, id).is_err() {
+                        self.skip(id);
+                    }
+                    continue;
+                }
             };
-            if done.is_err() && self.component(t, id).is_err() {
-                self.skip(id);
+            match done {
+                Err(Error::InvalidValue(why)) => self.block(t, id, &why),
+                Err(why) => self.block(t, id, &why.to_string()),
+                Ok(()) => {}
             }
         }
         self.all_openings(t);
@@ -627,6 +666,7 @@ impl<'a> Import<'a> {
             base_offset: low - elevation,
             ..WallPlacement::new(wall_type, level, line, extent)
         })?;
+        let wall = kept(t, wall)?;
         self.mark(t, id, wall);
         self.walls.insert(
             id,
@@ -635,12 +675,13 @@ impl<'a> Import<'a> {
                 line,
                 level,
                 elevation,
+                taken: 0.0,
             },
         );
         if sloping || (top.is_none() && !is_curtain) {
             self.under_roofs.push(UnderRoof {
                 wall,
-                middle: line.at(line.length() / 2.0),
+                line,
                 low,
                 high,
                 sloping,
@@ -778,15 +819,30 @@ impl<'a> Import<'a> {
     }
 
     /// Lets walls with sloping tops follow the roofs above them.
-    fn attach(&mut self, t: &mut Transaction<'_>, model: &BuildingModel, walls: &[UnderRoof]) {
+    /// Each is a step of its own, so that a wall that would be left with no
+    /// height, or a door above its top, stays as it was measured.
+    fn attach(&mut self, doc: &mut Document, model: &BuildingModel, walls: &[UnderRoof]) {
         for wall in walls {
+            let middle = wall.line.at(wall.line.length() / 2.0);
             let over = model.slabs().iter().find(|(_, s)| {
                 let is_roof = s.category == Category::Roofs && !s.faces.is_empty();
                 let meets = |z: f64| wall.sloping || (z - wall.high).abs() < 5.0;
-                is_roof && s.underside(wall.middle).is_some_and(meets)
+                is_roof && s.underside(middle).is_some_and(meets)
             });
-            let attached =
-                over.is_some_and(|(roof, _)| t.attach_top(wall.wall, Some(*roof)).is_ok());
+            // One that started above the roof would have no wall around it.
+            let holes = model.walls().get(&wall.wall);
+            let mut holes = holes.into_iter().flat_map(|w| w.openings());
+            let over = over.filter(|(_, roof)| {
+                holes.all(|o| {
+                    let mut along = [o.from, (o.from + o.to) / 2.0, o.to].into_iter();
+                    let under = |a| roof.underside(wall.line.at(a));
+                    along.any(|a| under(a).is_none_or(|z| z > o.bottom + 1.0))
+                })
+            });
+            let attached = over.is_some_and(|(roof, _)| {
+                let done = doc.transact("Import IFC", |t| t.attach_top(wall.wall, Some(*roof)));
+                done.is_ok()
+            });
             if !attached {
                 self.simplified += usize::from(wall.sloping);
                 continue;
@@ -802,7 +858,7 @@ impl<'a> Import<'a> {
                     offset: 0.0,
                 };
                 // It is as tall as it was measured to be if this is refused.
-                let _ = t.set_wall_top(wall.wall, top);
+                let _ = doc.transact("Import IFC", |t| t.set_wall_top(wall.wall, top));
             }
         }
     }
@@ -811,16 +867,17 @@ impl<'a> Import<'a> {
 
     fn all_openings(&mut self, t: &mut Transaction<'_>) {
         for (host, openings) in std::mem::take(&mut self.openings) {
-            let openings = openings.into_iter();
-            for id in openings.filter(|o| self.entities.contains_key(o)) {
+            let known = openings.into_iter();
+            let mut openings: Vec<_> = known.filter(|o| self.entities.contains_key(o)).collect();
+            // Doors and windows first, as only a cut with nothing in it can be left out.
+            openings.sort_by_key(|o| !self.fillings.contains_key(o));
+            for id in openings {
                 let filling = self.fillings.get(&id).copied();
                 let filling = filling.filter(|f| self.entities.contains_key(f));
                 let done = self.walls.contains_key(&host) && self.opening(t, host, id, filling);
                 // A door that is not in a wall can still stand where it is.
-                if let Some(filling) = filling.filter(|_| !done)
-                    && self.component(t, filling).is_err()
-                {
-                    self.skip(filling);
+                if let Some(filling) = filling.filter(|_| !done) {
+                    self.block(t, filling, "it does not fit in a wall");
                 }
             }
         }
@@ -833,6 +890,7 @@ impl<'a> Import<'a> {
         id: u64,
         filling: Option<u64>,
     ) -> bool {
+        let key = host;
         let wall = &self.walls[&host];
         let (line, level, elevation, host) = (wall.line, wall.level, wall.elevation, wall.id);
         let parts = self.parts(id, 0);
@@ -843,13 +901,11 @@ impl<'a> Import<'a> {
         let along = points.map(|p| line.distance_along(p));
         let from = along.clone().fold(f64::MAX, f64::min);
         let to = along.fold(f64::MIN, f64::max);
+        let Some(filling) = filling else {
+            return self.cut(t, key, [from, to], [low, high]);
+        };
         let (middle, sill) = ((from + to) / 2.0, low - elevation);
         let size = [round(to - from), round(high - low)];
-        let Some(filling) = filling else {
-            return t
-                .create_wall_opening(host, level, middle, sill, size)
-                .is_ok();
-        };
         let Some(type_id) = self.opening_type(t, filling, size) else {
             return false;
         };
@@ -871,10 +927,64 @@ impl<'a> Import<'a> {
             opens_out,
             hinge_far: handed && opens_out != left,
         });
+        let placed = placed.and_then(|placed| kept(t, placed));
         if let Ok(placed) = placed {
             self.mark(t, filling, placed);
+            self.take(key, size);
         }
         placed.is_ok()
+    }
+
+    /// Counts an opening towards what has been taken out of its wall.
+    fn take(&mut self, host: u64, [width, height]: [f64; 2]) -> f64 {
+        let wall = self.walls.get_mut(&host).expect("it has an opening");
+        wall.taken += width * height;
+        wall.taken
+    }
+
+    /// Cuts an opening with nothing in it, as far as there is wall to cut.
+    fn cut(
+        &mut self,
+        t: &mut Transaction<'_>,
+        key: u64,
+        [from, to]: [f64; 2],
+        [low, high]: [f64; 2],
+    ) -> bool {
+        let (host, level) = (self.walls[&key].id, self.walls[&key].level);
+        let Ok(wall) = t.wall_geometry(host) else {
+            return false;
+        };
+        let (length, base, top) = (wall.length(), wall.base_elevation, wall.top_elevation);
+        let (from, to) = (from.max(0.0), to.min(length));
+        // Other programs keep openings that no longer reach their wall.
+        if to - from < 1.0 || high.min(top) - low.max(base) < 1.0 {
+            return true;
+        }
+        // Shapes cut to follow a roof can be far larger than what they take off.
+        if to - from > length - 1.0 && low < base + 1.0 && high > top - 1.0 {
+            self.uncut += 1;
+            return false;
+        }
+        let (middle, width) = ((from + to) / 2.0, round(to - from));
+        // Rounding must not take it past the end of the wall.
+        let width = width.min(2.0 * middle.min(length - middle));
+        let sill = low - t.elevation(level).unwrap_or_default();
+        let made = t.create_wall_opening(host, level, middle, sill, [width, round(high - low)]);
+        let Ok(made) = made.and_then(|made| kept(t, made)) else {
+            return false;
+        };
+        // Several can take away the whole wall between them. Its shape is slow to work out,
+        // so only once they are large enough: joins can leave less wall than its full length.
+        let taken = self.take(key, [width, high.min(top) - low.max(base)]);
+        let height = top - base;
+        let emptied = taken > length * height / 2.0
+            && t.wall_shape(host)
+                .is_ok_and(|w| w.area() < length.max(height));
+        if emptied && t.delete(made).is_ok() {
+            self.uncut += 1;
+            return false;
+        }
+        true
     }
 
     /// How a door works or a window is divided, from itself or its type.
@@ -947,7 +1057,9 @@ impl<'a> Import<'a> {
         let family = match self.made_types.get(&of_design) {
             Some(family) => *family,
             None => {
-                let made = t.load_design(&free_family(t, design.name()), design).ok()?;
+                let made = t
+                    .load_design(&self.free_family(t, design.name()), design)
+                    .ok()?;
                 self.made_types.insert(of_design, made);
                 made
             }
@@ -1004,7 +1116,7 @@ impl<'a> Import<'a> {
                     }
                 }
             };
-            match result {
+            match result.and_then(|slab| kept(t, slab)) {
                 Ok(slab) => made.push(slab),
                 Err(error) => {
                     // All of it or none, so that nothing is there twice.
@@ -1271,7 +1383,7 @@ impl<'a> Import<'a> {
             Some(kind) => *kind,
             None => {
                 let (family, name) = self.names(id);
-                let family = free_family(t, &family.unwrap_or_else(|| name.clone()));
+                let family = self.free_family(t, &family.unwrap_or_else(|| name.clone()));
                 let family = t.load_family(&family, category)?;
                 let set = t.set_solids(family, solids);
                 let made = set.and_then(|()| t.create_type(family, &name));
@@ -1286,6 +1398,7 @@ impl<'a> Import<'a> {
         let (level, elevation) = self.level(id, low);
         let at = Point2::new(origin[0], origin[1]);
         let placed = t.place_component(kind, level, origin[2] - elevation, at)?;
+        let placed = kept(t, placed)?;
         if angle != 0.0 {
             t.set_rotation(placed, angle)?;
         }
@@ -1294,9 +1407,23 @@ impl<'a> Import<'a> {
         Ok(())
     }
 
+    /// A name for a family that no other has. Those taken are kept, as looking
+    /// through them all for each of thousands is slow.
+    fn free_family(&mut self, doc: &Document, name: &str) -> String {
+        if self.families.is_empty() {
+            let names = doc.families().into_iter().filter_map(|f| doc.name(f).ok());
+            self.families = names.map(str::to_lowercase).collect();
+        }
+        let name = unique(name, |n| !self.families.contains(&n.to_lowercase()));
+        self.families.insert(name.to_lowercase());
+        name
+    }
+
     /// Keeps the mark that something was given, and how it stands.
     fn mark(&self, t: &mut Transaction<'_>, from: u64, to: ElementId) {
-        if let (Some(status), [first, .., last]) = (self.statuses.get(&from), &t.phases()[..]) {
+        if let Some(status) = self.statuses.get(&from)
+            && let [first, .., last] = &t.phases()[..]
+        {
             let (built, gone) = match status {
                 PhaseStatus::New => (*last, None),
                 PhaseStatus::Existing => (*first, None),
@@ -1328,7 +1455,8 @@ impl<'a> Import<'a> {
                 continue;
             };
             let (level, _) = self.level(id, low);
-            let Ok(room) = t.create_room(level, middle) else {
+            let room = t.create_room(level, middle);
+            let Ok(room) = room.and_then(|room| kept(t, room)) else {
                 self.skip(id);
                 continue;
             };
@@ -1340,6 +1468,18 @@ impl<'a> Import<'a> {
             }
         }
     }
+}
+
+/// What was made, unless it could not stay, when it is taken out again. One
+/// thing left in that cannot stay would stop the whole file opening.
+fn kept(t: &mut Transaction<'_>, made: ElementId) -> Result<ElementId, Error> {
+    if t.is_sound(made).unwrap_or(false) {
+        return Ok(made);
+    }
+    t.delete(made)?;
+    Err(Error::InvalidValue(
+        "it has no size that can be built".into(),
+    ))
 }
 
 fn is_spatial(kind: &str) -> bool {
@@ -1374,14 +1514,6 @@ fn unique(name: &str, mut free: impl FnMut(&str) -> bool) -> String {
     let numbered = (2..).map(|n| format!("{name} ({n})"));
     let mut numbered = numbered.filter(|n| free(n));
     numbered.next().expect("numbers do not run out")
-}
-
-/// A name for a family that no other has.
-fn free_family(doc: &Document, name: &str) -> String {
-    let families = doc.families().into_iter();
-    let taken = families.filter_map(|f| doc.name(f).ok().map(str::to_lowercase));
-    let taken: BTreeSet<String> = taken.collect();
-    unique(name, |n| !taken.contains(&n.to_lowercase()))
 }
 
 /// Elevations of the lowest and highest points of some parts.
