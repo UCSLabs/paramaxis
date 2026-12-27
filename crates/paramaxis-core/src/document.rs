@@ -3464,60 +3464,65 @@ impl Document {
         self.validate_instances(&instances, true)
     }
 
+    /// Whether something has a size that can be built and, in a wall, is where
+    /// there is wall. A change that leaves anything otherwise is refused.
+    pub fn is_sound(&self, id: ElementId) -> Result<bool> {
+        Ok(match &self.instance(id)?.shape {
+            Shape::Wall(_) => {
+                let g = self.wall_geometry(id)?;
+                let (length, height) = (g.length(), g.height());
+                // An arc can be too tight for the thickness of the wall.
+                let faces = [g.exterior_face, g.interior_face];
+                let fits = faces.iter().all(|f| f.length() >= MIN_SIZE);
+                let wall = self.wall(id)?;
+                wall.glazing.as_ref().map_or(Ok(()), |g| g.check())?;
+                if wall.slant != 0.0
+                    && (wall.line.is_arc()
+                        || wall.attached.is_some()
+                        || wall.standing.is_some()
+                        || self.curtain_grid(self.type_of(id)?).is_some())
+                {
+                    return Err(Error::InvalidValue(
+                        "curved walls, curtain walls and walls attached to a roof cannot slant"
+                            .into(),
+                    ));
+                }
+                self.check_wall_profile(id)?;
+                length >= MIN_SIZE && height >= MIN_SIZE && fits && g.volume().is_finite()
+            }
+            Shape::Opening(_) => self.opening_fits(id)?,
+            Shape::Level(_) | Shape::Component(_) | Shape::Slab(_) => {
+                self.elevation(id)?.is_finite()
+            }
+            Shape::Room(room) => self.room_top(room)? > self.elevation(id)?,
+            Shape::Shaft(s) if s.through.is_some() => true,
+            Shape::Shaft(_) => self.top_of(id)?.1 >= MIN_SIZE,
+            Shape::Stair(_) => self.check_stair(id)?,
+            Shape::Railing(r) => r.height >= MIN_SIZE,
+            Shape::Structural(_) => self.check_structural(id)?,
+            Shape::Run(run) => run.check().is_ok(),
+            Shape::Site(site) => site.check().is_ok(),
+            Shape::Dimension(_)
+            | Shape::Tag(_)
+            | Shape::Note(_)
+            | Shape::Drafting(_)
+            | Shape::Import(_) => true,
+            Shape::Part(part) => part.check().is_ok(),
+            Shape::Line(line) => line.check().is_ok() && self.surface(&line.plane).is_ok(),
+            Shape::Text(_) => self.check_text(id)?,
+            Shape::Separator(separator) => separator.line.length() >= MIN_SIZE,
+            Shape::Grid(grid) => grid.parts().all(|line| line.length() >= MIN_SIZE),
+            Shape::Section(Section { line, .. }) | Shape::Plane(RefPlane { line, .. }) => {
+                line.length() >= MIN_SIZE
+            }
+            Shape::Scope(scope) => crate::view::check_crop(scope.corners).is_ok(),
+        })
+    }
+
     fn validate_instances(&self, instances: &[ElementId], all: bool) -> Result<()> {
         let mut bad = vec![];
         for &id in instances {
-            let ok = match &self.instance(id)?.shape {
-                Shape::Wall(_) => {
-                    let g = self.wall_geometry(id)?;
-                    let (length, height) = (g.length(), g.height());
-                    // An arc can be too tight for the thickness of the wall.
-                    let faces = [g.exterior_face, g.interior_face];
-                    let fits = faces.iter().all(|f| f.length() >= MIN_SIZE);
-                    let wall = self.wall(id)?;
-                    wall.glazing.as_ref().map_or(Ok(()), |g| g.check())?;
-                    if wall.slant != 0.0
-                        && (wall.line.is_arc()
-                            || wall.attached.is_some()
-                            || wall.standing.is_some()
-                            || self.curtain_grid(self.type_of(id)?).is_some())
-                    {
-                        return Err(Error::InvalidValue(
-                            "curved walls, curtain walls and walls attached to a roof cannot slant"
-                                .into(),
-                        ));
-                    }
-                    self.check_wall_profile(id)?;
-                    length >= MIN_SIZE && height >= MIN_SIZE && fits && g.volume().is_finite()
-                }
-                Shape::Opening(_) => self.opening_fits(id)?,
-                Shape::Level(_) | Shape::Component(_) | Shape::Slab(_) => {
-                    self.elevation(id)?.is_finite()
-                }
-                Shape::Room(room) => self.room_top(room)? > self.elevation(id)?,
-                Shape::Shaft(s) if s.through.is_some() => true,
-                Shape::Shaft(_) => self.top_of(id)?.1 >= MIN_SIZE,
-                Shape::Stair(_) => self.check_stair(id)?,
-                Shape::Railing(r) => r.height >= MIN_SIZE,
-                Shape::Structural(_) => self.check_structural(id)?,
-                Shape::Run(run) => run.check().is_ok(),
-                Shape::Site(site) => site.check().is_ok(),
-                Shape::Dimension(_)
-                | Shape::Tag(_)
-                | Shape::Note(_)
-                | Shape::Drafting(_)
-                | Shape::Import(_) => true,
-                Shape::Part(part) => part.check().is_ok(),
-                Shape::Line(line) => line.check().is_ok() && self.surface(&line.plane).is_ok(),
-                Shape::Text(_) => self.check_text(id)?,
-                Shape::Separator(separator) => separator.line.length() >= MIN_SIZE,
-                Shape::Grid(grid) => grid.parts().all(|line| line.length() >= MIN_SIZE),
-                Shape::Section(Section { line, .. }) | Shape::Plane(RefPlane { line, .. }) => {
-                    line.length() >= MIN_SIZE
-                }
-                Shape::Scope(scope) => crate::view::check_crop(scope.corners).is_ok(),
-            };
-            if !ok {
+            if !self.is_sound(id)? {
                 bad.push(id);
             }
         }

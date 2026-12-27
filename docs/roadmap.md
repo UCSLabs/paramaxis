@@ -410,6 +410,7 @@ sets, select by ID, review warnings and view range.
 348. Assistants see plans, elevations, sections and sheets
 349. Assistants tag and measure on elevations and sections
 350. Sweeps of any profile along a path, and revolves that are hollow or go part way round (16.5)
+351. IFC files open even if some of what is in them cannot be built here, with notes of what became only a shape and why
 
 Cloud features are excluded, as in the spec (21).
 
@@ -733,6 +734,9 @@ engineer to look at the results of the structural and energy checks.
   of upright blocks, and shapes that are not upright become the block that holds
   them. Property sets and identifiers are not kept, curtain walls get the standard
   grid, and there are no class mappings or templates. IFC files cannot be linked.
+- Openings with nothing in them are cut in imported walls as rectangles, whatever their shape. One
+  that would take away the whole wall is not cut. A large services model of 29 MB takes about 10
+  seconds to open, as every shape is checked as a family of its own.
 - IFC export has only been checked by this program's own reader and against the
   number of values each entity should have. It needs opening in other programs,
   and a run through an IFC validator.

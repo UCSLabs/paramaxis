@@ -966,3 +966,84 @@ fn every_design_of_door_and_window_comes_back() {
     }
     assert_eq!(count, Design::ALL.len());
 }
+
+/// The wall of `FOREIGN` with an opening from one place to another along it and up it, in metres.
+fn wall_cut([from, to]: [f64; 2], [low, high]: [f64; 2], door: bool) -> Imported {
+    let mut more = format!(
+        "#60=IFCCARTESIANPOINT(({from:?},{low:?}));
+#61=IFCCARTESIANPOINT(({to:?},{low:?}));
+#62=IFCCARTESIANPOINT(({to:?},{high:?}));
+#63=IFCCARTESIANPOINT(({from:?},{high:?}));
+#64=IFCPOLYLINE((#60,#61,#62,#63,#60));
+#65=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#64);
+#66=IFCEXTRUDEDAREASOLID(#65,#23,#30,0.3);
+#67=IFCSHAPEREPRESENTATION(#9,'Body','SweptSolid',(#66));
+#68=IFCPRODUCTDEFINITIONSHAPE($,$,(#67));
+#69=IFCOPENINGELEMENT('g',$,'O',$,$,#34,#68,$);
+#70=IFCRELVOIDSELEMENT('h',$,$,$,#35,#69);
+"
+    );
+    if door {
+        more += "#71=IFCDOOR('i',$,'D',$,$,#34,#68,'D1',2.1,1.);
+#72=IFCRELFILLSELEMENT('j',$,$,$,#69,#71);
+";
+    }
+    let end = FOREIGN.rfind("ENDSEC;").unwrap();
+    read_ifc(&format!("{}{more}{}", &FOREIGN[..end], &FOREIGN[end..])).unwrap()
+}
+
+/// How much of that wall is left, in cubic metres, out of 3.75.
+fn left_of_wall(imported: &Imported) -> f64 {
+    let model = BuildingModel::new(&imported.doc);
+    model.walls().values().map(|w| w.volume()).sum::<f64>() / 1e9
+}
+
+#[test]
+fn openings_past_the_end_of_a_wall_are_cut_to_it() {
+    for (along, up, left) in [
+        ([1.0, 2.0], [0.0, 2.0], 3.15),
+        ([4.0, 6.0], [0.0, 2.0], 3.15),
+        ([-1.0, 1.0], [0.0, 2.0], 3.15),
+        // Further by less than sizes are rounded to.
+        ([0.0, 5.000_006], [1.0, 1.5], 3.0),
+        // There is none of the wall there to cut.
+        ([6.0, 7.0], [0.0, 2.0], 3.75),
+        ([-0.1, 0.0], [0.0, 2.5], 3.75),
+        ([1.0, 2.0], [3.0, 4.0], 3.75),
+    ] {
+        let imported = wall_cut(along, up, false);
+        let volume = left_of_wall(&imported);
+        assert!((volume - left).abs() < 1e-3, "{along:?} {up:?}: {volume}");
+        assert_eq!(imported.notes.len(), 1, "{:?}", imported.notes);
+    }
+}
+
+#[test]
+fn an_opening_as_large_as_its_wall_is_left_uncut() {
+    let imported = wall_cut([-10.0, 5.2], [-1.2, 2.7], false);
+    assert!((left_of_wall(&imported) - 3.75).abs() < 1e-3);
+    let note = "1 opening not cut, as nothing would be left of the wall";
+    assert!(
+        imported.notes.iter().any(|n| n == note),
+        "{:?}",
+        imported.notes
+    );
+}
+
+#[test]
+fn a_door_that_does_not_fit_its_wall_is_a_block() {
+    let imported = wall_cut([4.5, 5.5], [0.0, 2.1], true);
+    assert!(imported.doc.types_in(Category::Doors).iter().all(|t| {
+        let placed = imported.doc.instances_of(*t);
+        placed.is_empty()
+    }));
+    let note = "only shapes, as it does not fit in a wall: 1 door";
+    assert!(
+        imported.notes.iter().any(|n| n == note),
+        "{:?}",
+        imported.notes
+    );
+    // One that fits is still a door.
+    let imported = wall_cut([1.0, 2.0], [0.0, 2.1], true);
+    assert_eq!(imported.notes.len(), 1, "{:?}", imported.notes);
+}
