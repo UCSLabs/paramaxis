@@ -40,7 +40,11 @@ pub enum Slot {
     /// One of a part's formulas, in the order that it lists them.
     Part(usize, usize),
     /// A list of corners, all together. A blend has two: its bottom and top.
+    /// A sweep has two as well: its path and its profile.
     Corners(usize, usize),
+    /// An angle of a part, in degrees: that of a sweep's profile, or where a
+    /// revolve starts (0) and ends (1).
+    Angle(usize, usize),
     Visible(usize),
     /// What a part that is writing says.
     Says(usize),
@@ -64,6 +68,8 @@ pub enum PartKind {
     Blend,
     Turned,
     Strip,
+    Sweep,
+    Revolve,
     Line,
     Arc,
     Words,
@@ -102,6 +108,8 @@ pub enum Message {
     /// Looks at it as a view with this much detail would.
     Show(DetailLevel),
     Void(usize, bool),
+    /// Whether a sweep's profile is turned over.
+    Flip(usize, bool),
     /// Starts drawing a part, or stops.
     Draw(Option<Draws>),
     /// Ends an outline or a strip.
@@ -340,6 +348,11 @@ impl FamilyEditor {
                 solids[*i].levels = solids[*i].levels.with(*level, *on);
             }
             Message::Void(i, on) => solids[*i].void = *on,
+            Message::Flip(i, on) => {
+                if let SolidShape::Sweep { flip, .. } = &mut solids[*i].shape {
+                    *flip = *on;
+                }
+            }
             Message::Finish | Message::Plan(family_plan::Message::Clicked(_)) => {
                 let has_height = t.category(family).is_ok_and(Category::is_hosted)
                     || family_plan::has_length(t, family, "Height");
@@ -686,6 +699,8 @@ impl FamilyEditor {
                 small_button("Add blend", Message::AddPart(PartKind::Blend)),
                 small_button("Add turned", Message::AddPart(PartKind::Turned)),
                 small_button("Add strip", Message::AddPart(PartKind::Strip)),
+                small_button("Add sweep", Message::AddPart(PartKind::Sweep)),
+                small_button("Add revolve", Message::AddPart(PartKind::Revolve)),
                 small_button("Add plan line", Message::AddPart(PartKind::Line)),
                 small_button("Add plan arc", Message::AddPart(PartKind::Arc)),
             ]
@@ -831,6 +846,76 @@ impl FamilyEditor {
                     profile
                 ),
             ],
+            SolidShape::Sweep {
+                path,
+                profile,
+                angle,
+                flip,
+                ..
+            } => {
+                let n = (path.len() + profile.len()) * 2;
+                let degrees = |which: usize, label: &'a str, value: f64| {
+                    row![
+                        text(label).size(TEXT_SIZE).width(FillPortion(2)),
+                        container(self.input(
+                            Slot::Angle(i, which),
+                            format!("Part {} {label}", i + 1),
+                            &format!("{value}"),
+                        ))
+                        .width(FillPortion(5)),
+                    ]
+                    .spacing(4)
+                    .align_y(Center)
+                };
+                column![
+                    list(0, "Path in plan, each as x, y and then a semicolon", path),
+                    list(
+                        1,
+                        "Profile, round its outline: across (to the left of the path) and up",
+                        profile
+                    ),
+                    row![field(n, "Across"), field(n + 1, "Up")].spacing(8),
+                    row![
+                        degrees(0, "Turned", *angle),
+                        checkbox(*flip)
+                            .label("Flipped")
+                            .size(14)
+                            .text_size(TEXT_SIZE)
+                            .on_toggle(move |on| Message::Flip(i, on)),
+                    ]
+                    .spacing(8)
+                    .align_y(Center),
+                ]
+            }
+            SolidShape::Revolve {
+                profile,
+                start,
+                end,
+                ..
+            } => {
+                let degrees = |which: usize, label: &'a str, value: f64| {
+                    row![
+                        text(label).size(TEXT_SIZE).width(FillPortion(2)),
+                        container(self.input(
+                            Slot::Angle(i, which),
+                            format!("Part {} {label}", i + 1),
+                            &format!("{value}"),
+                        ))
+                        .width(FillPortion(5)),
+                    ]
+                    .spacing(4)
+                    .align_y(Center)
+                };
+                column![
+                    row![field(0, "Axis X"), field(1, "Y")].spacing(8),
+                    list(
+                        0,
+                        "Profile, round its outline: radius and height. Keep it off the axis for a hollow.",
+                        profile
+                    ),
+                    row![degrees(0, "From °", *start), degrees(1, "To °", *end)].spacing(8),
+                ]
+            }
             SolidShape::Strip { path, .. } => {
                 let n = path.len() * 2;
                 column![
@@ -1066,6 +1151,34 @@ fn new_part(kind: PartKind, n: usize, on_paper: bool) -> Solid {
             centre: [s("0"), s("0")],
             profile: list(&[["200", "0"], ["60", "80"], ["60", "400"], ["250", "500"]]),
         },
+        PartKind::Sweep => SolidShape::Sweep {
+            path: list(&[["-250", "-250"], ["250", "-250"], ["250", "250"]]),
+            // A moulding: a flat back, a step and a slope.
+            profile: list(&[
+                ["0", "0"],
+                ["60", "0"],
+                ["60", "20"],
+                ["30", "50"],
+                ["0", "50"],
+            ]),
+            offset: [s("0"), s("0")],
+            angle: 0.0,
+            flip: false,
+        },
+        // A bowl, hollow above its base.
+        PartKind::Revolve => SolidShape::Revolve {
+            centre: [s("0"), s("0")],
+            profile: list(&[
+                ["0", "0"],
+                ["250", "0"],
+                ["250", "300"],
+                ["220", "300"],
+                ["220", "30"],
+                ["0", "30"],
+            ]),
+            start: 0.0,
+            end: 360.0,
+        },
         PartKind::Strip => SolidShape::Strip {
             path: list(&[["-250", "-250"], ["250", "-250"], ["250", "250"]]),
             width: s("50"),
@@ -1186,6 +1299,17 @@ fn apply(
                     *formula = typed.into();
                 }
             }
+            Slot::Angle(i, which) => {
+                let Some(degrees) = typed.parse::<f64>().ok().filter(|d| d.is_finite()) else {
+                    return invalid(typed, "an angle in degrees");
+                };
+                match (&mut solids[i].shape, which) {
+                    (SolidShape::Sweep { angle, .. }, _)
+                    | (SolidShape::Revolve { start: angle, .. }, 0)
+                    | (SolidShape::Revolve { end: angle, .. }, _) => *angle = degrees,
+                    _ => {}
+                }
+            }
             Slot::Corners(i, which) => {
                 let Some(new) = read_corners(typed) else {
                     return invalid(typed, "a list of corners");
@@ -1201,7 +1325,20 @@ fn apply(
                         _,
                     )
                     | (SolidShape::Line { path: corners }, _)
-                    | (SolidShape::Strip { path: corners, .. }, _) => *corners = new,
+                    | (SolidShape::Strip { path: corners, .. }, _)
+                    | (SolidShape::Sweep { path: corners, .. }, 0)
+                    | (
+                        SolidShape::Sweep {
+                            profile: corners, ..
+                        },
+                        _,
+                    )
+                    | (
+                        SolidShape::Revolve {
+                            profile: corners, ..
+                        },
+                        _,
+                    ) => *corners = new,
                     (
                         SolidShape::Box { .. }
                         | SolidShape::Cylinder { .. }
