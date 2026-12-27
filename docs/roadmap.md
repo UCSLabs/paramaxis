@@ -54,6 +54,28 @@ editor's forms (sweeps, blends, revolves, adaptive and nested families); the vie
 steering wheel; join, cut, paint and split face; FBX, OBJ, STL, STEP, DGN and DWF; and selection
 sets, select by ID, review warnings and view range.
 
+## Beyond the parity count
+
+Found by comparing with [BIMCraft](https://github.com/IPedrax/BIMCraft), another open BIM program in
+Rust, on 27 December 2026, from its documents and source at commit `5c49f45` and not by running it.
+Paramaxis lacks each of these as described. They are not scheduled, and whether any is also counted as
+Missing in the table above was not checked.
+
+- **Exchange.** BCF issues; glTF, SVG and XLSX files; LandXML ground; IFC written as 2x3 or 4.3, not
+  only 4. BIMCraft also reads `.rvt` files. That format has no public specification, and BIMCraft's own
+  record says that neither the origin of its reader nor Autodesk's terms were checked, so leave it
+  until someone has decided on the legal side.
+- **Data.** Classification by Uniclass, OmniClass and the like, from tables that the user loads, and
+  written to IFC; COBie fields; building codes as sets of rules that can be edited, each with its source.
+- **Automation.** Scripts in Python, plugins, and a chat with an assistant inside the app, where now an
+  assistant is another program that connects over MCP.
+- **App.** Recent files, a search that runs any command, other languages, and a notice in the app
+  that a newer version can be downloaded, where now there is one only when a new version first runs.
+- **Modelling.** Timber framing of walls, floors and roofs with cutting lists, arrays along a path,
+  floors and roofs shaped by points and split lines, and parts of families made by code.
+- **Site.** Where rain drains to, planting with a library of plants, buildings from OpenStreetMap, and
+  a search for the survey's grid by place.
+
 ## Done
 
 1. Core model: families, types, parameters, levels, straight walls, undo (2.1–2.3, 2.12)
