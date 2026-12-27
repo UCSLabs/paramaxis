@@ -39,6 +39,17 @@ jobs:
         run: echo "ICED_TEST_BACKEND=tiny-skia" >> "$GITHUB_ENV"
       - name: Tests
         run: cargo test --workspace
+      # The tests have written the files. Part of this job, so that it is needed for merging too.
+      - uses: actions/setup-python@v5
+        if: runner.os == 'Linux'
+        with:
+          python-version: "3.13"
+      - name: IFC files checked by IfcOpenShell
+        if: runner.os == 'Linux'
+        run: |
+          python -m venv "$RUNNER_TEMP/ifc"
+          "$RUNNER_TEMP/ifc/bin/pip" install --require-hashes --only-binary :all: -r ci/requirements.txt
+          "$RUNNER_TEMP/ifc/bin/python" ci/validate_ifc.py target/tmp/ifc/*.ifc
       - name: Mac app
         if: runner.os == 'macOS'
         run: cargo build --release -p paramaxis -p paramaxis-mcp && sh packaging/mac/build.sh

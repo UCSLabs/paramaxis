@@ -1127,3 +1127,270 @@ fn a_door_that_does_not_fit_its_wall_is_a_block() {
     assert_eq!(doors.sum::<usize>(), 1);
     assert_eq!(imported.notes.len(), 1, "{:?}", imported.notes);
 }
+
+/// One of nearly everything that the starter house has none of, set apart from each other.
+fn wider() -> Document {
+    let mut doc = starter::empty().unwrap();
+    doc.transact("Wider", |t| {
+        structure(t)?;
+        services(t)?;
+        ways_up(t)?;
+        site(t)
+    })
+    .unwrap();
+    doc
+}
+
+fn structure(t: &mut Transaction<'_>) -> Result<()> {
+    let (ground, first) = (t.levels()[0], t.levels()[1]);
+    let up = TopConstraint::Level {
+        level: first,
+        offset: 0.0,
+    };
+    let connections = t.types_in(Category::Connections);
+    let bars = t.types_in(Category::Rebar);
+    // Every section there is, upright, level and sloping.
+    for (i, kind) in t
+        .types_in(Category::StructuralColumns)
+        .into_iter()
+        .enumerate()
+    {
+        let post = t.create_post(kind, ground, up, at(2000.0 * i as f64, 0.0), 0.3)?;
+        let concrete = matches!(
+            t.structural_type(kind),
+            Some(StructuralType::Member {
+                stuff: Stuff::Concrete,
+                ..
+            })
+        );
+        if concrete {
+            t.create_rebar(bars[i % bars.len()], post, 200.0, 40.0)?;
+        }
+    }
+    for (i, kind) in t
+        .types_in(Category::StructuralFraming)
+        .into_iter()
+        .enumerate()
+    {
+        let y = 3000.0 + 1000.0 * i as f64;
+        t.create_beam(kind, first, line(0.0, y, 5000.0, y), [0.0; 2])?;
+        t.create_beam(kind, first, line(6000.0, y, 9000.0, y), [0.0, 1500.0])?;
+    }
+    // A bay of steel with joists in it, joined to its columns.
+    let steel = |kinds: Vec<ElementId>, t: &Transaction<'_>| {
+        kinds.into_iter().find(|k| {
+            matches!(
+                t.structural_type(*k),
+                Some(StructuralType::Member {
+                    profile: Profile::I { .. },
+                    ..
+                })
+            )
+        })
+    };
+    let column = steel(t.types_in(Category::StructuralColumns), t).unwrap();
+    let beam = steel(t.types_in(Category::StructuralFraming), t).unwrap();
+    let bay = rectangle(20_000.0, 0.0, 26_000.0, 5000.0);
+    let (plates, others): (Vec<_>, Vec<_>) = connections.into_iter().partition(|k| {
+        matches!(
+            t.structural_type(*k),
+            Some(StructuralType::Connection {
+                kind: ConnectionKind::BasePlate,
+                ..
+            })
+        )
+    });
+    for corner in &bay {
+        let post = t.create_post(column, ground, up, *corner, 0.0)?;
+        t.create_connection(plates[0], post, 0)?;
+    }
+    for i in 0..4 {
+        let side = Line2::new(bay[i], bay[(i + 1) % 4]);
+        let beam = t.create_beam(beam, first, side, [0.0; 2])?;
+        for end in 0..2 {
+            t.create_connection(others[(2 * i + end) % others.len()], beam, end)?;
+        }
+    }
+    let joist = t.types_in(Category::BeamSystems)[0];
+    t.create_beam_system(joist, first, at(23_000.0, 2500.0), 0.0, 400.0)?;
+    for (i, kind) in t.types_in(Category::Trusses).into_iter().enumerate() {
+        let y = 8000.0 + 1500.0 * i as f64;
+        t.create_truss(kind, first, line(20_000.0, y, 30_000.0, y))?;
+    }
+    let wall = line(20_000.0, -4000.0, 26_000.0, -4000.0);
+    let wall = WallPlacement::new(t.default_wall_type(), ground, wall, WallExtent::Up(2500.0));
+    let wall = t.create_wall(&wall)?;
+    for (i, kind) in t.types_in(Category::Foundations).into_iter().enumerate() {
+        let footing = match t.structural_type(kind) {
+            Some(StructuralType::Strip { .. }) => t.create_strip(kind, wall)?,
+            _ => t.create_pad(kind, ground, at(30_000.0 + 3000.0 * i as f64, 0.0))?,
+        };
+        t.create_rebar(bars[0], footing, 200.0, 50.0)?;
+    }
+    let sweep = t.types_in(Category::WallSweeps)[0];
+    t.create_wall_trim(sweep, wall, true, 900.0)?;
+    Ok(())
+}
+
+fn services(t: &mut Transaction<'_>) -> Result<()> {
+    let ground = t.levels()[0];
+    let mut y = 40_000.0;
+    let kinds = [
+        (Category::Ducts, [400.0, 250.0]),
+        (Category::Pipes, [54.0; 2]),
+        (Category::CableTrays, [300.0, 50.0]),
+        (Category::Conduits, [25.0; 2]),
+    ];
+    for (category, size) in kinds {
+        for kind in t.types_in(category) {
+            let system = t.systems_for(t.run_kind(kind).unwrap())[0];
+            // Along, round a corner and up, so that there are fittings too.
+            let way = [
+                (at(0.0, y), 2500.0),
+                (at(4000.0, y), 2500.0),
+                (at(4000.0, y + 2000.0), 2500.0),
+                (at(4000.0, y + 2000.0), 500.0),
+            ];
+            for ends in way.windows(2) {
+                t.create_run(kind, ground, system, [ends[0], ends[1]], size)?;
+            }
+            y += 4000.0;
+        }
+    }
+    // Everything that comes with the program.
+    for (i, entry) in starter::LIBRARY.iter().enumerate() {
+        let family = t.load_family_file(entry.file)?;
+        let category = t.category(family)?;
+        let kind = t.types_of(family)[0];
+        if category.is_hosted() || category.is_for_drawings() {
+            continue;
+        }
+        let place = at(
+            10_000.0 + 3000.0 * (i % 10) as f64,
+            40_000.0 + 3000.0 * (i / 10) as f64,
+        );
+        // Some, such as title blocks, do not stand anywhere.
+        let _ = t.place_component(kind, ground, 0.0, place);
+    }
+    Ok(())
+}
+
+fn ways_up(t: &mut Transaction<'_>) -> Result<()> {
+    let (ground, first) = (t.levels()[0], t.levels()[1]);
+    let up = TopConstraint::Level {
+        level: first,
+        offset: 0.0,
+    };
+    let mut y = -20_000.0;
+    for kind in t.types_in(Category::Stairs) {
+        let straight = vec![line(0.0, y, 4500.0, y)];
+        t.create_stair(kind, ground, up, 1000.0, straight)?;
+        let turning = vec![
+            line(8000.0, y, 10_250.0, y),
+            line(11_000.0, y + 750.0, 11_000.0, y + 3000.0),
+        ];
+        t.create_stair(kind, ground, up, 1000.0, turning)?;
+        let round = [at(15_000.0, y), at(16_000.0, y)];
+        t.create_spiral_stair(kind, ground, up, 1000.0, round, true)?;
+        y -= 5000.0;
+    }
+    for kind in t.types_in(Category::Ramps) {
+        let low = TopConstraint::Unconnected { height: 500.0 };
+        t.create_stair(kind, ground, low, 1200.0, vec![line(0.0, y, 6000.0, y)])?;
+        y -= 3000.0;
+    }
+    let path = vec![at(20_000.0, y), at(23_000.0, y), at(23_000.0, y + 2000.0)];
+    t.create_railing(ground, path)?;
+    Ok(())
+}
+
+fn site(t: &mut Transaction<'_>) -> Result<()> {
+    let ground = t.levels()[0];
+    let land = rectangle(-60_000.0, 0.0, -30_000.0, 20_000.0);
+    let spots = vec![
+        (at(-55_000.0, 5000.0), 800.0),
+        (at(-45_000.0, 12_000.0), -600.0),
+        (at(-35_000.0, 15_000.0), 1500.0),
+    ];
+    let terrain = t.create_terrain(ground, land.clone(), spots)?;
+    let path = rectangle(-50_000.0, 2000.0, -48_000.0, 18_000.0);
+    let gravel = t.add_material("Gravel")?;
+    t.create_ground_area(terrain, path, Some(gravel))?;
+    t.create_property_line(ground, land)?;
+    let block = rectangle(-60_000.0, 30_000.0, -50_000.0, 38_000.0);
+    let mass = t.create_mass(ground, block, 6000.0)?;
+    t.set_parameter(mass, BuiltIn::TopSize, Value::Number(50.0))?;
+    let shed = rectangle(-45_000.0, 30_000.0, -40_000.0, 34_000.0);
+    for (category, height, edges) in [
+        (
+            Category::Roofs,
+            3000.0,
+            vec![(Category::Fascias, 0), (Category::Gutters, 2)],
+        ),
+        (Category::Floors, 0.0, vec![(Category::SlabEdges, 1)]),
+    ] {
+        let slab = t.types_in(category)[0];
+        let slab = t.create_slab(slab, ground, height, vec![shed.clone()])?;
+        for (category, edge) in edges {
+            t.create_edging(t.types_in(category)[0], slab, &[edge].into())?;
+        }
+    }
+    Ok(())
+}
+
+/// Files for `ci/validate_ifc.py`, which CI runs on them after the tests.
+#[test]
+fn samples_are_written_for_the_validator() {
+    let folder = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("ifc");
+    std::fs::create_dir_all(&folder).unwrap();
+    let mut all = String::new();
+    for (name, doc) in [
+        ("starter", starter::house().unwrap()),
+        ("house", house()),
+        ("wider", wider()),
+    ] {
+        let text = write_ifc(&doc, &BuildingModel::new(&doc), name, WHEN);
+        std::fs::write(folder.join(name).with_extension("ifc"), &text).unwrap();
+        all += &text;
+    }
+    let made: std::collections::BTreeSet<_> = all.lines().filter_map(entity).collect();
+    let made: std::collections::BTreeSet<_> = made.iter().map(|e| e.1).collect();
+    // Without these there would be nothing of them to validate.
+    for kind in [
+        "IFCAIRTERMINAL",
+        "IFCBEAM",
+        "IFCBUILDINGELEMENTPROXY",
+        "IFCCABLECARRIERSEGMENT",
+        "IFCCOLUMN",
+        "IFCCOVERING",
+        "IFCDISCRETEACCESSORY",
+        "IFCDISTRIBUTIONSYSTEM",
+        "IFCDOOR",
+        "IFCDUCTSEGMENT",
+        "IFCELECTRICDISTRIBUTIONBOARD",
+        "IFCELEMENTASSEMBLY",
+        "IFCFIRESUPPRESSIONTERMINAL",
+        "IFCFOOTING",
+        "IFCFURNITURE",
+        "IFCGEOGRAPHICELEMENT",
+        "IFCLIGHTFIXTURE",
+        "IFCMEMBER",
+        "IFCOPENINGELEMENT",
+        "IFCOUTLET",
+        "IFCPIPESEGMENT",
+        "IFCRAILING",
+        "IFCRAMP",
+        "IFCREINFORCINGBAR",
+        "IFCROOF",
+        "IFCSANITARYTERMINAL",
+        "IFCSLAB",
+        "IFCSPACE",
+        "IFCSTAIR",
+        "IFCTANK",
+        "IFCUNITARYEQUIPMENT",
+        "IFCWALL",
+        "IFCWINDOW",
+    ] {
+        assert!(made.contains(kind), "no {kind}");
+    }
+}

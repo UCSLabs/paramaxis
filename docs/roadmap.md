@@ -433,6 +433,7 @@ Missing in the table above was not checked.
 349. Assistants tag and measure on elevations and sections
 350. Sweeps of any profile along a path, and revolves that are hollow or go part way round (16.5)
 351. IFC files open even if some of what is in them cannot be built here, with notes of what became only a shape and why
+352. Exported IFC checked by IfcOpenShell on every change: the schema, its rules and every shape, for walls, openings, slabs, roofs, structure with reinforcement, services, stairs, ramps, railings and site
 
 Cloud features are excluded, as in the spec (21).
 
@@ -756,9 +757,8 @@ engineer to look at the results of the structural and energy checks.
   of upright blocks, and shapes that are not upright become the block that holds
   them. Property sets and identifiers are not kept, curtain walls get the standard
   grid, and there are no class mappings or templates. `docs/ifc-fidelity-spec.md` says what is planned.
-- IFC export has only been checked by this program's own reader and against the
-  number of values each entity should have. It needs opening in other programs,
-  and a run through an IFC validator.
+- IFC export is checked by IfcOpenShell and by this program's own reader. It still needs opening
+  in other programs, such as Revit.
 - Openings with nothing in them are cut in imported walls as rectangles, whatever their shape. One
   that would take away the whole wall, alone or with others, is not cut. Linked IFC files do not
   say what was simplified or left out. A large services model of 29 MB takes about 10 seconds to
