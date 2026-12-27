@@ -734,12 +734,13 @@ engineer to look at the results of the structural and energy checks.
   of upright blocks, and shapes that are not upright become the block that holds
   them. Property sets and identifiers are not kept, curtain walls get the standard
   grid, and there are no class mappings or templates. IFC files cannot be linked.
-- Openings with nothing in them are cut in imported walls as rectangles, whatever their shape. One
-  that would take away the whole wall is not cut. A large services model of 29 MB takes about 10
-  seconds to open, as every shape is checked as a family of its own.
 - IFC export has only been checked by this program's own reader and against the
   number of values each entity should have. It needs opening in other programs,
   and a run through an IFC validator.
+- Openings with nothing in them are cut in imported walls as rectangles, whatever their shape. One
+  that would take away the whole wall, alone or with others, is not cut. Linked IFC files do not
+  say what was simplified or left out. A large services model of 29 MB takes about 10 seconds to
+  open, as every shape is checked as a family of its own.
 - DWG and DXF export writes plans, elevations, sections and sheets, with layers and colours from
   named setups (one layer per category, not a separate one for what is cut), in index or true
   colours, five units and the 2007 to 2018 versions. There are no saved sets of views to export

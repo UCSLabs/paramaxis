@@ -205,13 +205,15 @@ struct Wall {
     line: Line2,
     level: ElementId,
     elevation: f64,
+    /// The area of the openings in it so far, counted twice where they overlap.
+    taken: f64,
 }
 
 /// A wall whose top may follow a roof.
 struct UnderRoof {
     wall: ElementId,
-    /// Where in plan to look for a roof.
-    middle: Point2,
+    /// Its middle is where to look for a roof.
+    line: Line2,
     /// Elevations of its lowest and highest points.
     low: f64,
     high: f64,
@@ -673,12 +675,13 @@ impl<'a> Import<'a> {
                 line,
                 level,
                 elevation,
+                taken: 0.0,
             },
         );
         if sloping || (top.is_none() && !is_curtain) {
             self.under_roofs.push(UnderRoof {
                 wall,
-                middle: line.at(line.length() / 2.0),
+                line,
                 low,
                 high,
                 sloping,
@@ -820,10 +823,21 @@ impl<'a> Import<'a> {
     /// height, or a door above its top, stays as it was measured.
     fn attach(&mut self, doc: &mut Document, model: &BuildingModel, walls: &[UnderRoof]) {
         for wall in walls {
+            let middle = wall.line.at(wall.line.length() / 2.0);
             let over = model.slabs().iter().find(|(_, s)| {
                 let is_roof = s.category == Category::Roofs && !s.faces.is_empty();
                 let meets = |z: f64| wall.sloping || (z - wall.high).abs() < 5.0;
-                is_roof && s.underside(wall.middle).is_some_and(meets)
+                is_roof && s.underside(middle).is_some_and(meets)
+            });
+            // One that started above the roof would have no wall around it.
+            let holes = model.walls().get(&wall.wall);
+            let mut holes = holes.into_iter().flat_map(|w| w.openings());
+            let over = over.filter(|(_, roof)| {
+                holes.all(|o| {
+                    let mut along = [o.from, (o.from + o.to) / 2.0, o.to].into_iter();
+                    let under = |a| roof.underside(wall.line.at(a));
+                    along.any(|a| under(a).is_none_or(|z| z > o.bottom + 1.0))
+                })
             });
             let attached = over.is_some_and(|(roof, _)| {
                 let done = doc.transact("Import IFC", |t| t.attach_top(wall.wall, Some(*roof)));
@@ -853,8 +867,11 @@ impl<'a> Import<'a> {
 
     fn all_openings(&mut self, t: &mut Transaction<'_>) {
         for (host, openings) in std::mem::take(&mut self.openings) {
-            let openings = openings.into_iter();
-            for id in openings.filter(|o| self.entities.contains_key(o)) {
+            let known = openings.into_iter();
+            let mut openings: Vec<_> = known.filter(|o| self.entities.contains_key(o)).collect();
+            // Doors and windows first, as only a cut with nothing in it can be left out.
+            openings.sort_by_key(|o| !self.fillings.contains_key(o));
+            for id in openings {
                 let filling = self.fillings.get(&id).copied();
                 let filling = filling.filter(|f| self.entities.contains_key(f));
                 let done = self.walls.contains_key(&host) && self.opening(t, host, id, filling);
@@ -873,6 +890,7 @@ impl<'a> Import<'a> {
         id: u64,
         filling: Option<u64>,
     ) -> bool {
+        let key = host;
         let wall = &self.walls[&host];
         let (line, level, elevation, host) = (wall.line, wall.level, wall.elevation, wall.id);
         let parts = self.parts(id, 0);
@@ -884,7 +902,7 @@ impl<'a> Import<'a> {
         let from = along.clone().fold(f64::MAX, f64::min);
         let to = along.fold(f64::MIN, f64::max);
         let Some(filling) = filling else {
-            return self.cut(t, (host, level), [from, to], [low, high]);
+            return self.cut(t, key, [from, to], [low, high]);
         };
         let (middle, sill) = ((from + to) / 2.0, low - elevation);
         let size = [round(to - from), round(high - low)];
@@ -912,18 +930,27 @@ impl<'a> Import<'a> {
         let placed = placed.and_then(|placed| kept(t, placed));
         if let Ok(placed) = placed {
             self.mark(t, filling, placed);
+            self.take(key, size);
         }
         placed.is_ok()
+    }
+
+    /// Counts an opening towards what has been taken out of its wall.
+    fn take(&mut self, host: u64, [width, height]: [f64; 2]) -> f64 {
+        let wall = self.walls.get_mut(&host).expect("it has an opening");
+        wall.taken += width * height;
+        wall.taken
     }
 
     /// Cuts an opening with nothing in it, as far as there is wall to cut.
     fn cut(
         &mut self,
         t: &mut Transaction<'_>,
-        (host, level): (ElementId, ElementId),
+        key: u64,
         [from, to]: [f64; 2],
         [low, high]: [f64; 2],
     ) -> bool {
+        let (host, level) = (self.walls[&key].id, self.walls[&key].level);
         let Ok(wall) = t.wall_geometry(host) else {
             return false;
         };
@@ -943,7 +970,21 @@ impl<'a> Import<'a> {
         let width = width.min(2.0 * middle.min(length - middle));
         let sill = low - t.elevation(level).unwrap_or_default();
         let made = t.create_wall_opening(host, level, middle, sill, [width, round(high - low)]);
-        made.and_then(|made| kept(t, made)).is_ok()
+        let Ok(made) = made.and_then(|made| kept(t, made)) else {
+            return false;
+        };
+        // Several can take away the whole wall between them. Its shape is slow to work out,
+        // so only once they are large enough: joins can leave less wall than its full length.
+        let taken = self.take(key, [width, high.min(top) - low.max(base)]);
+        let height = top - base;
+        let emptied = taken > length * height / 2.0
+            && t.wall_shape(host)
+                .is_ok_and(|w| w.area() < length.max(height));
+        if emptied && t.delete(made).is_ok() {
+            self.uncut += 1;
+            return false;
+        }
+        true
     }
 
     /// How a door works or a window is divided, from itself or its type.

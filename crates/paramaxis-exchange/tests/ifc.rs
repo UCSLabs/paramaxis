@@ -968,25 +968,36 @@ fn every_design_of_door_and_window_comes_back() {
 }
 
 /// The wall of `FOREIGN` with an opening from one place to another along it and up it, in metres.
-fn wall_cut([from, to]: [f64; 2], [low, high]: [f64; 2], door: bool) -> Imported {
-    let mut more = format!(
-        "#60=IFCCARTESIANPOINT(({from:?},{low:?}));
-#61=IFCCARTESIANPOINT(({to:?},{low:?}));
-#62=IFCCARTESIANPOINT(({to:?},{high:?}));
-#63=IFCCARTESIANPOINT(({from:?},{high:?}));
-#64=IFCPOLYLINE((#60,#61,#62,#63,#60));
-#65=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#64);
-#66=IFCEXTRUDEDAREASOLID(#65,#23,#30,0.3);
-#67=IFCSHAPEREPRESENTATION(#9,'Body','SweptSolid',(#66));
-#68=IFCPRODUCTDEFINITIONSHAPE($,$,(#67));
-#69=IFCOPENINGELEMENT('g',$,'O',$,$,#34,#68,$);
-#70=IFCRELVOIDSELEMENT('h',$,$,$,#35,#69);
+fn wall_cut(along: [f64; 2], up: [f64; 2], door: bool) -> Imported {
+    wall_cuts(&[(along, up, door)])
+}
+
+/// The same with several openings, and whether there is a door in each.
+fn wall_cuts(cuts: &[([f64; 2], [f64; 2], bool)]) -> Imported {
+    let mut more = String::new();
+    for (i, ([from, to], [low, high], door)) in cuts.iter().enumerate() {
+        let n = 6 + i;
+        more += &format!(
+            "#{n}0=IFCCARTESIANPOINT(({from:?},{low:?}));
+#{n}1=IFCCARTESIANPOINT(({to:?},{low:?}));
+#{n}2=IFCCARTESIANPOINT(({to:?},{high:?}));
+#{n}3=IFCCARTESIANPOINT(({from:?},{high:?}));
+#{n}4=IFCPOLYLINE((#{n}0,#{n}1,#{n}2,#{n}3,#{n}0));
+#{n}5=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#{n}4);
+#{n}6=IFCEXTRUDEDAREASOLID(#{n}5,#23,#30,0.3);
+#{n}7=IFCSHAPEREPRESENTATION(#9,'Body','SweptSolid',(#{n}6));
+#{n}8=IFCPRODUCTDEFINITIONSHAPE($,$,(#{n}7));
+#{n}9=IFCOPENINGELEMENT('g{i}',$,'O',$,$,#34,#{n}8,$);
+#{n}00=IFCRELVOIDSELEMENT('h{i}',$,$,$,#35,#{n}9);
 "
-    );
-    if door {
-        more += "#71=IFCDOOR('i',$,'D',$,$,#34,#68,'D1',2.1,1.);
-#72=IFCRELFILLSELEMENT('j',$,$,$,#69,#71);
-";
+        );
+        if *door {
+            more += &format!(
+                "#{n}01=IFCDOOR('i{i}',$,'D',$,$,#34,#{n}8,'D1',2.1,1.);
+#{n}02=IFCRELFILLSELEMENT('j{i}',$,$,$,#{n}9,#{n}01);
+"
+            );
+        }
     }
     let end = FOREIGN.rfind("ENDSEC;").unwrap();
     read_ifc(&format!("{}{more}{}", &FOREIGN[..end], &FOREIGN[end..])).unwrap()
@@ -1031,6 +1042,72 @@ fn an_opening_as_large_as_its_wall_is_left_uncut() {
 }
 
 #[test]
+fn openings_that_take_a_whole_wall_between_them_leave_some_of_it() {
+    let note = "1 opening not cut, as nothing would be left of the wall";
+    let all = [0.0, 2.5];
+    for (cuts, left) in [
+        // Overlapping, side by side, and one above the other.
+        ([([0.0, 3.0], all, false), ([2.0, 6.0], all, false)], 1.5),
+        ([([0.0, 3.0], all, false), ([3.0, 5.0], all, false)], 1.5),
+        (
+            [
+                ([0.0, 5.0], [0.0, 1.0], false),
+                ([0.0, 5.0], [1.0, 2.5], false),
+            ],
+            2.25,
+        ),
+        // The door stays, though it comes last.
+        ([([0.0, 3.0], all, false), ([2.0, 5.0], all, true)], 1.5),
+    ] {
+        let imported = wall_cuts(&cuts);
+        let volume = left_of_wall(&imported);
+        assert!((volume - left).abs() < 1e-3, "{cuts:?}: {volume}");
+        assert!(
+            imported.notes.iter().any(|n| n == note),
+            "{:?}",
+            imported.notes
+        );
+    }
+    // As large together, but some of the wall is left.
+    let imported = wall_cuts(&[([0.0, 3.0], all, false), ([1.0, 4.0], all, false)]);
+    assert!((left_of_wall(&imported) - 0.75).abs() < 1e-3);
+    assert_eq!(imported.notes.len(), 1, "{:?}", imported.notes);
+}
+
+#[test]
+fn a_wall_does_not_follow_a_roof_that_is_under_one_of_its_windows() {
+    // The window is over the low end of the roof, or in the wall under its high end.
+    for (along, follows) in [(700.0, false), (4300.0, true)] {
+        let mut doc = Document::new();
+        doc.transact("Shed", |t| {
+            let level = t.create_level(None, 0.0)?;
+            let line = Line2::new(Point2::new(0.0, 0.0), Point2::new(5000.0, 0.0));
+            let kind = t.default_wall_type();
+            let wall = WallPlacement::new(kind, level, line, WallExtent::Up(5000.0));
+            let wall = t.create_wall(&wall)?;
+            // It goes up from 2 m at one end of the wall to 4.5 m at the other.
+            let slopes = Boundary {
+                profile: None,
+                loops: vec![rectangle(0.0, -1000.0, 5000.0, 2000.0)],
+                slopes: vec![vec![None, None, None, Some(0.5)]],
+                bulges: vec![],
+            };
+            let kind = t.types_in(Category::Roofs)[0];
+            let roof = t.create_slab(kind, level, 2000.0, slopes)?;
+            t.attach_top(wall, Some(roof))?;
+            t.create_wall_opening(wall, level, along, 3200.0, [600.0, 600.0])?;
+            Ok(())
+        })
+        .unwrap();
+        let back = there_and_back(&doc).1.doc;
+        let model = BuildingModel::new(&back);
+        let (id, wall) = model.walls().iter().next().unwrap();
+        assert_eq!(back.attached_to(*id).unwrap().is_some(), follows, "{along}");
+        assert_eq!(wall.openings().len(), 1);
+    }
+}
+
+#[test]
 fn a_door_that_does_not_fit_its_wall_is_a_block() {
     let imported = wall_cut([4.5, 5.5], [0.0, 2.1], true);
     assert!(imported.doc.types_in(Category::Doors).iter().all(|t| {
@@ -1045,5 +1122,8 @@ fn a_door_that_does_not_fit_its_wall_is_a_block() {
     );
     // One that fits is still a door.
     let imported = wall_cut([1.0, 2.0], [0.0, 2.1], true);
+    let kinds = imported.doc.types_in(Category::Doors);
+    let doors = kinds.iter().map(|t| imported.doc.instances_of(*t).len());
+    assert_eq!(doors.sum::<usize>(), 1);
     assert_eq!(imported.notes.len(), 1, "{:?}", imported.notes);
 }
