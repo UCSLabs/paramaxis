@@ -66,8 +66,7 @@ some may also be among the Missing listings above.
   until someone has decided on the legal side.
 - **Data.** Classification by Uniclass, OmniClass and the like, from tables that the user loads, and
   written to IFC; COBie fields; building codes as sets of rules that can be edited, each with its source.
-- **Automation.** Scripts in Python, plugins, several edits by an assistant that all happen or none do,
-  and a chat with an assistant in the app.
+- **Automation.** Scripts in Python, plugins, and a chat with an assistant in the app.
 - **App.** Recent files, a search that runs any command, other languages, and a notice in the app of a
   newer version.
 - **Modelling.** Timber framing of walls, floors and roofs with cutting lists, arrays along a path,
