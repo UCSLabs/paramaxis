@@ -3,6 +3,57 @@
 The target is the behaviour in the clean-room `SPEC.md`. Each slice is usable,
 tested and committed before the next begins. Section numbers refer to the spec.
 
+## Parity
+
+How much of the spec's command inventory (Appendix A: 1,851 commands, 2,178 listings once each
+place a command appears is counted) Paramaxis does. Each listing is Built, Partial (there, but
+clearly less), Missing, or N/A (needs the reference vendor's own services: its cloud, add-in
+store, visual programming, rendering products, or a 3D mouse). Parity is
+(Built + ½ Partial) / (listings − N/A). Count again at each release and add a column.
+
+| Area | Listings | 0.1.2 |
+|---|---|---|
+| Architecture | 63 | 93% |
+| Structure | 43 | 91% |
+| Quick Access Toolbar | 21 | 86% |
+| Text editor | 23 | 87% |
+| Annotate | 68 | 77% |
+| View control bar | 33 | 77% |
+| Modify | 87 | 75% |
+| View | 81 | 74% |
+| Navigation bar | 13 | 72% |
+| Application menu | 49 | 64% |
+| Massing & Site | 29 | 62% |
+| Insert | 33 | 60% |
+| Collaborate | 34 | 57% |
+| Snaps | 17 | 56% |
+| Systems | 53 | 51% |
+| Analyze | 66 | 51% |
+| Manage | 81 | 47% |
+| Context menu | 33 | 44% |
+| Concrete | 30 | 43% |
+| Steel | 30 | 38% |
+| Family editor, in-place and zones | 12 | 38% |
+| Contextual tabs | 1,072 | 35% |
+| Create (family editor) | 66 | 26% |
+| Steering wheel | 20 | 12% |
+| Drawing area, Properties panel, status bar | 7 | 7% |
+| Shortcut only | 62 | 7% |
+| View cube | 28 | 5% |
+| Home, Add-ins, Help | 24 | 100% |
+| **All** | **2,178** | **46%** (about 43% with each command once) |
+
+Counted on 27 December 2026 for 0.1.2: 905 Built, 138 Partial, 1,071 Missing, 64 N/A. The
+contextual tabs were judged panel by panel and are the least certain. A command that is there
+can still be shallower than the reference: see Known gaps below.
+
+The largest missing groups: reinforcement detailing and precast; steel fabrication (plates,
+bolts, welds, cuts); building services in depth (fittings as elements, insulation, sizing,
+routing, fabrication parts); spaces and zones; the analytical model and loads; the family
+editor's forms (sweeps, blends, revolves, adaptive and nested families); the view cube and
+steering wheel; join, cut, paint and split face; FBX, OBJ, STL, STEP, DGN and DWF; and selection
+sets, select by ID, review warnings and view range.
+
 ## Done
 
 1. Core model: families, types, parameters, levels, straight walls, undo (2.1–2.3, 2.12)
