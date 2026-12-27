@@ -44,12 +44,12 @@ need 4. Steps 6 and 7 also need the matching rule from step 5.
 
 - `paramaxis-core`: a solid held as a mesh, shared by every block with the same shape. Plans,
   sections, 3D and clash checks use it.
-- Import uses it wherever a shape is now simplified or skipped. Export writes it as it is.
+- Import uses it wherever a shape is now simplified or skipped.
+- A mesh is not exact for curves, as circles are read as 32 points. So the description of the shape is
+  kept as received too, shared in the same way, and export writes that back, unless the shape or
+  size was edited. The mesh is for views, sections and clash checks. (Decided by Martin Ball, 27 December 2026.)
 - Linked files use it too. `Linked` (`link.rs`) holds only upright prisms, and reading a link drops the
   import notes, so change both.
-- **To decide before starting (Martin):** a mesh is not exact for curves, as circles are read as 32
-  points. Either keep the received description of the shape for export, or have R10 allow a stated
-  approximation.
 - The list of what was lost is kept with the project and shown before export.
 - **Check:** the volume and extent of each block match the file's, before and after a round trip.
   The Revit structure sample keeps its 3,680 bars. Measure R17 here, as this step costs the most.
