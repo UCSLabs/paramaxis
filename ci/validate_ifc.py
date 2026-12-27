@@ -21,13 +21,15 @@ def problems(path):
     settings = ifcopenshell.geom.settings()
     products = [p for p in model.by_type("IfcProduct") if p.Representation]
     # A grid has lines and no body.
-    products = [p for p in products if not p.is_a("IfcGrid")]
+    lines = ifcopenshell.geom.settings()
+    lines.set("dimensionality", ifcopenshell.ifcopenshell_wrapper.CURVES_SURFACES_AND_SOLIDS)
     if not products:
         found.append("there is nothing with a shape in it")
     for product in products:
         try:
-            shape = ifcopenshell.geom.create_shape(settings, product)
-            if not shape.geometry.faces:
+            is_grid = product.is_a("IfcGrid")
+            shape = ifcopenshell.geom.create_shape(lines if is_grid else settings, product).geometry
+            if not (shape.edges if is_grid else shape.faces):
                 found.append(f"{product}: its shape is empty")
         except RuntimeError as e:
             found.append(f"{product}: {e}")
