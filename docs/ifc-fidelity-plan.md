@@ -1,6 +1,6 @@
 # IFC fidelity: implementation plan
 
-Status: awaiting Martin Ball's approval. Requirement numbers are from `docs/ifc-fidelity-spec.md`.
+Status: approved by Martin Ball, 27 December 2026. Requirement numbers are from `docs/ifc-fidelity-spec.md`.
 
 Each step is one pull request, usable by itself, with its tests, a line in `docs/roadmap.md` and
 its known gaps brought up to date. Steps 1 and 2 stand alone. Step 4 needs 3, and steps 5 to 7

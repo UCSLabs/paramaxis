@@ -1,6 +1,6 @@
 # IFC fidelity: specification
 
-Status: decisions agreed with Martin Ball, 27 December 2026; this document awaits his approval.
+Status: approved by Martin Ball, 27 December 2026.
 Terms are in `GLOSSARY.md`. The main decision is in
 `docs/adr/0002-keep-imported-elements-as-received.md`.
 
