@@ -4,15 +4,17 @@ Status: approved by Martin Ball, 27 December 2026. Requirement numbers are from 
 
 Each step is one pull request, usable by itself, with its tests, a line in `docs/roadmap.md` and
 its known gaps brought up to date. Steps 1 and 2 stand alone. Step 4 needs 3, and steps 5 to 7
-need 4.
+need 4. Steps 6 and 7 also need the matching rule from step 5.
 
 ## 1. Import never fails on one element (R1)
 
-- The whole import is one transaction, and `Document` refuses it at the end if any element is
+- Nearly all of the import is one transaction, and `Document` refuses it at the end if any element is
   invalid (`document.rs`, "no valid size, or no longer fit in their wall"). The message does not say
   what kind they are, so first find out what is refused in the Revit samples, and why. If the cause
   is ours, such as a wall read too short, fix that.
 - Then have each element checked as it is made, and make a block of any that would be refused.
+- Attaching walls to roofs comes afterwards and can also leave an opening with no wall around it. Do
+  it wall by wall, and leave a wall as it was measured if its roof does not suit it.
 - **Check:** a small test file for each cause found opens, with a note. The
   Revit architecture and services samples open.
 
@@ -43,6 +45,11 @@ need 4.
 - `paramaxis-core`: a solid held as a mesh, shared by every block with the same shape. Plans,
   sections, 3D and clash checks use it.
 - Import uses it wherever a shape is now simplified or skipped. Export writes it as it is.
+- Linked files use it too. `Linked` (`link.rs`) holds only upright prisms, and reading a link drops the
+  import notes, so change both.
+- **To decide before starting (Martin):** a mesh is not exact for curves, as circles are read as 32
+  points. Either keep the received description of the shape for export, or have R10 allow a stated
+  approximation.
 - The list of what was lost is kept with the project and shown before export.
 - **Check:** the volume and extent of each block match the file's, before and after a round trip.
   The Revit structure sample keeps its 3,680 bars. Measure R17 here, as this step costs the most.
@@ -69,5 +76,6 @@ need 4.
 
 ## Undoing it
 
-Steps 1, 2 and 5 to 7 can be reverted by themselves. Steps 3 and 4 change the file format: once
+Steps 1, 2, 6 and 7 can be reverted by themselves, and so can step 5 if the matching rule stays for
+steps 6 and 7. Steps 3 and 4 change the file format: once
 released, projects saved with them do not open in older versions, so fix forwards.

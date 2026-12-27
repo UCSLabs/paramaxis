@@ -53,7 +53,7 @@ An element is **edited** when its shape, size, position or type has been changed
 within 1%. The rounded inner corners of steel sections are left out of the comparison. Paramaxis
 does not draw them, so they are lost when such a member is written back, and the import notes say so.
 
-Linked IFC files use the same reader, so they show the same shapes.
+Linked IFC files show the same shapes, and say what was simplified or left out.
 
 ## Test files
 
