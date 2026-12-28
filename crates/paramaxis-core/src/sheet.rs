@@ -263,6 +263,9 @@ pub struct ProjectInfo {
     /// Where the project is, once a survey has said.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub survey: Option<crate::SurveyPoint>,
+    /// What it came with from another program.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub received: Option<Box<crate::ReceivedProject>>,
     /// The sun that casts shadows, once it is changed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sun: Option<crate::SunSettings>,

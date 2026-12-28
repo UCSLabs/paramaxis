@@ -89,6 +89,7 @@ fn comes_along(record: &Record) -> bool {
             | Record::AreaScheme(_)
             | Record::ColorScheme(_)
             | Record::System(_)
+            | Record::Received(_)
     )
 }
 
@@ -184,6 +185,9 @@ impl Transaction<'_> {
             found.left.insert(id);
             return Ok(());
         }
+        if let Record::Received(kept) = record {
+            return self.bring_received(source, id, kept, found);
+        }
         let family = match record {
             Record::Type(t) => Some(t.family),
             Record::Parameter(p) => match p.binding {
@@ -271,6 +275,36 @@ impl Transaction<'_> {
         Ok(())
     }
 
+    /// The same for what came with elements from another program. It has no
+    /// name, and is only the same as something here if all of it is.
+    fn bring_received(
+        &mut self,
+        source: &Document,
+        id: ElementId,
+        kept: &crate::Kept,
+        found: &mut Found,
+    ) -> Result<()> {
+        let mut kept = kept.clone();
+        if let crate::Kept::Data(item) = &mut kept {
+            let units = |doc: &Document| doc.project().received.map_or(vec![], |r| r.units);
+            let theirs = units(source);
+            if theirs != units(self) {
+                item.say_units(&theirs);
+            }
+        }
+        let record = self.brought_over(source, &Record::Received(Box::new(kept)), found)?;
+        let mut all = self.iter();
+        let twin = all.find(|(_, r)| **r == record).map(|(id, _)| id);
+        drop(all);
+        let here = twin.unwrap_or_else(|| {
+            let new = self.new_number();
+            self.write(new, Some(record));
+            new
+        });
+        found.renamed.insert(id, here);
+        Ok(())
+    }
+
     /// A record of another project as it is in this one.
     pub(crate) fn brought_over(
         &mut self,
@@ -345,6 +379,9 @@ impl Transaction<'_> {
                 Record::Instance(i) => {
                     (i.created, i.demolished, i.option) = (None, None, None);
                     (i.workset, i.pinned) = (None, false);
+                    if let Some(received) = &mut i.received {
+                        received.for_copy();
+                    }
                     if let Shape::Drafting(d) = &mut i.shape {
                         // It is put on a view of this project further on.
                         was_on = Some(d.side.filter(|s| matches!(s, Side::Sheet(_))));

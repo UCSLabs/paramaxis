@@ -434,6 +434,7 @@ Missing in the table above was not checked.
 350. Sweeps of any profile along a path, and revolves that are hollow or go part way round (16.5)
 351. IFC files open even if some of what is in them cannot be built here, with notes of what became only a shape and why
 352. Exported IFC checked by IfcOpenShell on every change: the schema, its rules and every shape, for walls, openings, slabs, roofs, structure with reinforcement, services, stairs, ramps, railings and site
+353. What is opened from an IFC file keeps its identifiers, types, properties, quantities, classifications and place in the world, shown in Properties and written back
 
 Cloud features are excluded, as in the spec (21).
 
@@ -755,8 +756,14 @@ engineer to look at the results of the structural and energy checks.
 - IFC import makes native levels, grids, walls, floors, ceilings, roofs, doors,
   windows, openings and rooms. Everything else, stairs included, becomes a family
   of upright blocks, and shapes that are not upright become the block that holds
-  them. Property sets and identifiers are not kept, curtain walls get the standard
+  them. Curtain walls get the standard
   grid, and there are no class mappings or templates. `docs/ifc-fidelity-spec.md` says what is planned.
+- Identifiers and data from IFC files are kept for elements, their types, the project, site, building
+  and storeys. Those of systems, ports, materials and the parts of assemblies are not, nor are the
+  lining and panel properties of doors and windows. Quantities of the project, site, building,
+  storeys and grids are always dropped, and so are those of a floor that comes in as two parts.
+  Data stays in the project after the elements it came with are deleted. A value that
+  breaks a rule of IFC goes back as it came, such as the slope of 0 that Revit writes.
 - IFC export is checked by IfcOpenShell and by this program's own reader. It still needs opening
   in other programs, such as Revit.
 - Openings with nothing in them are cut in imported walls as rectangles, whatever their shape. One

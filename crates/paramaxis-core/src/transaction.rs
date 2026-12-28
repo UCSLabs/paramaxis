@@ -127,7 +127,14 @@ impl<'a> Transaction<'a> {
         self.doc.allocate()
     }
 
-    pub(crate) fn add(&mut self, record: Record) -> ElementId {
+    pub(crate) fn add(&mut self, mut record: Record) -> ElementId {
+        // Everything new comes by here, copies among them, and it is not what
+        // another program knows by the same identifier.
+        if let Record::Instance(i) = &mut record
+            && let Some(received) = &mut i.received
+        {
+            received.for_copy();
+        }
         let id = self.doc.allocate();
         self.write(id, Some(record));
         id
@@ -672,6 +679,7 @@ impl<'a> Transaction<'a> {
             line_style: None,
             pinned: false,
             values,
+            received: None,
         }))
     }
 

@@ -89,6 +89,12 @@ pub fn view<'a>(doc: &Document, draft: &Draft) -> Element<'a, Message> {
             .text_size(TEXT_SIZE)
             .on_toggle(Message::Demolition),
         note("Walls, floors, doors and so on say whether they are new, existing or to come down."),
+        doc.goes_back_newer().map(|was| {
+            text(format!(
+                "This project came from {was}. It goes back as IFC4."
+            ))
+            .size(TEXT_SIZE)
+        }),
         space().height(Fill),
         row![
             space().width(Fill),

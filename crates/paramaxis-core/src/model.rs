@@ -197,6 +197,9 @@ pub(crate) struct Instance {
     pub pinned: bool,
     #[serde(with = "pairs", default, skip_serializing_if = "Values::is_empty")]
     pub values: Values,
+    /// What it came with from another program.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub received: Option<Box<crate::Received>>,
 }
 
 impl Instance {
@@ -782,6 +785,8 @@ pub(crate) enum Record {
     Load(crate::Load),
     Monitor(crate::Monitor),
     Upright(crate::Upright),
+    /// What came with elements from another program, that several can share.
+    Received(Box<crate::Kept>),
 }
 
 impl Record {

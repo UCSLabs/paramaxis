@@ -48,15 +48,13 @@ need 4. Steps 6 and 7 also need the matching rule from step 5.
 
 ### Found by the first part of the fourth round (28 December 2026)
 
-The second part, a new model from Revit, is still being made. Bring steps 4 to 7 up to date when it is in.
-
 - Revit goes by the GlobalId and not the position when a link is reloaded. A wall with a new one
   lost its tag and dimension (R4, step 3).
 - Revit itself keeps the GlobalId, class and name of what it opens and sends back, but loses
   systems, ports, assemblies and classifications. We cannot prevent that.
 - Our map reference is right when a file is linked. When it is opened instead, Revit reads its metres
   as millimetres. Models written far from the origin are 560 km out when opened, but right when
-  linked. This matters for R9, so decide it in step 3.
+  linked. Decided in step 3: models go back at the coordinates they came with (R9).
 - Walls without a layer set usage came in half their thickness out of place. We write one for walls
   with layers. Keep it when received materials are written back (R18, step 4).
 
@@ -72,6 +70,35 @@ The second part, a new model from Revit, is still being made. Bring steps 4 to 7
 - Properties: a read-only section for each received set.
 - **Check:** a round trip with no edits keeps every GlobalId, property and position. With one wall
   split and one element copied, only the new ones have new GlobalIds.
+
+### As built (28 December 2026)
+
+- Their types are records of their own, which elements point to, and not part of our types: import
+  makes types to suit shapes, so one of theirs can be several of ours, or the other way round. An
+  element that is given another type here no longer goes back with theirs.
+- Whether an element was edited is not recorded. It is measured on import and again on export, and
+  its quantities are dropped if the two differ.
+- A copy loses its identity in `Transaction::add`, which everything new comes by, and in `adopt.rs`
+  for pastes from another project.
+- Models far away are moved near the origin to be drawn exactly, and that move goes back as the
+  placement of the site. Everything is where it was, but a site that was only a little way from the
+  origin goes back without a placement of its own.
+- What is not kept is under known gaps in `docs/roadmap.md`.
+
+### Found by the second part of the fourth round (28 December 2026)
+
+A new model from Revit with one of nearly everything, and a copy with six edits.
+
+- Revit does as R5 says: the part of a split wall with its start keeps the GlobalId, and copies get
+  new ones, as do their openings.
+- Step 4: boilers, pumps, dampers, sockets and switches come as `IfcBuildingElementProxy`, so
+  some blocks rightly go back as proxies. The ground is `IfcGeographicElement` in IFC4 and a proxy
+  in IFC2x3.
+- Step 5: braces and the members of trusses are `IfcMember` and not `IfcBeam`.
+- Step 6: deleting the only pipe of a system also takes away the system and the ports.
+- Step 7: in IFC4, Revit leaves the riser and tread numbers of a flight empty and gives them in
+  `Pset_StairFlightCommon`. In IFC2x3 the flight has them, but its riser height and tread length are
+  in feet whatever the units of the file, so take those from the shape. Stringers are `IfcMember` parts of the stair.
 
 ## 4. Exact shapes, kinds and materials for blocks (R10 to R12, R18)
 

@@ -1059,7 +1059,7 @@ fn moved(frame: &Frame, points: Loop) -> Loop {
 }
 
 /// The way back from a frame that does not scale.
-fn invert(frame: &Frame) -> Frame {
+pub fn invert(frame: &Frame) -> Frame {
     let [x, y, z] = frame.axes;
     let back = Frame {
         axes: [0, 1, 2].map(|i| [x[i], y[i], z[i]]),

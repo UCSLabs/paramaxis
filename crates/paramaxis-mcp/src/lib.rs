@@ -677,8 +677,13 @@ impl Server {
                 write_ifc(doc, &model, &name, &when)
             }
         };
+        let newer = project.doc.goes_back_newer().filter(|_| !energy);
         write(&path, text.as_bytes())?;
-        Ok(json!({"exported": path.display().to_string()}))
+        let mut done = json!({"exported": path.display().to_string()});
+        if let Some(was) = newer {
+            done["note"] = format!("this project came from {was}, and goes back as IFC4").into();
+        }
+        Ok(done)
     }
 }
 
