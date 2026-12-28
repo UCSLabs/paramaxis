@@ -209,7 +209,17 @@ impl SlabShape {
         if self.faces.is_empty() {
             return self.covers(p).then_some(self.bottom);
         }
-        let face = self.faces.iter().find(|f| f.covers(p))?;
+        let at = |x: f64, y: f64| {
+            let p = Point2::new(p.x + x, p.y + y);
+            self.faces.iter().find(|f| f.covers(p))
+        };
+        // Right on a ridge, rounding can leave it between two faces.
+        let beside = || {
+            let around = [(0.1, 0.0), (-0.1, 0.0), (0.0, 0.1), (0.0, -0.1)];
+            let mut around = around.into_iter().filter(|_| self.covers(p));
+            around.find_map(|(x, y)| at(x, y))
+        };
+        let face = at(0.0, 0.0).or_else(beside)?;
         Some(self.bottom + face.height_at(p))
     }
 

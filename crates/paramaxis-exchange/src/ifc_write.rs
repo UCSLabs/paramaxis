@@ -1171,6 +1171,11 @@ fn sloping(slab: &SlabShape) -> Body {
         faces.push(under.into_iter().rev().collect());
         tops.push(over);
     }
+    // An opening can divide a face up to an edge that it shares with one that is whole. Both need
+    // the corner that makes, or they do not meet there.
+    for face in faces.iter_mut().chain(&mut tops) {
+        *face = with_corners_between(&points, face);
+    }
     // Sides wherever no other face carries on from this one.
     let edges = |f: &Vec<usize>| {
         let next = f.iter().copied().cycle().skip(1);
@@ -1184,6 +1189,28 @@ fn sloping(slab: &SlabShape) -> Body {
     }
     faces.extend(tops);
     Body::Mesh { points, faces }
+}
+
+/// The same face, with every point of others that lies along one of its edges as a corner.
+fn with_corners_between(points: &[[f64; 3]], face: &[usize]) -> Vec<usize> {
+    let mut corners = vec![];
+    for (i, &a) in face.iter().enumerate() {
+        corners.push(a);
+        let b = face[(i + 1) % face.len()];
+        let along: [f64; 3] = std::array::from_fn(|k| points[b][k] - points[a][k]);
+        let length = along.iter().map(|d| d * d).sum::<f64>().sqrt();
+        let between = points.iter().enumerate().filter_map(|(n, p)| {
+            let from: [f64; 3] = std::array::from_fn(|k| p[k] - points[a][k]);
+            let far = from.iter().zip(along).map(|(f, d)| f * d).sum::<f64>() / length;
+            let off = (0..3).map(|k| (from[k] - along[k] * far / length).powi(2));
+            let is_on = !face.contains(&n) && far > 0.0 && far < length;
+            (is_on && off.sum::<f64>().sqrt() < 0.1).then_some((far, n))
+        });
+        let mut between: Vec<_> = between.collect();
+        between.sort_by(|x, y| x.0.total_cmp(&y.0));
+        corners.extend(between.into_iter().map(|(_, n)| n));
+    }
+    corners
 }
 
 fn anticlockwise(mut outline: Loop) -> Loop {
@@ -1312,7 +1339,15 @@ mod tests {
             f.iter().copied().zip(next).collect()
         };
         let all: Vec<_> = faces.iter().flat_map(sides).collect();
-        all.iter().all(|(a, b)| all.contains(&(*b, *a)))
+        // Once each way, or there are walls inside it.
+        let once: BTreeSet<_> = all.iter().collect();
+        once.len() == all.len() && all.iter().all(|(a, b)| once.contains(&(*b, *a)))
+    }
+
+    #[test]
+    fn corners_of_a_thin_face_are_not_put_in_twice() {
+        let points = [[0.0; 3], [1000.0, 0.0, 0.0], [500.0, 0.05, 0.0]];
+        assert_eq!(with_corners_between(&points, &[0, 1, 2]), [0, 1, 2]);
     }
 
     #[test]
