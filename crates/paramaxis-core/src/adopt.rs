@@ -89,6 +89,7 @@ fn comes_along(record: &Record) -> bool {
             | Record::AreaScheme(_)
             | Record::ColorScheme(_)
             | Record::System(_)
+            | Record::Received(_)
     )
 }
 
@@ -132,6 +133,12 @@ impl Transaction<'_> {
     /// What in this project does for a record of another, going by its name.
     fn twin(&self, source: &Document, id: ElementId, renamed: &Renamed) -> Option<ElementId> {
         let wanted = source.record(id).ok()?;
+        if let Record::Received(_) = wanted {
+            // It has no name, and is only the same if all of it is.
+            let mine = carried(wanted, renamed).ok()?.0;
+            let mut all = self.iter();
+            return all.find(|(_, r)| **r == mine).map(|(id, _)| id);
+        }
         let name = source.name(id).ok();
         let mut others = self.others();
         let is_twin = |(here, record): &(ElementId, &Record)| match (record, wanted) {
@@ -345,6 +352,9 @@ impl Transaction<'_> {
                 Record::Instance(i) => {
                     (i.created, i.demolished, i.option) = (None, None, None);
                     (i.workset, i.pinned) = (None, false);
+                    if let Some(received) = &mut i.received {
+                        received.for_copy();
+                    }
                     if let Shape::Drafting(d) = &mut i.shape {
                         // It is put on a view of this project further on.
                         was_on = Some(d.side.filter(|s| matches!(s, Side::Sheet(_))));

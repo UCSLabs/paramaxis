@@ -333,9 +333,34 @@ pub fn view<'a>(
         .spacing(3)
         .padding(8);
     let rows = parameter_rows(rows, doc, common, drafts, folded);
+    let rows = rows.push(
+        (selected.len() == 1)
+            .then(|| received(doc, *first))
+            .flatten(),
+    );
     mouse_area(scrollable(rows).width(Fill).height(Fill))
         .on_exit(Message::Left)
         .into()
+}
+
+/// What an element came with from another program, which is only to be read.
+fn received<'a>(doc: &Document, id: ElementId) -> Option<Element<'a, Message>> {
+    let sets = doc.received_shown(id);
+    if sets.is_empty() {
+        return None;
+    }
+    let quiet = |words: String| text(words).size(TEXT_SIZE).style(text::secondary);
+    let title = "Received from another program. It may no longer be right if this was edited.";
+    let mut rows = column![quiet(title.into())].spacing(4).padding([6, 5]);
+    for (set, values) in sets {
+        rows = rows.push(text(set).size(TEXT_SIZE));
+        for (name, value) in values {
+            let name = container(quiet(name)).width(FillPortion(5));
+            let value = container(text(value).size(TEXT_SIZE)).width(FillPortion(6));
+            rows = rows.push(row![name, value].spacing(6));
+        }
+    }
+    Some(rows.into())
 }
 
 /// So many of a category, among what is selected.

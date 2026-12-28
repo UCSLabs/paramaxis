@@ -364,7 +364,8 @@ impl Document {
                 | Record::Combination(_)
                 | Record::Load(_)
                 | Record::Monitor(_)
-                | Record::Upright(_))
+                | Record::Upright(_)
+                | Record::Received(_))
         )
     }
 

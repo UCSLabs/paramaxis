@@ -61,7 +61,8 @@ fn alters_framing(record: &Record) -> bool {
 #[derive(Debug, Clone)]
 pub struct Document {
     pub(crate) records: BTreeMap<ElementId, Arc<Record>>,
-    /// Those that are not elements, such as types and views.
+    /// Those that are not elements, such as types and views. What came with
+    /// elements is not among them, as there can be thousands.
     pub(crate) others: BTreeSet<ElementId>,
     pub(crate) next_id: u64,
     pub(crate) undo: Vec<Step>,
@@ -527,7 +528,7 @@ impl Document {
     /// Every record is written here, to keep count of what is not an element.
     pub(crate) fn put(&mut self, id: ElementId, record: Arc<Record>) {
         match *record {
-            Record::Instance(_) => self.others.remove(&id),
+            Record::Instance(_) | Record::Received(_) => self.others.remove(&id),
             _ => self.others.insert(id),
         };
         let is_framing = alters_framing(&record);
@@ -841,7 +842,9 @@ impl Document {
             Record::Circuit(_) | Record::Load(_) | Record::Monitor(_) | Record::Upright(_) => {
                 Err(wrong_kind(id, "named element"))
             }
-            Record::Style(_) | Record::Project(_) => Err(wrong_kind(id, "named element")),
+            Record::Style(_) | Record::Project(_) | Record::Received(_) => {
+                Err(wrong_kind(id, "named element"))
+            }
         }
     }
 
@@ -3427,6 +3430,7 @@ impl Document {
             | Record::LoadCase(_)
             | Record::Load(_)
             | Record::Monitor(_)
+            | Record::Received(_)
             => {}
         }
         Ok(record)

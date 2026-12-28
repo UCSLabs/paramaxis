@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use paramaxis_core::*;
 use paramaxis_exchange::{Imported, read_ifc, write_ifc};
@@ -398,6 +398,12 @@ fn services_go_out_in_their_systems() {
 
 /// How many values each kind of entity has, from the published schema.
 const COUNTS: &[(&str, usize)] = &[
+    ("IFCRELDEFINESBYTYPE", 6),
+    ("IFCDOORTYPE", 13),
+    ("IFCFURNITURETYPE", 11),
+    ("IFCREINFORCINGBARTYPE", 16),
+    ("IFCSPACETYPE", 11),
+    ("IFCWINDOWTYPE", 13),
     ("IFCAPPLICATION", 4),
     ("IFCARBITRARYCLOSEDPROFILEDEF", 3),
     ("IFCARBITRARYPROFILEDEFWITHVOIDS", 4),
@@ -493,8 +499,10 @@ fn fits_the_schema(doc: &Document) {
     let entities: Vec<_> = lines.map(|l| entity(l).expect(l)).collect();
     let mut guids = std::collections::BTreeSet::new();
     for (id, kind, values) in &entities {
-        let expected = COUNTS.iter().find(|(k, _)| k == kind);
-        let expected = expected.unwrap_or_else(|| panic!("{kind} is unexpected")).1;
+        let expected = COUNTS.iter().find(|(k, _)| k == kind).map(|(_, n)| *n);
+        // Most types have the same, and it is IfcOpenShell that checks them all.
+        let expected = expected.or(kind.ends_with("TYPE").then_some(10));
+        let expected = expected.unwrap_or_else(|| panic!("{kind} is unexpected"));
         assert_eq!(values.len(), expected, "{kind}: {values:?}");
         for part in values.join(",").split('#').skip(1) {
             let digits: String = part.chars().take_while(char::is_ascii_digit).collect();
@@ -1667,9 +1675,13 @@ fn an_office_from_revit_comes_back_the_size_revit_says() {
 
 /// How many columns a file says are load-bearing, and how many it says are not.
 fn load_bearing(text: &str) -> [usize; 2] {
+    let read = Read::new(text);
+    let columns: Vec<_> = read.known(|k| k == "IFCCOLUMN").into_keys().collect();
+    let data = read.data(false);
     ["T", "F"].map(|is| {
-        let value = format!("'LoadBearing',$,IFCBOOLEAN(.{is}.)");
-        text.matches(&value).count()
+        let said = format!("'Pset_ColumnCommon'/'LoadBearing'=IFCBOOLEAN(.{is}.)");
+        let says = |c: &&String| data.get(*c).is_some_and(|d| d.contains(&said));
+        columns.iter().filter(says).count()
     })
 }
 
@@ -1798,6 +1810,457 @@ fn load_bearing_is_found_wherever_a_file_says_it() {
     })
     .unwrap();
     assert_eq!(load_bearing(&there_and_back(&doc).0), [1, 0]);
+}
+
+/// A value with its number, if it is one, to nine figures and in radians.
+fn alike(value: &str, degrees: bool) -> String {
+    let parts = value.split_once('(').zip(value.strip_suffix(')'));
+    let number = parts.and_then(|((kind, rest), _)| {
+        let number: f64 = rest.trim_end_matches(')').parse().ok()?;
+        Some((kind, number))
+    });
+    let bare = value.parse::<f64>().ok().map(|n| ("", n));
+    match number.or(bare) {
+        Some((kind, n)) if degrees && kind.contains("PLANEANGLE") => {
+            format!("{kind} {:.8e}", n.to_radians())
+        }
+        Some((kind, n)) => format!("{kind} {n:.8e}"),
+        None => value.into(),
+    }
+}
+
+/// A file's entities by number, and what each says with those in it written out.
+struct Read(BTreeMap<u64, (String, Vec<String>)>);
+
+impl Read {
+    fn new(text: &str) -> Self {
+        let joined = text.replace("\r\n", "\n").replace(";\n", ";\u{1}");
+        let joined = joined.replace('\n', "");
+        let lines = joined.split('\u{1}').map(|l| l.replacen("= ", "=", 1));
+        let all = lines.filter_map(|l| {
+            let (id, kind, values) = entity(l.trim())?;
+            Some((id, (kind.trim().to_string(), values)))
+        });
+        Self(all.collect())
+    }
+
+    fn ids(text: &str) -> Vec<u64> {
+        let parts = text.split('#').skip(1);
+        let digits = |p: &str| {
+            p.chars()
+                .take_while(char::is_ascii_digit)
+                .collect::<String>()
+        };
+        parts.filter_map(|p| digits(p).parse().ok()).collect()
+    }
+
+    /// The identifiers of everything of the kinds wanted.
+    fn known(&self, wanted: impl Fn(&str) -> bool) -> BTreeMap<String, u64> {
+        let all = self.0.iter().filter(|(_, (kind, _))| wanted(kind));
+        all.map(|(id, (_, v))| (v[0].clone(), *id)).collect()
+    }
+
+    /// A value, with whatever it refers to written out.
+    fn said(&self, value: &str, degrees: bool) -> String {
+        let inner = Self::ids(value).into_iter().map(|id| {
+            let (kind, values) = &self.0[&id];
+            let values = values.iter().map(|v| self.said(v, degrees));
+            format!("{kind}{:?}", values.collect::<Vec<_>>())
+        });
+        match value.contains('#') {
+            true => inner.collect(),
+            false => alike(value, degrees),
+        }
+    }
+
+    /// `Set/Property=value` for all that is said of each thing, by its identifier.
+    fn data(&self, quantities: bool) -> BTreeMap<String, BTreeSet<String>> {
+        let mut all: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        let mut units = self.0.values();
+        let degrees =
+            units.any(|(k, v)| k == "IFCCONVERSIONBASEDUNIT" && v[1] == ".PLANEANGLEUNIT.");
+        let mut give = |to: u64, set: u64| {
+            let (kind, set) = &self.0[&set];
+            let ours = set[2] == "'Paramaxis'";
+            if ours || (kind == "IFCELEMENTQUANTITY") != quantities {
+                return;
+            }
+            let own = all.entry(self.0[&to].1[0].clone()).or_default();
+            if kind.starts_with("IFCCLASSIFICATION") {
+                own.insert(format!("{}={}", set[1], set[0]));
+                return;
+            }
+            if !(kind == "IFCPROPERTYSET" || quantities) {
+                return;
+            }
+            for id in Self::ids(set.last().unwrap()) {
+                let (kind, p) = &self.0[&id];
+                let at = if kind.starts_with("IFCQUANTITY") {
+                    3
+                } else {
+                    2
+                };
+                let value = self.said(&p[at], degrees);
+                own.insert(format!("{}/{}={value}", set[2], p[0]));
+            }
+        };
+        for (kind, v) in self.0.values() {
+            match kind.as_str() {
+                "IFCRELDEFINESBYPROPERTIES" | "IFCRELASSOCIATESCLASSIFICATION" => {
+                    for to in Self::ids(&v[4]) {
+                        Self::ids(&v[5]).into_iter().for_each(|set| give(to, set));
+                    }
+                }
+                _ => {}
+            }
+        }
+        for (id, (kind, v)) in &self.0 {
+            if (kind.ends_with("TYPE") || kind.ends_with("STYLE")) && v.len() > 8 {
+                Self::ids(&v[5]).into_iter().for_each(|set| give(*id, set));
+            }
+        }
+        all
+    }
+}
+
+/// Elements that are written with their storey, but not their parts.
+fn is_element(kind: &str) -> bool {
+    [
+        "IFCWALL",
+        "IFCDOOR",
+        "IFCWINDOW",
+        "IFCSLAB",
+        "IFCROOF",
+        "IFCCOLUMN",
+        "IFCCOVERING",
+        "IFCOPENINGELEMENT",
+        "IFCCURTAINWALL",
+        "IFCBUILDINGELEMENTPROXY",
+        "IFCFURNITURE",
+        "IFCSANITARYTERMINAL",
+        "IFCLIGHTFIXTURE",
+        "IFCSPACE",
+        "IFCBUILDINGSTOREY",
+        "IFCPROJECT",
+        "IFCSITE",
+        "IFCBUILDING",
+        "IFCGRID",
+    ]
+    .contains(&kind)
+}
+
+#[test]
+fn what_is_not_edited_goes_back_as_it_came() {
+    for version in ["IFC4", "IFC2x3"] {
+        let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/samples");
+        let path = format!("{folder}/Sample-Two-Storey-Office-{version}.ifc");
+        let came = Read::new(&std::fs::read_to_string(path).unwrap());
+        let imported = office(version);
+        // Saved and opened again on the way.
+        let doc = Document::from_file(&imported.doc.to_file()).unwrap();
+        let (text, again) = there_and_back(&doc);
+        let went = Read::new(&text);
+        let theirs = came.known(|k| k.starts_with("IFC"));
+        let ours = went.known(is_element);
+        assert!(ours.len() > 300, "{version}: {}", ours.len());
+        let new = ours.iter().filter(|(g, _)| !theirs.contains_key(*g));
+        let new: Vec<_> = new.map(|(_, id)| &went.0[id]).collect();
+        // One floor is in two parts, which are two floors here. One of them is new.
+        let is_floor = new.iter().all(|(kind, _)| kind == "IFCSLAB");
+        assert!(is_floor && new.len() <= 1, "{version} {new:?}");
+        // The same for types, and nothing has two.
+        let types = went.known(|k| k.ends_with("TYPE") && !k.starts_with("IFCREL"));
+        let new = types.iter().filter(|(g, _)| !theirs.contains_key(*g));
+        let new: Vec<_> = new.map(|(_, id)| &went.0[id]).collect();
+        assert!(new.is_empty(), "{version} {new:?}");
+        let rooted = went
+            .0
+            .values()
+            .filter(|(_, v)| v[0].len() == 24 && v.len() > 3 && v[1] == "#6");
+        let rooted: Vec<_> = rooted.map(|(_, v)| &v[0]).collect();
+        let different: BTreeSet<_> = rooted.iter().collect();
+        assert_eq!(rooted.len(), different.len());
+
+        let is_whole = |g: &String| {
+            let kind = &went.0[&ours[g]].0;
+            [
+                "IFCPROJECT",
+                "IFCSITE",
+                "IFCBUILDING",
+                "IFCBUILDINGSTOREY",
+                "IFCGRID",
+            ]
+            .contains(&kind.as_str())
+        };
+        for quantities in [false, true] {
+            let (was, now) = (came.data(quantities), went.data(quantities));
+            let (mut count, mut in_parts) = (0, 0);
+            // The older file was made without any.
+            let no_sums = quantities && version == "IFC2x3";
+            for id in ours.keys().chain(types.keys()) {
+                if !theirs.contains_key(id) {
+                    continue;
+                }
+                // Those of a whole building are not looked into.
+                if quantities && ours.contains_key(id) && is_whole(id) {
+                    continue;
+                }
+                let none = BTreeSet::new();
+                let (was, now) = (was.get(id).unwrap_or(&none), now.get(id).unwrap_or(&none));
+                // Quantities of the floor in two parts are of neither.
+                if quantities && now.is_empty() && !was.is_empty() {
+                    assert_eq!(went.0[&ours[id]].0, "IFCSLAB");
+                    in_parts += 1;
+                    continue;
+                }
+                count += was.len();
+                let gone: Vec<_> = was.difference(now).collect();
+                let added: Vec<_> = now.difference(was).collect();
+                assert!(
+                    gone.is_empty() && added.is_empty(),
+                    "{version} {id}: {gone:?} {added:?}"
+                );
+            }
+            assert!(
+                (count > 100 || no_sums) && in_parts <= 1,
+                "{version} {quantities} {count} {in_parts}"
+            );
+        }
+        // And once more is no different.
+        let (text, _) = there_and_back(&again.doc);
+        let twice = Read::new(&text);
+        assert_eq!(twice.known(is_element).len(), ours.len());
+        assert!(twice.known(is_element).keys().eq(ours.keys()));
+        assert_eq!(twice.data(false), went.data(false));
+    }
+}
+
+#[test]
+fn only_what_is_new_has_a_new_identifier() {
+    let mut doc = office("IFC4").doc;
+    let before = Read::new(&there_and_back(&doc).0);
+    let id_of = |doc: &Document, id| doc.received(id).unwrap().global_id.clone();
+    let walls = BuildingModel::new(&doc);
+    let has_no_doors = walls
+        .walls()
+        .iter()
+        .filter(|(_, w)| w.openings().is_empty());
+    let mut plain = has_no_doors.map(|(id, _)| *id);
+    let (split, copied, moved) = (plain.next(), plain.next(), plain.next());
+    let [split, copied, moved] = [split, copied, moved].map(Option::unwrap);
+    let (rest, copies) = doc
+        .transact("Edit", |t| {
+            let line = t.wall_geometry(split)?.centerline;
+            let rest = t.split_wall(split, line.at(line.length() / 2.0))?;
+            let by = Transform::translation(50_000.0, 0.0);
+            let copies = t.copy(&[copied].into(), &by)?;
+            t.transform(&[moved].into(), &by)?;
+            Ok((rest, copies))
+        })
+        .unwrap();
+    for id in [split, copied, moved] {
+        assert!(id_of(&doc, id).is_some());
+    }
+    assert_eq!(id_of(&doc, rest), None);
+    assert_eq!(id_of(&doc, copies[0]), None);
+    assert_eq!(
+        doc.received(rest).unwrap().data,
+        doc.received(split).unwrap().data
+    );
+
+    let after = Read::new(&there_and_back(&doc).0);
+    // A room can be left open by a wall that has gone.
+    let wanted = |k: &str| is_element(k) && k != "IFCSPACE";
+    let (was, now) = (before.known(wanted), after.known(wanted));
+    let gone: Vec<_> = was.iter().filter(|(g, _)| !now.contains_key(*g)).collect();
+    let gone: Vec<_> = gone.iter().map(|(_, id)| &before.0[id]).collect();
+    assert!(gone.is_empty(), "{gone:?}");
+    assert_eq!(now.len(), was.len() + 2);
+    // Data stays, but quantities only for what is as it was.
+    let quoted = |id| format!("'{}'", id_of(&doc, id).unwrap());
+    let (data, sums) = (after.data(false), after.data(true));
+    for id in [split, moved] {
+        assert_eq!(data[&quoted(id)], before.data(false)[&quoted(id)]);
+        assert!(!sums.contains_key(&quoted(id)));
+    }
+    assert_eq!(sums[&quoted(copied)], before.data(true)[&quoted(copied)]);
+
+    // Undone, it is as it was.
+    doc.undo(1);
+    let undone = Read::new(&there_and_back(&doc).0);
+    assert_eq!(undone.data(true), before.data(true));
+}
+
+fn walls_of(doc: &Document) -> Vec<ElementId> {
+    BuildingModel::new(doc).walls().keys().copied().collect()
+}
+
+/// Where the lowest corner of the first wall is in a file, by its placements.
+fn first_wall(text: &str) -> [f64; 3] {
+    let read = Read::new(text);
+    let numbers = |v: &str| {
+        let v = v.trim_matches(['(', ')']).split(',');
+        v.map(|n| n.parse::<f64>().unwrap()).collect::<Vec<_>>()
+    };
+    let wall = read.0.values().find(|(k, _)| k == "IFCWALL").unwrap();
+    let shape = &read.0[&Read::ids(&wall.1[6])[0]];
+    let body = &read.0[Read::ids(&shape.1[2]).last().unwrap()];
+    let solid = &read.0[&Read::ids(&body.1[3])[0]];
+    let outline = &read.0[&Read::ids(&read.0[&Read::ids(&solid.1[0])[0]].1[2])[0]];
+    let corner = numbers(&read.0[&Read::ids(&outline.1[0])[0]].1[0]);
+    let mut p = [corner[0], corner[1], 0.0];
+    let mut at = Read::ids(&wall.1[5]).first().copied();
+    while let Some(id) = at {
+        let placed = &read.0[&id].1;
+        let axes = &read.0[&Read::ids(&placed[1])[0]].1;
+        let o = numbers(&read.0[&Read::ids(&axes[0])[0]].1[0]);
+        let x = match Read::ids(&axes[2]).first() {
+            Some(x) => numbers(&read.0[x].1[0]),
+            None => vec![1.0, 0.0],
+        };
+        p = [
+            o[0] + p[0] * x[0] - p[1] * x[1],
+            o[1] + p[0] * x[1] + p[1] * x[0],
+            o[2] + p[2],
+        ];
+        at = Read::ids(&placed[0]).first().copied();
+    }
+    p
+}
+
+#[test]
+fn a_site_far_away_goes_back_where_it_was() {
+    let near = there_and_back(&house()).0;
+    // As Revit writes shared coordinates: the site itself is there, and turned.
+    let site = near.lines().find(|l| l.contains("=IFCSITE(")).unwrap();
+    let place = entity(site).unwrap().2[5].clone();
+    let line = near
+        .lines()
+        .find(|l| l.starts_with(&format!("{place}=")))
+        .unwrap();
+    let far = near.replacen(
+        line,
+        &format!(
+            "#900001=IFCCARTESIANPOINT((530000000.,180000000.,25000.));
+#900002=IFCDIRECTION((0.,0.,1.));
+#900003=IFCDIRECTION((0.939692620785908,0.342020143325669,0.));
+#900004=IFCAXIS2PLACEMENT3D(#900001,#900002,#900003);
+{place}=IFCLOCALPLACEMENT($,#900004);"
+        ),
+        1,
+    );
+    let first = read_ifc(&far).unwrap();
+    // It is upright on the plan, with its levels as they were.
+    let (doc, plain) = (&first.doc, read_ifc(&near).unwrap().doc);
+    let heights = |doc: &Document| {
+        let levels = doc.levels().into_iter();
+        levels
+            .map(|l| doc.elevation(l).unwrap())
+            .collect::<Vec<_>>()
+    };
+    for (a, b) in heights(doc).iter().zip(heights(&plain)) {
+        assert!((a - b).abs() < 1e-3, "{a} {b}");
+    }
+    for (a, b) in walls_of(doc).into_iter().zip(walls_of(&plain)) {
+        let (a, b) = (
+            doc.wall_geometry(a).unwrap(),
+            plain.wall_geometry(b).unwrap(),
+        );
+        let (a, b) = (a.centerline, b.centerline);
+        assert!((a.start.x - b.start.x).hypot(a.start.y - b.start.y) < 0.01);
+    }
+    let survey = doc.survey();
+    assert!((survey.turn - 20.0).abs() < 1e-5 && (survey.height(0.0) - 25_000.0).abs() < 0.01);
+    let there = survey.of(at(0.0, 0.0));
+    assert!((there.x - 530e6).hypot(there.y - 180e6) < 0.01);
+    // Twice, as errors could add up.
+    let (once, again) = there_and_back(doc);
+    let twice = there_and_back(&again.doc).0;
+    for text in [&once, &twice] {
+        assert!(!text.contains("IFCMAPCONVERSION"));
+        let (a, b) = (first_wall(&far), first_wall(text));
+        assert!((0..3).all(|i| (a[i] - b[i]).abs() < 0.01), "{a:?} {b:?}");
+    }
+    // Once there is more to say of where that is, it is said of the file's origin.
+    let mut doc = first.doc;
+    doc.transact("Survey", |t| {
+        let point = t.survey_point().unwrap();
+        t.set_survey_point(Some(SurveyPoint {
+            east: point.east + 5000.0,
+            grid: "EPSG:27700".into(),
+            ..point
+        }))
+    })
+    .unwrap();
+    let (text, back) = there_and_back(&doc);
+    assert!(text.contains("IFCMAPCONVERSION") && text.contains(",5.,0.,0.,1.,0.,0.001)"));
+    let there = back.doc.survey().of(at(0.0, 0.0));
+    assert!(
+        (there.x - 530_005_000.0).hypot(there.y - 180e6) < 0.1,
+        "{there:?}"
+    );
+}
+
+#[test]
+fn received_values_are_in_the_units_written() {
+    let text = there_and_back(&house()).0;
+    let wall = text
+        .lines()
+        .filter_map(entity)
+        .find(|e| e.1 == "IFCWALL")
+        .unwrap()
+        .0;
+    let mm = "IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.)";
+    let more = format!(
+        "#900001=IFCPROPERTYSINGLEVALUE('Long',$,IFCLENGTHMEASURE(2.5),$);
+#900002=IFCPROPERTYSINGLEVALUE('Count',$,IFCINTEGER(7),$);
+#900003=IFCSIUNIT(*,.LENGTHUNIT.,.CENTI.,.METRE.);
+#900004=IFCPROPERTYSINGLEVALUE('Own',$,IFCLENGTHMEASURE(4.),#900003);
+#900005=IFCPROPERTYSINGLEVALUE('Small',$,IFCREAL(0.00000012),$);
+#900006=IFCPROPERTYREFERENCEVALUE('Odd',$,$,#{wall});
+#900007=IFCPROPERTYSET('0000000000000000000001',$,'It''s \\X2\\00E9\\X0\\',$,(#900001,#900002,#900004,#900005,#900006));
+#900008=IFCRELDEFINESBYPROPERTIES('0000000000000000000002',$,$,$,(#{wall}),#900007);
+ENDSEC;\nEND-ISO"
+    );
+    // The shapes become a thousand times larger, which does not matter here.
+    let metres = text.replacen(mm, "IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.)", 1);
+    for (file, long) in [(&text, "2.5"), (&metres, "2500.")] {
+        let read = read_ifc(&file.replacen("ENDSEC;\nEND-ISO", &more, 1)).unwrap();
+        assert!(
+            read.notes.iter().any(|n| n == "1 property value not kept"),
+            "{:?}",
+            read.notes
+        );
+        let out = there_and_back(&read.doc).0;
+        for property in [
+            format!("('Long',$,IFCLENGTHMEASURE({long}),$)"),
+            "('Count',$,IFCINTEGER(7),$)".into(),
+            "('Own',$,IFCLENGTHMEASURE(4.),#".into(),
+            "('Small',$,IFCREAL(0.00000012),$)".into(),
+        ] {
+            assert!(out.contains(&property), "{property}");
+        }
+        assert!(out.contains(",'It''s \\X2\\00E9\\X0\\',$,("));
+        let mut walls = walls_of(&read.doc).into_iter();
+        let id = walls.find(|w| !read.doc.received_shown(*w).is_empty());
+        let shown = read.doc.received_shown(id.unwrap());
+        let set = shown.iter().find(|(name, _)| name == "It's é").unwrap();
+        assert_eq!(set.1[1], ("Count".to_string(), "7".to_string()));
+    }
+}
+
+#[test]
+fn an_identifier_used_twice_is_only_kept_once() {
+    let text = there_and_back(&house()).0;
+    let walls = Read::new(&text).known(|k| k == "IFCWALL");
+    let ids: Vec<_> = walls.keys().collect();
+    let same = text.replace(ids[1].as_str(), ids[0]);
+    let read = read_ifc(&same.replace(ids[2].as_str(), "'not one'")).unwrap();
+    let wanted = "1 identifier used more than once, so given new ones";
+    assert!(read.notes.iter().any(|n| n == wanted), "{:?}", read.notes);
+    let out = there_and_back(&read.doc).0;
+    let out = Read::new(&out).known(|k| k == "IFCWALL");
+    assert!(out.len() == walls.len() && out.contains_key(ids[0]));
 }
 
 /// Files for `ci/validate_ifc.py`, which CI runs on them after the tests.

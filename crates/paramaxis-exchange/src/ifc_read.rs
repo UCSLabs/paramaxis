@@ -4,14 +4,16 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use paramaxis_core::{
     Boundary, BuildingModel, BuiltIn, Category, Color, CurtainGrid, DataType, Design, Document,
-    ElementId, Enclosure, EnergySettings, Error, Layer, LayerFunction, Line2, Loop, NewParameter,
-    OpeningPlacement, ParameterScope, PhaseStatus, Point2, ProjectInfo, SlopeArrow, Solid,
-    SolidShape, SurveyPoint, Through, TopConstraint, Transaction, Value as Setting, WallExtent,
-    WallPlacement, WallStructure,
+    ElementId, Enclosure, EnergySettings, Error, Kept, Layer, LayerFunction, Line2, Loop,
+    NewParameter, OpeningPlacement, Origin, ParameterScope, PhaseStatus, Point2, ProjectInfo,
+    Received, ReceivedProject, ReceivedType, SlopeArrow, Solid, SolidShape, Survey, SurveyPoint,
+    Through, TopConstraint, Transaction, Value as Setting, WallExtent, WallPlacement,
+    WallStructure, is_global_id,
 };
 
 use crate::ifc_write::{LOAD_BEARING, STATUSES, UNSPECIFIED};
-use crate::solid::{Frame, Mesh, Part, Shape, Shapes, area, hull, inside, tidy};
+use crate::received::{OWN_SET, Units, measure, other_units, thing};
+use crate::solid::{Frame, Mesh, Part, Shape, Shapes, area, hull, inside, invert, tidy};
 use crate::step::{self, Entities, Entity, Value};
 
 /// A model read from a file, and anything the reader should be told about it.
@@ -47,7 +49,7 @@ pub fn read_ifc(text: &str) -> Result<Imported, String> {
     let mut import = Import::new(&entities, Shapes::new(&entities, scale, turn));
     let result = doc.transact("Import IFC", |t| import.everything(t));
     result.map_err(|e| e.to_string())?;
-    let unplaced = located(&entities, &mut doc, scale, import.shift);
+    let unplaced = located(&entities, &mut doc, scale, import.base);
     // Rooms go in once there are walls to find around them.
     let model = BuildingModel::new(&doc);
     let roofs = std::mem::take(&mut import.under_roofs);
@@ -56,6 +58,8 @@ pub fn read_ifc(text: &str) -> Result<Imported, String> {
         import.rooms(t);
         Ok(())
     });
+    result.map_err(|e| e.to_string())?;
+    let result = doc.transact("Import IFC", |t| import.keep_measures(t, text));
     result.map_err(|e| e.to_string())?;
     doc.clear_history();
     Ok(Imported {
@@ -82,9 +86,7 @@ fn units(entities: &Entities) -> (f64, f64) {
 }
 
 /// Takes where the model is from the file. Gives what is wrong with that, if anything.
-fn located(entities: &Entities, doc: &mut Document, scale: f64, shift: [f64; 2]) -> Option<String> {
-    // What was at the origin of the file is here now.
-    let origin = Point2::new(-shift[0], -shift[1]);
+fn located(entities: &Entities, doc: &mut Document, scale: f64, base: Frame) -> Option<String> {
     let all = |kind: &'static str| entities.values().filter(move |e| e.kind == kind);
     let mut contexts = all("IFCGEOMETRICREPRESENTATIONCONTEXT");
     let mut turn = contexts.find_map(|c| {
@@ -103,7 +105,7 @@ fn located(entities: &Entities, doc: &mut Document, scale: f64, shift: [f64; 2])
         let length = |i| number(i).unwrap_or(0.0) * size;
         let name = grid.and_then(|g| g.value(0).text()).unwrap_or_default();
         point = Some(SurveyPoint {
-            at: origin,
+            at: Point2::default(),
             east: length(2),
             north: length(3),
             height: length(4),
@@ -116,14 +118,23 @@ fn located(entities: &Entities, doc: &mut Document, scale: f64, shift: [f64; 2])
             turn = Some(y.atan2(x).to_degrees());
         }
     }
-    let turn = turn.filter(|t| *t != 0.0);
-    // So far off, its own coordinates are those of a survey.
-    if point.is_none() && turn.is_none() && shift != [0.0; 2] {
+    // What the file says is of its own origin, and that may be far from ours.
+    if base != Frame::WORLD {
+        let [x, y, z] = base.origin;
+        let theirs = Survey {
+            point: point.unwrap_or_default(),
+            turn: turn.unwrap_or(0.0),
+        };
+        let here = theirs.of(Point2::new(x, y));
         point = Some(SurveyPoint {
-            at: origin,
-            ..SurveyPoint::default()
+            east: here.x,
+            north: here.y,
+            height: theirs.height(z),
+            ..theirs.point
         });
+        turn = Some(theirs.turn + base.angle().to_degrees());
     }
+    let turn = turn.filter(|t| *t != 0.0);
     let angle = |v: &Value| {
         let parts: Vec<_> = v.list().iter().filter_map(Value::number).collect();
         let sizes = [1.0, 60.0, 3600.0, 3600.0 * 1e6];
@@ -259,8 +270,24 @@ struct Import<'a> {
     /// Names of families that are taken, in small letters.
     families: BTreeSet<String>,
     made_materials: HashMap<String, ElementId>,
-    /// Taken off every position, so that sites far from the origin are near it.
-    shift: [f64; 2],
+    /// Where the origin of the project is in the file. It is the same one, unless
+    /// that is a long way off.
+    base: Frame,
+    /// The same the other way round.
+    from_base: Frame,
+    units: Units,
+    /// Sets of properties and quantities, and classes, by what they are of.
+    data: BTreeMap<u64, Vec<u64>>,
+    /// Those that are kept already, and how each is written, to find any the same.
+    kept: HashMap<u64, Option<ElementId>>,
+    alike: HashMap<String, ElementId>,
+    kept_types: HashMap<u64, ElementId>,
+    /// Identifiers that have been used, and how many were used again.
+    ids: BTreeSet<String>,
+    repeated: usize,
+    /// Properties that cannot be kept, and sets by their kind.
+    lost: usize,
+    lost_sets: BTreeMap<String, usize>,
     /// How things stand, where the file says.
     statuses: HashMap<u64, PhaseStatus>,
     load_bearing: HashMap<u64, bool>,
@@ -291,7 +318,17 @@ impl<'a> Import<'a> {
             made_types: HashMap::new(),
             families: BTreeSet::new(),
             made_materials: HashMap::new(),
-            shift: [0.0; 2],
+            base: Frame::WORLD,
+            from_base: Frame::WORLD,
+            units: Units::new(entities, |unit| size(entities, unit, 0)),
+            data: BTreeMap::new(),
+            kept: HashMap::new(),
+            alike: HashMap::new(),
+            kept_types: HashMap::new(),
+            ids: BTreeSet::new(),
+            repeated: 0,
+            lost: 0,
+            lost_sets: BTreeMap::new(),
             statuses: HashMap::new(),
             load_bearing: HashMap::new(),
             bearing_parameter: None,
@@ -310,6 +347,7 @@ impl<'a> Import<'a> {
                 "IFCRELCONTAINEDINSPATIALSTRUCTURE"
                 | "IFCRELDEFINESBYTYPE"
                 | "IFCRELASSOCIATESMATERIAL"
+                | "IFCRELASSOCIATESCLASSIFICATION"
                 | "IFCRELDEFINESBYPROPERTIES" => (e.value(5), e.value(4)),
                 _ => continue,
             };
@@ -322,6 +360,9 @@ impl<'a> Import<'a> {
                 let several = several.into_iter().flat_map(Value::references);
                 for set in one.reference().into_iter().chain(several) {
                     let all = || many.references().chain(many.reference());
+                    for id in all() {
+                        import.data.entry(id).or_default().push(set);
+                    }
                     if let Some(status) = status_in(entities, set) {
                         import.statuses.extend(all().map(|id| (id, status)));
                     }
@@ -349,6 +390,9 @@ impl<'a> Import<'a> {
                     }
                     "IFCRELDEFINESBYTYPE" => {
                         import.types.insert(other, one);
+                    }
+                    "IFCRELASSOCIATESCLASSIFICATION" => {
+                        import.data.entry(other).or_default().push(one);
                     }
                     _ => {
                         import.materials.insert(other, one);
@@ -398,7 +442,22 @@ impl<'a> Import<'a> {
         if !self.skipped.is_empty() {
             notes.push(format!("left out: {}", list(&self.skipped)));
         }
-        if self.shift != [0.0; 2] {
+        if self.repeated > 0 {
+            notes.push(format!(
+                "{} used more than once, so given new ones",
+                count(self.repeated, "identifier")
+            ));
+        }
+        if self.lost > 0 {
+            notes.push(format!(
+                "{} not kept",
+                count(self.lost, "property value").replace("values", "values were")
+            ));
+        }
+        if !self.lost_sets.is_empty() {
+            notes.push(format!("data not kept: {}", list(&self.lost_sets)));
+        }
+        if self.base != Frame::WORLD {
             notes.push("moved near the origin from a long way off".into());
         }
         notes
@@ -424,10 +483,11 @@ impl<'a> Import<'a> {
     }
 
     fn frame(&self, id: u64) -> Frame {
-        let mut frame = self.shapes.placement(self.entity(id).value(5).reference());
-        frame.origin[0] -= self.shift[0];
-        frame.origin[1] -= self.shift[1];
-        frame
+        let frame = self.shapes.placement(self.entity(id).value(5).reference());
+        match self.base == Frame::WORLD {
+            true => frame,
+            false => self.from_base.then(&frame),
+        }
     }
 
     /// What a thing is made of, or failing that what its parts are.
@@ -477,7 +537,42 @@ impl<'a> Import<'a> {
 
     // ---- The whole file ----
 
+    /// Puts the origin of the project where the site is, or else something on it,
+    /// if that is far from the origin of the file.
+    fn find_base(&mut self) {
+        let far = |f: &Frame| f.origin[0].hypot(f.origin[1]) > 1e6;
+        let site = self.all(|k| k == "IFCSITE").first().map(|s| self.frame(*s));
+        let base = match site.filter(|s| far(s) && s.is_upright()) {
+            Some(site) => site,
+            None => {
+                let mut storeys = self.all(|k| k == "IFCBUILDINGSTOREY").into_iter();
+                let storey = storeys.next().map(|s| self.frame(s));
+                let first = || {
+                    let mut all = self.all(|k| k.starts_with("IFCWALL") || k == "IFCSLAB");
+                    let first = all.drain(..).next()?;
+                    // Its placement may be nought, and its shape far away.
+                    let mut parts = self.parts(first, 0).into_iter();
+                    let point = parts.find_map(|p| p.points().first().copied())?;
+                    Some(Frame {
+                        origin: [point.x, point.y, 0.0],
+                        ..Frame::WORLD
+                    })
+                };
+                let Some(at) = storey.filter(far).or_else(|| first().filter(far)) else {
+                    return;
+                };
+                let [x, y, _] = at.origin.map(f64::round);
+                Frame {
+                    origin: [x, y, 0.0],
+                    ..Frame::WORLD
+                }
+            }
+        };
+        (self.base, self.from_base) = (base, invert(&base));
+    }
+
     fn everything(&mut self, t: &mut Transaction<'_>) -> Result<(), Error> {
+        self.find_base();
         self.project(t)?;
         self.storeys(t)?;
         self.grids(t);
@@ -564,7 +659,166 @@ impl<'a> Import<'a> {
             status: text(6),
             ..t.project()
         };
-        t.set_project(info)
+        t.set_project(info)?;
+        let mut of = |kind: &str| {
+            let first = self.all(|k| k == kind).first().copied();
+            first.map_or(Received::default(), |id| self.received(t, id, None))
+        };
+        let (project, site, building) = (of("IFCPROJECT"), of("IFCSITE"), of("IFCBUILDING"));
+        let [x, y, z] = self.base.origin;
+        let origin = Origin {
+            x,
+            y,
+            z,
+            turn: self.base.angle().to_degrees(),
+        };
+        t.set_received_project(ReceivedProject {
+            schema: String::new(),
+            project,
+            site,
+            building,
+            units: other_units(self.entities, &self.units),
+            origin: (self.base != Frame::WORLD).then_some(origin),
+        })
+    }
+
+    // ---- What comes with things ----
+
+    /// An identifier, if it is valid and nothing else has it yet.
+    fn global_id(&mut self, id: u64) -> Option<String> {
+        let found = self.entity(id).value(0).text();
+        // Without a valid one there is nothing to know it by, so it gets one of ours.
+        let found = found.filter(|found| is_global_id(found))?;
+        if self.ids.insert(found.into()) {
+            return Some(found.into());
+        }
+        self.repeated += 1;
+        None
+    }
+
+    /// Keeps a set of properties or quantities, or a class, unless it is kept already.
+    fn keep(&mut self, t: &mut Transaction<'_>, id: u64) -> Option<ElementId> {
+        if let Some(kept) = self.kept.get(&id) {
+            return *kept;
+        }
+        let kind = self.entities.get(&id)?.kind.as_str();
+        let is_set = matches!(kind, "IFCPROPERTYSET" | "IFCELEMENTQUANTITY");
+        // It is written again from what it says.
+        let is_own = is_set && self.entity(id).value(2).text() == Some(OWN_SET);
+        let item = match is_own || !(is_set || kind.starts_with("IFCCLASSIFICATION")) {
+            true => None,
+            false => thing(self.entities, id, &self.units, &mut self.lost, 0),
+        };
+        if item.is_none() && !is_own {
+            *self.lost_sets.entry(self.kind(id)).or_default() += 1;
+        }
+        // Some programs repeat the same one for every element.
+        let kept = item.map(|item| {
+            let key = format!("{item:?}");
+            let alike = self.alike.get(&key).copied();
+            alike.unwrap_or_else(|| {
+                let kept = t.keep_received(Kept::Data(item));
+                self.alike.insert(key, kept);
+                kept
+            })
+        });
+        self.kept.insert(id, kept);
+        kept
+    }
+
+    fn keep_all(&mut self, t: &mut Transaction<'_>, ids: Vec<u64>) -> Vec<ElementId> {
+        let mut all = vec![];
+        for id in ids {
+            if let Some(kept) = self.keep(t, id).filter(|k| !all.contains(k)) {
+                all.push(kept);
+            }
+        }
+        all
+    }
+
+    /// What something came with. `made` is the type that it was given here.
+    fn received(&mut self, t: &mut Transaction<'_>, id: u64, made: Option<ElementId>) -> Received {
+        let sets = self.data.get(&id).cloned().unwrap_or_default();
+        let text = |i| self.entity(id).value(i).text().map(str::to_string);
+        let (name, description, object_type) = (text(2), text(3), text(4));
+        let kind = self.types.get(&id).copied();
+        let kind = kind.filter(|k| self.entities.contains_key(k));
+        Received {
+            global_id: self.global_id(id),
+            name,
+            description,
+            object_type,
+            kind: made.and_then(|made| Some([self.received_type(t, kind?), made])),
+            data: self.keep_all(t, sets),
+            measured: None,
+            opening: None,
+        }
+    }
+
+    fn received_type(&mut self, t: &mut Transaction<'_>, id: u64) -> ElementId {
+        if let Some(kept) = self.kept_types.get(&id) {
+            return *kept;
+        }
+        let entity = self.entity(id);
+        let text = |i| entity.value(i).text().map(str::to_string);
+        let mut sets: Vec<_> = entity.value(5).references().collect();
+        sets.extend(self.data.get(&id).into_iter().flatten());
+        let kind = Kept::Type(ReceivedType {
+            global_id: self.global_id(id),
+            kind: entity.kind.clone(),
+            name: text(2),
+            description: text(3),
+            tag: text(7),
+            element_type: text(8),
+            predefined: match entity.value(9) {
+                Value::Word(word) => Some(word.clone()),
+                _ => None,
+            },
+            data: self.keep_all(t, sets),
+        });
+        let kept = t.keep_received(kind);
+        self.kept_types.insert(id, kept);
+        kept
+    }
+
+    /// Keeps what an element came with, and the hole that it is in.
+    fn receive(
+        &mut self,
+        t: &mut Transaction<'_>,
+        from: Option<u64>,
+        hole: Option<u64>,
+        to: ElementId,
+    ) {
+        let made = t.type_of(to).ok();
+        let own = from.map(|id| self.received(t, id, made));
+        let opening = hole.map(|id| Box::new(self.received(t, id, None)));
+        let _ = t.set_received(
+            to,
+            Received {
+                opening,
+                ..own.unwrap_or_default()
+            },
+        );
+    }
+
+    /// Says how large everything was, once it is all there.
+    fn keep_measures(&mut self, t: &mut Transaction<'_>, text: &str) -> Result<(), Error> {
+        for (id, measured) in measure(&BuildingModel::new(t)) {
+            if let Some(received) = t.received(id) {
+                let measured = Some(measured);
+                let received = Received {
+                    measured,
+                    ..received.clone()
+                };
+                t.set_received(id, received)?;
+            }
+        }
+        let schema = text.split_once("FILE_SCHEMA").map_or("", |(_, rest)| rest);
+        let schema = schema.split('\'').nth(1).unwrap_or("").to_uppercase();
+        if let Some(whole) = t.project().received {
+            t.set_received_project(ReceivedProject { schema, ..*whole })?;
+        }
+        Ok(())
     }
 
     fn storeys(&mut self, t: &mut Transaction<'_>) -> Result<(), Error> {
@@ -581,18 +835,14 @@ impl<'a> Import<'a> {
             })
             .collect();
         storeys.sort_by(|a, b| a.0.total_cmp(&b.0));
-        if let Some((_, id)) = storeys.first() {
-            let [x, y, _] = self.frame(*id).origin;
-            if x.hypot(y) > 1e6 {
-                self.shift = [x, y];
-            }
-        }
         let mut names = BTreeSet::new();
         for (elevation, storey) in storeys {
             let name = self.entity(storey).value(2).text().unwrap_or("").trim();
             let name = if name.is_empty() { "Level" } else { name };
             let name = unique(name, |n| names.insert(n.to_string()));
             let id = t.create_level(Some(&name), elevation)?;
+            let received = self.received(t, storey, None);
+            t.set_received(id, received)?;
             self.levels.push(Level {
                 storey,
                 id,
@@ -616,6 +866,8 @@ impl<'a> Import<'a> {
         for grid in self.all(|k| k == "IFCGRID") {
             let frame = self.frame(grid);
             let e = self.entity(grid);
+            // Lines have no identifiers, so each has that of its grid.
+            let received = self.received(t, grid, None);
             let axes = [7, 8, 9].into_iter().flat_map(|i| e.value(i).references());
             for axis in axes.collect::<Vec<_>>() {
                 let Some(axis) = self.entities.get(&axis) else {
@@ -642,7 +894,8 @@ impl<'a> Import<'a> {
                     continue;
                 }
                 let own = unique(name, |n| names.insert(n.to_string()));
-                if t.create_jointed_grid(Some(&own), &parts).is_ok() {
+                if let Ok(made) = t.create_jointed_grid(Some(&own), &parts) {
+                    let _ = t.set_received(made, received.clone());
                     drawn.push((name.into(), parts));
                 }
             }
@@ -730,9 +983,10 @@ impl<'a> Import<'a> {
         let top = self
             .levels
             .iter()
-            .find(|l| (l.elevation - high).abs() < 1.0 && l.elevation > elevation && l.id != level);
+            .find(|l| (l.elevation - high).abs() < 1.0 && l.elevation > elevation && l.id != level)
+            .map(|l| l.id);
         let extent = match top {
-            Some(top) => WallExtent::UpToLevel(top.id),
+            Some(top) => WallExtent::UpToLevel(top),
             None => WallExtent::Up(high - low),
         };
         let wall = t.create_wall(&WallPlacement {
@@ -741,6 +995,7 @@ impl<'a> Import<'a> {
         })?;
         let wall = kept(t, wall)?;
         self.mark(t, id, wall);
+        self.receive(t, Some(id), None, wall);
         self.walls.insert(
             id,
             Wall {
@@ -980,7 +1235,7 @@ impl<'a> Import<'a> {
         let from = along.clone().fold(f64::MAX, f64::min);
         let to = along.fold(f64::MIN, f64::max);
         let Some(filling) = filling else {
-            return self.cut(t, key, [from, to], [low, high]);
+            return self.cut(t, key, id, [from, to], [low, high]);
         };
         let (middle, sill) = ((from + to) / 2.0, low - elevation);
         let size = [round(to - from), round(high - low)];
@@ -1008,6 +1263,7 @@ impl<'a> Import<'a> {
         let placed = placed.and_then(|placed| kept(t, placed));
         if let Ok(placed) = placed {
             self.mark(t, filling, placed);
+            self.receive(t, Some(filling), Some(id), placed);
             self.take(key, size);
         }
         placed.is_ok()
@@ -1025,6 +1281,7 @@ impl<'a> Import<'a> {
         &mut self,
         t: &mut Transaction<'_>,
         key: u64,
+        id: u64,
         [from, to]: [f64; 2],
         [low, high]: [f64; 2],
     ) -> bool {
@@ -1062,6 +1319,7 @@ impl<'a> Import<'a> {
             self.uncut += 1;
             return false;
         }
+        self.receive(t, None, Some(id), made);
         true
     }
 
@@ -1210,6 +1468,30 @@ impl<'a> Import<'a> {
         }
         if let [slab] = made[..] {
             self.mark(t, id, slab);
+        }
+        let Some((first, others)) = made.split_first() else {
+            return Ok(());
+        };
+        self.receive(t, Some(id), None, *first);
+        if others.is_empty() {
+            return Ok(());
+        }
+        // Only the first is still the one that came, and no quantities are of
+        // one of them alone.
+        let mut whole = t.received(*first).cloned().unwrap_or_default();
+        whole.data.retain(|d| {
+            let item = t.received_data(*d);
+            item.is_some_and(|i| !i.is("IFCELEMENTQUANTITY"))
+        });
+        t.set_received(*first, whole.clone())?;
+        for slab in others {
+            let ours = t.type_of(*slab)?;
+            let part = Received {
+                global_id: None,
+                kind: whole.kind.map(|[theirs, _]| [theirs, ours]),
+                ..whole.clone()
+            };
+            t.set_received(*slab, part)?;
         }
         Ok(())
     }
@@ -1520,6 +1802,7 @@ impl<'a> Import<'a> {
             t.set_rotation(placed, angle)?;
         }
         self.mark(t, id, placed);
+        self.receive(t, Some(id), None, placed);
         if category == Category::Columns {
             self.keep_load_bearing(t, id, placed);
         }
@@ -1600,6 +1883,7 @@ impl<'a> Import<'a> {
                 self.skip(id);
                 continue;
             };
+            self.receive(t, Some(id), None, room);
             let e = self.entity(id);
             for (parameter, i) in [(BuiltIn::Number, 2), (BuiltIn::Name, 7)] {
                 if let Some(text) = e.value(i).text().filter(|t| !t.trim().is_empty()) {

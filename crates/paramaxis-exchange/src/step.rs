@@ -9,6 +9,8 @@ use std::fmt::Write;
 pub struct Writer {
     text: String,
     last: u64,
+    /// What must not be there twice.
+    once: HashMap<String, Ref>,
 }
 
 impl Writer {
@@ -17,6 +19,16 @@ impl Writer {
         self.last += 1;
         writeln!(self.text, "#{}={};", self.last, entity.as_ref()).expect("writing to text");
         Ref(self.last)
+    }
+
+    /// The same, unless there is already one just like it.
+    pub fn add_once(&mut self, entity: String) -> Ref {
+        if let Some(there) = self.once.get(&entity) {
+            return *there;
+        }
+        let added = self.add(&entity);
+        self.once.insert(entity, added);
+        added
     }
 
     /// The whole file. `name` is what it was saved as, and `when` the date and time.
@@ -91,6 +103,7 @@ pub fn list<T: std::fmt::Display>(items: impl IntoIterator<Item = T>) -> String 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
     Ref(u64),
+    Whole(i64),
     Number(f64),
     Text(String),
     /// A word between full stops.
@@ -106,6 +119,7 @@ impl Value {
     pub fn number(&self) -> Option<f64> {
         match self {
             Self::Number(v) => Some(*v),
+            Self::Whole(v) => Some(*v as f64),
             Self::Typed(_, inner) => inner.first()?.number(),
             _ => None,
         }
@@ -245,7 +259,10 @@ impl Reader<'_> {
                 let number = self.while_(|c| {
                     c.is_ascii_digit() || matches!(c, b'+' | b'-' | b'.' | b'e' | b'E')
                 });
-                Value::Number(number.parse().ok().filter(|v: &f64| v.is_finite())?)
+                match number.parse() {
+                    Ok(whole) => Value::Whole(whole),
+                    _ => Value::Number(number.parse().ok().filter(|v: &f64| v.is_finite())?),
+                }
             }
         })
     }

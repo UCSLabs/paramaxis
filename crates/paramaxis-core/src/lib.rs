@@ -83,6 +83,10 @@ mod rail_host;
 mod rails;
 pub use rails::RailingMake;
 mod raise;
+mod received;
+pub use received::{
+    Item, Kept, Origin, Received, ReceivedProject, ReceivedType, ShownSet, is_global_id,
+};
 mod region_type;
 mod regions;
 mod revision;

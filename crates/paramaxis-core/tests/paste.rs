@@ -353,6 +353,75 @@ fn what_is_copied_goes_into_another_project_with_its_types() {
 }
 
 #[test]
+fn what_came_from_ifc_goes_into_another_project_without_its_identity() {
+    let mut h = house();
+    let wall = h.wall;
+    let id = Some("2kQjEKvCj50gtVfaj0aFjk".to_string());
+    let hole = Received {
+        global_id: id.clone(),
+        ..Received::default()
+    };
+    h.p.doc
+        .transact("Received", |t| {
+            let code = Item::Thing(
+                "IFCPROPERTYSINGLEVALUE".into(),
+                vec![
+                    Item::Text("Asset Code".into()),
+                    Item::Missing,
+                    Item::Typed("IFCLABEL".into(), vec![Item::Text("W-1".into())]),
+                    Item::Missing,
+                ],
+            );
+            let set = vec![
+                Item::Text("Data".into()),
+                Item::Missing,
+                Item::List(vec![code]),
+            ];
+            let set = Item::Thing("IFCPROPERTYSET".into(), set);
+            let data = vec![t.keep_received(Kept::Data(set))];
+            let theirs = t.keep_received(Kept::Type(ReceivedType {
+                global_id: id.clone(),
+                kind: "IFCWALLTYPE".into(),
+                data: data.clone(),
+                ..ReceivedType::default()
+            }));
+            let ours = t.type_of(wall)?;
+            let received = Received {
+                global_id: id.clone(),
+                kind: Some([theirs, ours]),
+                data,
+                measured: Some([1.0; 7]),
+                opening: Some(Box::new(hole)),
+                ..Received::default()
+            };
+            t.set_received(wall, received)
+        })
+        .unwrap();
+    let shown = h.p.doc.received_shown(wall);
+    assert_eq!(shown.len(), 2);
+    let clip = h.p.doc.clip(&[wall].into(), None).unwrap();
+    let clip = clip.from_elsewhere();
+
+    let mut other = project();
+    let levels = other.doc.levels().into_iter().take(1).collect();
+    let mut kept = vec![];
+    // The second time uses what the first brought.
+    for _ in 0..2 {
+        let paste = |t: &mut Transaction<'_>| t.paste_on_levels(&clip, &levels);
+        let made = other.doc.transact("Paste", paste).unwrap();
+        check(&other.doc);
+        let is_wall = |id: &&ElementId| other.doc.category(**id) == Ok(Category::Walls);
+        let copy = *made.iter().find(is_wall).unwrap();
+        let received = other.doc.received(copy).unwrap();
+        assert_eq!((&received.global_id, received.measured), (&None, None));
+        assert_eq!(received.opening.as_ref().unwrap().global_id, None);
+        assert_eq!(other.doc.received_shown(copy), shown);
+        kept.push((received.data.clone(), received.kind));
+    }
+    assert_eq!(kept[0], kept[1]);
+}
+
+#[test]
 fn copies_from_another_project_go_on_several_levels() {
     let h = house();
     let clip = h.p.doc.clip(&[h.wall, h.tag].into(), None).unwrap();

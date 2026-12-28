@@ -1,12 +1,14 @@
 //! Writes a model as IFC4.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use paramaxis_core::{
     BuildingModel, Category, Color, ComponentShape, Design, Document, ElementId, EnergySettings,
-    Lid, Line2, Loop, PhaseStatus, Point2, Prism, Region, SlabShape, Value, WallOpening, WallShape,
+    Item, Lid, Line2, Loop, PhaseStatus, Point2, Prism, Received, Region, SlabShape, Survey,
+    SurveyPoint, Value, WallOpening, WallShape,
 };
 
+use crate::received::{OWN_SET, is_same, measure, or_none, type_kind, write_item};
 use crate::step::{Ref, Writer, list, real, text};
 
 /// The material of layers that have none, as the format insists on one.
@@ -97,6 +99,15 @@ struct Export<'a> {
     systems: BTreeMap<ElementId, Vec<Ref>>,
     /// Walls and their types' layers, to say which go together.
     layers: BTreeMap<ElementId, Vec<Ref>>,
+    measured: HashMap<ElementId, [f64; 7]>,
+    /// Received identifiers that have been written, so that none is there twice.
+    ids: HashSet<String>,
+    written: HashMap<ElementId, String>,
+    /// What each received set or class is of.
+    sets: BTreeMap<ElementId, Vec<Ref>>,
+    /// Elements by the kind they are written as and their type, which is one that
+    /// was received or one of ours.
+    types: BTreeMap<(String, ElementId), Vec<Ref>>,
 }
 
 /// The text of an IFC file holding everything built. `when` is the date and
@@ -124,17 +135,57 @@ pub fn write_ifc(doc: &Document, model: &BuildingModel, name: &str, when: &str) 
     let history = w.add(format!(
         "IFCOWNERHISTORY({both},{application},$,.NOCHANGE.,$,$,$,0)"
     ));
+    let received = project.received.as_deref();
     let units = [
         "IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.)",
         "IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.)",
         "IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.)",
         "IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.)",
     ]
-    .map(|u| w.add(u));
+    .map(|u| w.add_once(u.into()).to_string());
+    let others = received.iter().flat_map(|r| &r.units);
+    let others: Vec<_> = others.map(|u| write_item(&mut w, u, None)).collect();
+    let mut units: Vec<_> = units.into_iter().chain(others).collect();
+    units.dedup();
     let units = w.add(format!("IFCUNITASSIGNMENT({})", list(units)));
     let origin = w.add("IFCCARTESIANPOINT((0.,0.,0.))");
     let world = w.add(format!("IFCAXIS2PLACEMENT3D({origin},$,$)"));
-    let survey = doc.survey();
+    // It goes back to where it was in the file it came from, if that was far off,
+    // and what is said of the world is of the origin of that file.
+    let place = received.and_then(|r| r.origin);
+    let (mut survey, mut point) = (doc.survey(), doc.survey_point());
+    if let Some(o) = place {
+        let of_file = Survey {
+            point: SurveyPoint {
+                east: o.x,
+                north: o.y,
+                height: o.z,
+                ..SurveyPoint::default()
+            },
+            turn: o.turn,
+        };
+        let start = survey.of(of_file.place(Point2::default()));
+        survey = Survey {
+            point: SurveyPoint {
+                at: Point2::default(),
+                east: start.x,
+                north: start.y,
+                height: survey.point.height - o.z,
+                grid: survey.point.grid,
+            },
+            turn: survey.turn - o.turn,
+        };
+        let near = |v: f64| v.abs() < 0.5;
+        let stays = near(start.x) && near(start.y) && near(survey.point.height);
+        // Turns are kept to a millionth of a degree.
+        if survey.turn.abs() < 1e-5 {
+            survey.turn = 0.0;
+        }
+        // Nothing more to say than where it is in the file.
+        if point.is_none() || (stays && survey.turn == 0.0 && survey.point.grid.is_empty()) {
+            (survey, point) = (Survey::default(), None);
+        }
+    }
     let (sin, cos) = survey.turn.to_radians().sin_cos();
     let north = match survey.turn {
         0.0 => "$".into(),
@@ -145,7 +196,7 @@ pub fn write_ifc(doc: &Document, model: &BuildingModel, name: &str, when: &str) 
     let context = w.add(format!(
         "IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,{world},{north})"
     ));
-    if let Some(point) = doc.survey_point() {
+    if let Some(point) = point {
         // Millimetres here, and metres there.
         let grid = match point.grid.is_empty() {
             true => "Unknown",
@@ -181,6 +232,11 @@ pub fn write_ifc(doc: &Document, model: &BuildingModel, name: &str, when: &str) 
         styles: HashMap::new(),
         systems: BTreeMap::new(),
         layers: BTreeMap::new(),
+        measured: measure(model),
+        ids: HashSet::new(),
+        written: HashMap::new(),
+        sets: BTreeMap::new(),
+        types: BTreeMap::new(),
     };
     export.everything(context, units, world, name);
     export.w.finish(name, when)
@@ -216,6 +272,140 @@ impl Export<'_> {
         format!("'{}'", String::from_utf8_lossy(&out))
     }
 
+    /// The start of something that may have come from another program, with the
+    /// identifier, and failing any other the name, that it has there.
+    fn known(&mut self, kind: &str, id: u64, name: &str, from: Option<&Received>) -> String {
+        let theirs = from.and_then(|r| r.global_id.as_deref());
+        let theirs = theirs.filter(|g| self.ids.insert(g.to_string()));
+        let guid = match theirs {
+            Some(id) => text(id),
+            None => self.guid(kind, id),
+        };
+        let name = or_none(Some(name).filter(|n| !n.is_empty()));
+        let about = or_none(from.and_then(|r| r.description.as_deref()));
+        format!("{guid},{},{name},{about}", self.history)
+    }
+
+    /// Says what data something came with. Quantities are only right for as long
+    /// as it is as it was.
+    fn has(&mut self, data: &[ElementId], is_as_it_was: bool, to: Ref) {
+        for id in data {
+            let Some(item) = self.doc.received_data(*id) else {
+                continue;
+            };
+            if is_as_it_was || !item.is("IFCELEMENTQUANTITY") {
+                self.sets.entry(*id).or_default().push(to);
+            }
+        }
+    }
+
+    fn is_as_it_was(&self, id: ElementId) -> bool {
+        let doc = self.doc;
+        let was = doc.received(id).and_then(|r| r.measured.as_ref());
+        let now = self.measured.get(&id);
+        let same_type = match doc.received(id).and_then(|r| r.kind) {
+            Some([_, ours]) => doc.type_of(id) == Ok(ours),
+            None => true,
+        };
+        same_type && was.zip(now).is_some_and(|(was, now)| is_same(was, now))
+    }
+
+    /// Gives something the type that it came with, or else its type here. What
+    /// came with none goes back with none.
+    fn typed(&mut self, kind: &str, id: ElementId, to: Ref) {
+        let doc = self.doc;
+        let of = match doc.received(id) {
+            Some(received) if received.kind.is_none() && received.global_id.is_some() => None,
+            _ => {
+                let theirs = doc.received_type_of(id).map(|(theirs, _)| theirs);
+                theirs.or(doc.type_of(id).ok())
+            }
+        };
+        if let Some(of) = of {
+            self.types.entry((kind.into(), of)).or_default().push(to);
+        }
+    }
+
+    /// Writes types, and then the sets and classes of everything.
+    fn types_and_sets(&mut self) {
+        let doc = self.doc;
+        for ((kind, of), things) in std::mem::take(&mut self.types) {
+            let theirs = doc.received_type(of);
+            let (type_kind, mut after) = type_kind(&kind);
+            let name = match theirs {
+                Some(theirs) => theirs.name.clone().unwrap_or_default(),
+                None => {
+                    let family = doc.family_of(of).map(|f| self.name(f));
+                    format!("{}:{}", family.unwrap_or_default(), self.name(of))
+                }
+            };
+            let from = theirs.map(|t| Received {
+                global_id: t.global_id.clone(),
+                description: t.description.clone(),
+                ..Received::default()
+            });
+            let root = self.known(&type_kind, of.number(), &name, from.as_ref());
+            let is_same = theirs.is_some_and(|t| t.kind == type_kind);
+            // Only those of this version, as others had other words.
+            let whole = doc.project().received;
+            let is_ours = whole.is_some_and(|r| r.schema.starts_with("IFC4"));
+            let word = theirs.and_then(|t| t.predefined.as_deref());
+            let word = word.filter(|_| is_same && is_ours && after == ".NOTDEFINED.");
+            let word = word.map(|w| format!(".{w}."));
+            after = word.as_deref().unwrap_or(after);
+            let tag = or_none(theirs.and_then(|t| t.tag.as_deref()));
+            let called = or_none(theirs.and_then(|t| t.element_type.as_deref()));
+            let sets = theirs.map_or(&[][..], |t| &t.data);
+            let (sets, classes): (Vec<ElementId>, Vec<ElementId>) = sets.iter().partition(|d| {
+                let item = doc.received_data(**d);
+                item.is_some_and(|i| i.is("IFCPROPERTYSET") || i.is("IFCELEMENTQUANTITY"))
+            });
+            let sets: Vec<_> = sets.into_iter().filter_map(|d| self.set(d)).collect();
+            let sets = match sets.is_empty() {
+                true => "$".into(),
+                false => list(sets),
+            };
+            let made = self.w.add(format!(
+                "{type_kind}({root},$,{sets},$,{tag},{called},{after})"
+            ));
+            self.has(&classes, true, made);
+            let root = self.root(&format!("are {type_kind}"), of.number(), "");
+            self.w.add(format!(
+                "IFCRELDEFINESBYTYPE({root},{},{made})",
+                list(things)
+            ));
+        }
+        for (id, things) in std::mem::take(&mut self.sets) {
+            let Some(written) = self.set(id) else {
+                continue;
+            };
+            let is_class = doc
+                .received_data(id)
+                .is_some_and(|i| !(i.is("IFCPROPERTYSET") || i.is("IFCELEMENTQUANTITY")));
+            let root = self.root("have received", id.number(), "");
+            let kind = match is_class {
+                true => "IFCRELASSOCIATESCLASSIFICATION",
+                false => "IFCRELDEFINESBYPROPERTIES",
+            };
+            self.w
+                .add(format!("{kind}({root},{},{written})", list(things)));
+        }
+    }
+
+    /// A received set or class, written the first time it is wanted.
+    fn set(&mut self, id: ElementId) -> Option<String> {
+        if let Some(written) = self.written.get(&id) {
+            return Some(written.clone());
+        }
+        let item = self.doc.received_data(id)?;
+        let is_set = item.is("IFCPROPERTYSET") || item.is("IFCELEMENTQUANTITY");
+        let guid = self.guid("received", id.number());
+        let root = is_set.then(|| format!("{guid},{}", self.history));
+        let written = write_item(&mut self.w, item, root.as_deref());
+        self.written.insert(id, written.clone());
+        Some(written)
+    }
+
     /// The start of every rooted entity: its identifier, history, name and description.
     fn root(&self, kind: &str, id: u64, name: &str) -> String {
         let (guid, history) = (self.guid(kind, id), self.history);
@@ -238,7 +428,13 @@ impl Export<'_> {
         } else {
             &info.name
         };
-        let root = self.root("project", 0, name);
+        let whole = info.received.as_deref();
+        let own = |r: Option<&Received>, usual: &str| {
+            let name = r.and_then(|r| r.name.clone()).filter(|n| !n.is_empty());
+            name.unwrap_or_else(|| usual.into())
+        };
+        let from = whole.map(|w| &w.project);
+        let root = self.known("project", 0, &own(from, name), from);
         let project = self.w.add(format!(
             "IFCPROJECT({root},$,{},{},({context}),{units})",
             text(name),
@@ -248,22 +444,48 @@ impl Export<'_> {
                 text(&info.status)
             },
         ));
-        let place = self.w.add(format!("IFCLOCALPLACEMENT($,{world})"));
+        let place = match whole.and_then(|w| w.origin) {
+            Some(o) => {
+                let at = self.w.add(format!(
+                    "IFCCARTESIANPOINT(({},{},{}))",
+                    real(o.x),
+                    real(o.y),
+                    real(o.z)
+                ));
+                let up = self.w.add("IFCDIRECTION((0.,0.,1.))");
+                let (sin, cos) = o.turn.to_radians().sin_cos();
+                let along = format!("IFCDIRECTION(({cos:.15},{sin:.15},0.))");
+                let along = self.w.add(along);
+                self.w
+                    .add(format!("IFCAXIS2PLACEMENT3D({at},{up},{along})"))
+            }
+            None => world,
+        };
+        let place = self.w.add(format!("IFCLOCALPLACEMENT($,{place})"));
         // Only where somebody has said, and not the place taken without.
         let (now, usual) = (self.doc.energy(), EnergySettings::default());
         let at = match (now.latitude, now.longitude) == (usual.latitude, usual.longitude) {
             true => "$,$".into(),
             false => format!("{},{}", in_degrees(now.latitude), in_degrees(now.longitude)),
         };
-        let root = self.root("site", 0, "Site");
+        let from = whole.map(|w| &w.site);
+        let root = self.known("site", 0, &own(from, "Site"), from);
         let site = self.w.add(format!(
             "IFCSITE({root},$,{place},$,$,.ELEMENT.,{at},$,$,$)"
         ));
         let place = self.w.add(format!("IFCLOCALPLACEMENT({place},{world})"));
-        let root = self.root("building", 0, name);
+        let from = whole.map(|w| &w.building);
+        let root = self.known("building", 0, &own(from, name), from);
         let building = self
             .w
             .add(format!("IFCBUILDING({root},$,{place},$,$,.ELEMENT.,$,$,$)"));
+        if let Some(whole) = whole {
+            // lean: whether anything at all was edited is not looked into, so
+            // quantities of the whole are left out.
+            self.has(&whole.project.data, false, project);
+            self.has(&whole.site.data, false, site);
+            self.has(&whole.building.data, false, building);
+        }
         self.aggregate("project", 0, project, &[site]);
         self.aggregate("site", 0, site, &[building]);
 
@@ -279,11 +501,15 @@ impl Export<'_> {
                 .add(format!("IFCCARTESIANPOINT((0.,0.,{}))", real(elevation)));
             let axes = self.w.add(format!("IFCAXIS2PLACEMENT3D({point},$,$)"));
             let placement = self.w.add(format!("IFCLOCALPLACEMENT({place},{axes})"));
-            let root = self.root("storey", level.number(), &self.name(level));
+            let from = self.doc.received(level);
+            let root = self.known("storey", level.number(), &self.name(level), from);
             let storey = self.w.add(format!(
                 "IFCBUILDINGSTOREY({root},$,{placement},$,$,.ELEMENT.,{})",
                 real(elevation)
             ));
+            if let Some(from) = from {
+                self.has(&from.data, false, storey);
+            }
             self.storeys.push((level, elevation, storey, placement));
         }
         if self.storeys.is_empty() {
@@ -339,6 +565,7 @@ impl Export<'_> {
             let storey = self.storey(level).2;
             self.aggregate("spaces", level.number(), storey, &spaces);
         }
+        self.types_and_sets();
     }
 
     fn aggregate(&mut self, kind: &str, id: u64, whole: Ref, parts: &[Ref]) {
@@ -392,13 +619,27 @@ impl Export<'_> {
             Some(Value::Text(mark)) if !mark.is_empty() => text(&mark),
             _ => "$".into(),
         };
-        let root = self.root("element", id.number(), &type_name);
+        // What it is called goes with its type, so another type has another name.
+        let from = self.doc.received(id);
+        let kept = from.filter(|_| match from.and_then(|r| r.kind) {
+            Some([_, ours]) => self.doc.type_of(id) == Ok(ours),
+            None => true,
+        });
+        let name = kept.and_then(|r| r.name.clone());
+        let name = name.unwrap_or_else(|| type_name.clone());
+        let called = match kept.filter(|r| r.name.is_some()) {
+            Some(kept) => or_none(kept.object_type.as_deref()),
+            None => text(&type_name),
+        };
+        let root = self.known("element", id.number(), &name, from);
         let element = self.w.add(format!(
-            "{kind}({root},{},{place},{shape},{mark}{rest})",
-            text(&type_name)
+            "{kind}({root},{called},{place},{shape},{mark}{rest})"
         ));
         self.properties(id, element);
-        self.status(kind, id, element);
+        self.typed(kind, id, element);
+        let mut data = from.map_or(vec![], |r| r.data.clone());
+        self.status(kind, id, element, &mut data);
+        self.has(&data, self.is_as_it_was(id), element);
         (element, place)
     }
 
@@ -592,7 +833,7 @@ impl Export<'_> {
         if written.is_empty() {
             return;
         }
-        let root = self.root("properties", id.number(), "Paramaxis");
+        let root = self.root("properties", id.number(), OWN_SET);
         let set = self
             .w
             .add(format!("IFCPROPERTYSET({root},{})", list(written)));
@@ -623,33 +864,76 @@ impl Export<'_> {
 
     /// Whether it is new, was there before or is taken down, and whether a
     /// column is load-bearing, in the set that other programs look for that in.
-    fn status(&mut self, kind: &str, id: ElementId, element: Ref) {
+    /// If that set came with it, this goes in there, and it is taken off `data`
+    /// if it had to change.
+    fn status(&mut self, kind: &str, id: ElementId, element: Ref, data: &mut Vec<ElementId>) {
         let Some(set) = status_set(kind) else {
             return;
         };
-        let mut values = vec![];
+        let property = |kind: &str, name: &str, value: Item| {
+            let start = [Item::Text(name.into()), Item::Missing, value, Item::Missing];
+            Item::Thing(kind.into(), start.into())
+        };
+        let came = self.doc.received(id).is_some();
+        let is_set = |d: &ElementId| {
+            let item = self.doc.received_data(*d);
+            item.is_some_and(|i| i.is("IFCPROPERTYSET") && i.name() == set)
+        };
+        let theirs = data.iter().position(is_set);
+        let old = theirs.and_then(|i| self.doc.received_data(data[i]));
+        let mut members = old.map_or(vec![], |o| o.members().to_vec());
+        let mut has_changed = false;
+        let mut say = |new: Item, is_usual: bool| {
+            let there = members.iter_mut().find(|m| m.name() == new.name());
+            match there {
+                Some(there) if there.shown() == new.shown() => {}
+                Some(there) => (*there, has_changed) = (new, true),
+                // Something that came without it is as it was without saying so.
+                None if came && is_usual => {}
+                None => {
+                    members.push(new);
+                    has_changed = true;
+                }
+            }
+        };
         if let Some(status) = self.model.status_of(self.doc, id) {
             let word = STATUSES.iter().find(|(s, _)| *s == status);
             let word = word.map_or("NOTKNOWN", |(_, word)| word);
-            values.push(self.w.add(format!(
-                "IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('{word}')),$)"
-            )));
+            let word = Item::Typed("IFCLABEL".into(), vec![Item::Text(word.into())]);
+            let value = property(
+                "IFCPROPERTYENUMERATEDVALUE",
+                "Status",
+                Item::List(vec![word]),
+            );
+            say(value, status == PhaseStatus::New);
         }
         if kind == "IFCCOLUMN"
             && let Some(is) = self.is_load_bearing(id)
         {
-            let is = if is { "T" } else { "F" };
-            values.push(self.w.add(format!(
-                "IFCPROPERTYSINGLEVALUE('LoadBearing',$,IFCBOOLEAN(.{is}.),$)"
-            )));
+            let is = Item::Word(if is { "T" } else { "F" }.into());
+            let is = Item::Typed("IFCBOOLEAN".into(), vec![is]);
+            say(property("IFCPROPERTYSINGLEVALUE", "LoadBearing", is), false);
         }
-        if values.is_empty() {
+        if !has_changed {
             return;
         }
-        let root = self.root("status", id.number(), set);
-        let set = self
-            .w
-            .add(format!("IFCPROPERTYSET({root},{})", list(values)));
+        if let Some(i) = theirs {
+            data.remove(i);
+        }
+        let about = match old {
+            Some(Item::Thing(_, values)) => values.get(1).cloned(),
+            _ => None,
+        };
+        let new = Item::Thing(
+            "IFCPROPERTYSET".into(),
+            vec![
+                Item::Text(set.into()),
+                about.unwrap_or(Item::Missing),
+                Item::List(members),
+            ],
+        );
+        let root = format!("{},{}", self.guid("status", id.number()), self.history);
+        let set = write_item(&mut self.w, &new, Some(&root));
         let root = self.root("has status", id.number(), "");
         self.w.add(format!(
             "IFCRELDEFINESBYPROPERTIES({root},({element}),{set})"
@@ -707,11 +991,18 @@ impl Export<'_> {
         let shape = self
             .w
             .add(format!("IFCPRODUCTDEFINITIONSHAPE($,$,({shape}))"));
-        let root = self.root("grid", 0, "Grid");
+        let from = self.doc.grids().into_iter();
+        let mut from = from.filter_map(|(id, _)| self.doc.received(id));
+        let from = from.find(|r| r.global_id.is_some());
+        let name = from.and_then(|r| r.name.clone());
+        let root = self.known("grid", 0, name.as_deref().unwrap_or("Grid"), from);
         let [u, v] = sets;
         let grid = self
             .w
             .add(format!("IFCGRID({root},$,{place},{shape},{u},{v},$,$)"));
+        if let Some(from) = from {
+            self.has(&from.data, false, grid);
+        }
         self.contain(level, grid);
     }
 
@@ -875,10 +1166,16 @@ impl Export<'_> {
         let frame = Self::jamb(wall, o);
         let shape = self.shape(&[(body(o.bottom, o.top), None)], None, frame);
         let place = self.placement(storey, elevation, frame);
-        let root = self.root("hole", o.id.number(), "Opening");
+        let from = self.doc.received(o.id).and_then(|r| r.opening.as_deref());
+        let name = from.and_then(|r| r.name.clone());
+        let name = name.unwrap_or_else(|| "Opening".into());
+        let root = self.known("hole", o.id.number(), &name, from);
         let hole = self.w.add(format!(
             "IFCOPENINGELEMENT({root},$,{place},{shape},$,.OPENING.)"
         ));
+        if let Some(from) = from {
+            self.has(&from.data, self.is_as_it_was(o.id), hole);
+        }
         let root = self.root("cuts", o.id.number(), "");
         self.w
             .add(format!("IFCRELVOIDSELEMENT({root},{host},{hole})"));
@@ -1155,12 +1452,17 @@ impl Export<'_> {
         };
         let shape = self.shape(&bodies, None, place);
         let place = self.placement(storey, elevation, place);
-        let root = self.root("element", id.number(), &room.number);
+        let from = self.doc.received(id);
+        let root = self.known("element", id.number(), &room.number, from);
         let element = self.w.add(format!(
             "IFCSPACE({root},$,{place},{shape},{},.ELEMENT.,.INTERNAL.,$)",
             text(&room.name)
         ));
         self.properties(id, element);
+        if let Some(from) = from {
+            self.typed("IFCSPACE", id, element);
+            self.has(&from.data, self.is_as_it_was(id), element);
+        }
         self.spaces.entry(level).or_default().push(element);
     }
 }

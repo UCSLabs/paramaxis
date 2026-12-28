@@ -132,10 +132,11 @@ use crate::{
 /// 199 arrowheads on the lines of tags,
 /// 200 second units under the line of dimensions,
 /// 201 curtain walls with bare edges,
-/// 202 railings with panes of glass, and
-/// 203 sweeps and revolves in families.
+/// 202 railings with panes of glass,
+/// 203 sweeps and revolves in families, and
+/// 204 what came with elements from other programs.
 /// Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 203;
+pub const FORMAT_VERSION: u32 = 204;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.
@@ -233,6 +234,7 @@ impl Document {
         doc.add_missing_phases();
         doc.find_system_families()?;
         doc.check_records().or_else(bad)?;
+        doc.check_received()?;
         doc.transact("Open", |t| {
             for (id, text) in &formulas {
                 t.set_formula(*id, Some(text))?;
@@ -865,6 +867,8 @@ impl Document {
                 }
                 Record::Load(load) => self.check_load(load)?,
                 Record::Monitor(monitor) => self.check_monitor(monitor)?,
+                // All of it is checked together.
+                Record::Received(_) => {}
                 Record::Upright(upright) => {
                     self.check_upright(upright)?;
                     unique("upright view".into(), &format!("{:?}", upright.on))?;
