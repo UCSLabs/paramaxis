@@ -1191,7 +1191,7 @@ fn sloping(slab: &SlabShape) -> Body {
     Body::Mesh { points, faces }
 }
 
-/// The same face, with every point that lies along one of its edges as a corner.
+/// The same face, with every point of others that lies along one of its edges as a corner.
 fn with_corners_between(points: &[[f64; 3]], face: &[usize]) -> Vec<usize> {
     let mut corners = vec![];
     for (i, &a) in face.iter().enumerate() {
@@ -1203,7 +1203,7 @@ fn with_corners_between(points: &[[f64; 3]], face: &[usize]) -> Vec<usize> {
             let from: [f64; 3] = std::array::from_fn(|k| p[k] - points[a][k]);
             let far = from.iter().zip(along).map(|(f, d)| f * d).sum::<f64>() / length;
             let off = (0..3).map(|k| (from[k] - along[k] * far / length).powi(2));
-            let is_on = n != a && n != b && far > 0.0 && far < length;
+            let is_on = !face.contains(&n) && far > 0.0 && far < length;
             (is_on && off.sum::<f64>().sqrt() < 0.1).then_some((far, n))
         });
         let mut between: Vec<_> = between.collect();
@@ -1342,6 +1342,12 @@ mod tests {
         // Once each way, or there are walls inside it.
         let once: BTreeSet<_> = all.iter().collect();
         once.len() == all.len() && all.iter().all(|(a, b)| once.contains(&(*b, *a)))
+    }
+
+    #[test]
+    fn corners_of_a_thin_face_are_not_put_in_twice() {
+        let points = [[0.0; 3], [1000.0, 0.0, 0.0], [500.0, 0.05, 0.0]];
+        assert_eq!(with_corners_between(&points, &[0, 1, 2]), [0, 1, 2]);
     }
 
     #[test]

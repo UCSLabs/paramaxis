@@ -1624,8 +1624,7 @@ fn scheduled(category: &str) -> Vec<f64> {
 
 #[test]
 fn an_office_from_revit_comes_back_the_size_revit_says() {
-    // From IFC4, two walls of each storey stop at the partition they meet, which makes them 3% small.
-    for (version, within) in [("IFC4", 0.035), ("IFC2x3", 0.002)] {
+    for version in ["IFC4", "IFC2x3"] {
         let first = office(version);
         let again = there_and_back(&first.doc).1;
         for (doc, trip) in [(&first.doc, "read"), (&again.doc, "back")] {
@@ -1643,10 +1642,22 @@ fn an_office_from_revit_comes_back_the_size_revit_says() {
             ] {
                 let theirs = scheduled(category);
                 assert_eq!(ours.len(), theirs.len(), "{version} {trip} {category}");
-                for (a, b) in ours.iter().zip(&theirs) {
-                    let off = (a / b - 1.0).abs();
-                    assert!(off < within, "{version} {trip} {category}: {a} for {b}");
+                let near = |a: f64, b: f64, by: f64| (a / b - 1.0).abs() < by;
+                let mut left = ours;
+                let mut other = vec![];
+                for b in theirs {
+                    match left.iter().position(|a| near(*a, b, 0.002)) {
+                        Some(i) => _ = left.remove(i),
+                        None => other.push(b),
+                    }
                 }
+                // From IFC4, two walls of each storey stop at the partition they meet: 3% small.
+                let known = (version, trip, category) == ("IFC4", "read", "Walls");
+                let known = if known { 4 } else { 0 };
+                let what = format!("{version} {trip} {category}: {left:?} for {other:?}");
+                assert_eq!(other.len(), known, "{what}");
+                let mut pairs = left.iter().zip(&other);
+                assert!(pairs.all(|(a, b)| near(*a, *b, 0.035)), "{what}");
             }
             assert_eq!(doc.grids().len(), scheduled("Grids").len());
             assert_eq!(doc.levels().len(), scheduled("Levels").len());
