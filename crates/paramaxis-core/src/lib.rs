@@ -64,6 +64,7 @@ mod lock;
 mod looks;
 mod material;
 mod measure;
+mod mesh;
 mod model;
 mod notes;
 pub mod notices;
@@ -85,7 +86,8 @@ pub use rails::RailingMake;
 mod raise;
 mod received;
 pub use received::{
-    Item, Kept, Origin, Received, ReceivedProject, ReceivedType, ShownSet, is_global_id,
+    Item, Kept, Origin, Received, ReceivedProject, ReceivedShape, ReceivedType, ShownSet,
+    is_global_id,
 };
 mod region_type;
 mod regions;
@@ -197,6 +199,7 @@ pub use loads::{Climate, RoomLoad};
 pub use looks::{Lettering, ListKind, Listed, Stretch};
 pub use material::{Coat, Layers, Material, Texture, USUAL};
 pub use measure::{Lid, RoomEdge, RoomSums};
+pub use mesh::{Face, Mesh, PlacedMesh};
 pub use model::Through;
 pub use model::{Design, ElementId, FamilyKind, ViewKind};
 pub use notes::{Meets, NOTE_HEIGHT, Note, NoteOn, NoteShape};

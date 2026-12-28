@@ -435,6 +435,7 @@ Missing in the table above was not checked.
 351. IFC files open even if some of what is in them cannot be built here, with notes of what became only a shape and why
 352. Exported IFC checked by IfcOpenShell on every change: the schema, its rules and every shape, for walls, openings, slabs, roofs, structure with reinforcement, services, stairs, ramps, railings and site
 353. What is opened from an IFC file keeps its identifiers, types, properties, quantities, classifications and place in the world, shown in Properties and written back
+354. Whatever comes from an IFC file and cannot be edited here keeps its exact shape, its kind and its materials, reinforcing bars and other curved things among them, and goes back as it was described; what is lost is listed on opening, before exporting and for each link
 
 Cloud features are excluded, as in the spec (21).
 
@@ -754,21 +755,26 @@ engineer to look at the results of the structural and energy checks.
   dimensions. Deleting one frees what it drove, which stays as long as it was.
 - Formulas lack `size_lookup`, and there are no discipline-specific units.
 - IFC import makes native levels, grids, walls, floors, ceilings, roofs, doors,
-  windows, openings and rooms. Everything else, stairs included, becomes a family
-  of upright blocks, and shapes that are not upright become the block that holds
-  them. Curtain walls get the standard
+  windows, openings and rooms. Everything else, stairs included, becomes a block with the
+  shape that it came with. Curves are drawn as short straight lines, and faces that curve both ways
+  only roughly. Round things, such as pipes, have no lines down their sides in elevations and 3D, as with
+  round parts of families, so they hardly show where there is no shading. Cuts by anything but a plain half space are not drawn. All go back as they were
+  described, until the family is edited. Faces with no thickness are left out. A wall that leans,
+  or whose top is stepped or fits no roof here, is a block with room separation lines round it,
+  but stays a plain wall if it has openings, as no block can be cut by one. Curtain walls get the standard
   grid, and there are no class mappings or templates. `docs/ifc-fidelity-spec.md` says what is planned.
 - Identifiers and data from IFC files are kept for elements, their types, the project, site, building
-  and storeys. Those of systems, ports, materials and the parts of assemblies are not, nor are the
+  and storeys. Those of systems, ports and the parts of assemblies, stairs and curtain walls are not, nor are the
   lining and panel properties of doors and windows. Quantities of the project, site, building,
   storeys and grids are always dropped, and so are those of a floor that comes in as two parts.
   Data stays in the project after the elements it came with are deleted. A value that
-  breaks a rule of IFC goes back as it came, such as the slope of 0 that Revit writes.
+  breaks a rule of IFC goes back as it came, such as the slope of 0 that Revit writes. Materials are kept for blocks, and
+  for walls of a single material, but not for doors, windows, floors, ceilings and roofs. A room
+  goes back with the shape that it came with until it or what is round it changes.
 - IFC export is checked by IfcOpenShell and by this program's own reader. It still needs opening
   in other programs, such as Revit.
-- Openings with nothing in them are cut in imported walls as rectangles, whatever their shape. One
-  that would take away the whole wall, alone or with others, is not cut. Linked IFC files do not
-  say what was simplified or left out. A large services model of 29 MB takes about 10 seconds to
+- Openings with nothing in them are cut in imported walls as rectangles, whatever their shape, which is listed. One
+  that would take away the whole wall, alone or with others, is not cut. A large services model of 29 MB takes about 10 seconds to
   open, as every shape is checked as a family of its own.
 - DWG and DXF export writes plans, elevations, sections and sheets, with layers and colours from
   named setups (one layer per category, not a separate one for what is cut), in index or true
@@ -854,7 +860,7 @@ engineer to look at the results of the structural and energy checks.
   beams. Being inside concrete, it shows in sections but not in 3D.
 - Beam systems fill a picked bay and stay as they were if its beams move. They and trusses
   are each a single element, and foundation slabs have no types of their own.
-- Structural members imported from IFC become blocks, not editable members.
+- Structural members imported from IFC become exact blocks, not editable members.
 - Flow and pressure are worked out for branching systems with one thing driving them, not
   for rings, and nothing is sized automatically. Friction is by Haaland's formula, taking
   flow between smooth and turbulent as turbulent. Fittings use a few typical coefficients,

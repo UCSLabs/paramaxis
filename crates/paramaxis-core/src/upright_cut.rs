@@ -282,6 +282,18 @@ fn element_faces(
 }
 
 fn prism_faces(id: ElementId, prism: &Prism, plane: &Plane, faces: &mut Vec<CutFace>) {
+    if let Some(mesh) = &prism.mesh {
+        let beyond = |p: [f64; 3]| plane.beyond(Point2::new(p[0], p[1]));
+        let on = |p: [f64; 3]| Point2::new(plane.across(Point2::new(p[0], p[1])), p[2]);
+        // Each part has one outline, so those with holes are divided.
+        let parts = crate::cut::pieces(&mesh.sliced(beyond, on), &[], false);
+        faces.extend(parts.into_iter().map(|l| CutFace {
+            id,
+            outline: l.into_iter().map(|p| (p.x, p.y)).collect(),
+            beyond: 0.0,
+        }));
+        return;
+    }
     if prism.top.is_some() {
         faces.extend(leaning_faces(id, prism, plane));
         return;

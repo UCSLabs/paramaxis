@@ -121,6 +121,110 @@ impl Part {
         }
     }
 
+    /// Without what is on one side of a plane.
+    fn cut_by(mut self, on: Vec3, away: Vec3) -> Option<Self> {
+        let mesh = match &self.shape {
+            Shape::Mesh(mesh) => mesh.clone(),
+            Shape::Upright {
+                outline,
+                holes,
+                low,
+                high,
+            } => {
+                let base = Frame {
+                    origin: [0.0, 0.0, *low],
+                    ..Frame::WORLD
+                };
+                pushed(
+                    &base,
+                    outline.clone(),
+                    holes.clone(),
+                    [0.0, 0.0, high - low],
+                )?
+            }
+        };
+        let past = |p: &Vec3| dot(minus(*p, on), away);
+        if mesh.points.iter().all(|p| past(p) < 1e-3) {
+            return Some(self);
+        }
+        let mut points = vec![];
+        let mut faces: Vec<Vec<Vec<usize>>> = vec![];
+        // New edges along the plane, to close it with.
+        let mut ends: Vec<(Vec3, Vec3)> = vec![];
+        for face in &mesh.faces {
+            let mut kept = vec![];
+            let mut met = vec![];
+            for l in face {
+                let from = points.len();
+                for (i, a) in l.iter().enumerate() {
+                    let (a, b) = (mesh.points[*a], mesh.points[l[(i + 1) % l.len()]]);
+                    let (p, q) = (past(&a), past(&b));
+                    if p <= 0.0 {
+                        points.push(a);
+                    }
+                    if (p <= 0.0) != (q <= 0.0) {
+                        let part = p / (p - q);
+                        let at = [0, 1, 2].map(|k| a[k] + (b[k] - a[k]) * part);
+                        points.push(at);
+                        met.push(at);
+                    }
+                }
+                if points.len() - from >= 3 {
+                    kept.push((from..points.len()).collect());
+                }
+            }
+            if !kept.is_empty() {
+                faces.push(kept);
+            }
+            let normal = mesh.normal(face).unwrap_or([0.0; 3]);
+            let along = cross(away, normal);
+            met.sort_by(|a, b| dot(*a, along).total_cmp(&dot(*b, along)));
+            ends.extend(met.as_chunks::<2>().0.iter().map(|p| (p[0], p[1])));
+        }
+        let near = |a: Vec3, b: Vec3| {
+            let d = minus(a, b);
+            dot(d, d) < 0.01
+        };
+        let mut lids = vec![];
+        while let Some((from, mut to)) = ends.pop() {
+            let start = points.len();
+            points.push(from);
+            while !near(from, to) {
+                points.push(to);
+                let next = ends.iter().position(|(a, _)| near(*a, to));
+                let Some(next) = next else {
+                    // It was open before it was cut.
+                    break;
+                };
+                to = ends.swap_remove(next).1;
+            }
+            if points.len() - start >= 3 {
+                lids.push((start..points.len()).collect::<Vec<_>>());
+            }
+        }
+        // Holes run the other way round. Which outline each is in only matters
+        // where there are several, and then they are left as faces themselves.
+        let turn = |l: &Vec<usize>| {
+            let next = l.iter().cycle().skip(1);
+            let parts = l.iter().zip(next);
+            let parts =
+                parts.map(|(a, b)| dot(away, cross(minus(points[*a], on), minus(points[*b], on))));
+            parts.sum::<f64>()
+        };
+        let (mut outlines, holes): (Vec<_>, Vec<_>) =
+            lids.into_iter().partition(|l| turn(l) >= 0.0);
+        match (outlines.pop(), outlines.is_empty()) {
+            (Some(only), true) => faces.push([vec![only], holes].concat()),
+            (last, _) => {
+                let all = outlines.into_iter().chain(last).chain(holes);
+                faces.extend(all.map(|l| vec![l]));
+            }
+        }
+        let mesh = Mesh::new(&points, faces)?;
+        self.shape = Shape::Mesh(mesh);
+        Some(self)
+    }
+
     pub fn heights(&self) -> [f64; 2] {
         match &self.shape {
             Shape::Upright { low, high, .. } => [*low, *high],
@@ -286,7 +390,12 @@ impl Mesh {
     fn upright(&self) -> Option<Vec<Shape>> {
         let [low, high] = self.heights();
         let level = |p: &Vec3| p[2] - low < 0.5 || high - p[2] < 0.5;
-        if high - low < 1.0 || !self.points.iter().all(level) {
+        // One that widens upwards has sides that slope, but none of them on top.
+        let slopes = |face: &Vec<Vec<usize>>| {
+            let up = self.normal(face).map_or(0.0, |n| n[2].abs());
+            (0.01..0.999).contains(&up)
+        };
+        if high - low < 1.0 || !self.points.iter().all(level) || self.faces.iter().any(slopes) {
             return None;
         }
         let rim = self.top_rim()?;
@@ -538,6 +647,52 @@ impl<'a> Shapes<'a> {
         frame
     }
 
+    /// The items that a product's shape is described with, without any that only
+    /// stand for others, and how each list of them is placed in it.
+    pub fn sources(&self, product: u64) -> Option<Vec<(Vec<u64>, Frame)>> {
+        let body = ["Body", "Facetation"].map(|n| self.representation(product, n));
+        let body = body.into_iter().find(|b| !b.is_empty())?;
+        let mut all = vec![];
+        self.gather(body, Frame::WORLD, &mut all, 0)?;
+        Some(all)
+    }
+
+    fn gather(
+        &self,
+        items: Vec<u64>,
+        frame: Frame,
+        out: &mut Vec<(Vec<u64>, Frame)>,
+        depth: usize,
+    ) -> Option<()> {
+        let is_mapped = |id: &u64| self.kind(*id) == "IFCMAPPEDITEM";
+        let (mapped, own): (Vec<_>, Vec<_>) = items.into_iter().partition(is_mapped);
+        if !own.is_empty() {
+            out.push((own, frame));
+        }
+        for id in mapped.into_iter().filter(|_| depth < MAX_DEPTH) {
+            let (source, frame) = self.mapped(id, &frame)?;
+            let inner = self.value(source, 3).references().collect();
+            self.gather(inner, frame, out, depth + 1)?;
+        }
+        Some(())
+    }
+
+    /// The representation that a mapped item stands for, and where it goes.
+    fn mapped(&self, id: u64, frame: &Frame) -> Option<(u64, Frame)> {
+        let source = self.value(id, 0).reference()?;
+        let target = self.value(id, 1).reference();
+        let target = target.map_or(Frame::WORLD, |t| self.operator(t));
+        let origin = self.axes(self.value(source, 0).reference());
+        // Where the source's own origin goes, the target does.
+        let frame = frame.then(&target).then(&invert(&origin));
+        Some((self.value(source, 1).reference()?, frame))
+    }
+
+    /// The colour of an item, if it has one of its own.
+    pub fn color_of(&self, item: u64) -> Option<Color> {
+        self.colors.get(&item).copied()
+    }
+
     /// The items of a product's shape that go by a name, such as `Body`.
     fn representation(&self, product: u64, name: &str) -> Vec<u64> {
         let Some(shape) = self.value(product, 6).reference() else {
@@ -648,15 +803,7 @@ impl<'a> Shapes<'a> {
                 }
             }
             "IFCMAPPEDITEM" => {
-                let Some(source) = self.value(id, 0).reference() else {
-                    return;
-                };
-                let target = self.value(id, 1).reference();
-                let target = target.map_or(Frame::WORLD, |t| self.operator(t));
-                let origin = self.axes(self.value(source, 0).reference());
-                // Where the source's own origin goes, the target does.
-                let frame = frame.then(&target).then(&invert(&origin));
-                let Some(representation) = self.value(source, 1).reference() else {
+                let Some((representation, frame)) = self.mapped(id, frame) else {
                     return;
                 };
                 for item in self.value(representation, 3).references() {
@@ -672,7 +819,15 @@ impl<'a> Shapes<'a> {
                         self.item(operand, frame, color, out, depth + 1);
                     }
                 }
-                out[before..].iter_mut().for_each(|p| p.clipped |= !both);
+                let plane = self.value(id, 2).reference().filter(|_| !both);
+                let plane = plane.and_then(|half| self.half_space(half, frame));
+                match plane.filter(|_| *word == Value::Word("DIFFERENCE".into())) {
+                    Some((on, away)) => {
+                        let parts = out.split_off(before);
+                        out.extend(parts.into_iter().filter_map(|p| p.cut_by(on, away)));
+                    }
+                    None => out[before..].iter_mut().for_each(|p| p.clipped |= !both),
+                }
             }
             "IFCCSGSOLID" => {
                 if let Some(root) = self.value(id, 0).reference() {
@@ -687,6 +842,25 @@ impl<'a> Shapes<'a> {
                 extrude(&within(0), rectangle(0.0, 0.0, x, y), vec![], [0.0, 0.0, z])
                     .into_iter()
                     .for_each(add);
+            }
+            "IFCSWEPTDISKSOLID" | "IFCSWEPTDISKSOLIDPOLYGONAL" => {
+                if let Some((points, faces)) = self.swept(id) {
+                    mesh(points, faces).into_iter().for_each(add);
+                }
+            }
+            "IFCSURFACECURVESWEPTAREASOLID" => {
+                let place = self.axes(self.value(id, 1).reference());
+                for (points, faces) in self.carried(id).unwrap_or_default() {
+                    let points = points.into_iter().map(|p| place.apply(p)).collect();
+                    mesh(points, faces).into_iter().for_each(&mut add);
+                }
+            }
+            "IFCREVOLVEDAREASOLID" => {
+                let place = self.axes(self.value(id, 1).reference());
+                for (points, faces) in self.revolved(id).unwrap_or_default() {
+                    let points = points.into_iter().map(|p| place.apply(p)).collect();
+                    mesh(points, faces).into_iter().for_each(&mut add);
+                }
             }
             "IFCFACETEDBREP" | "IFCFACETEDBREPWITHVOIDS" | "IFCADVANCEDBREP" => {
                 let shell = self.value(id, 0).reference();
@@ -721,30 +895,52 @@ impl<'a> Shapes<'a> {
         }
     }
 
+    /// A point on the plane that something is cut off by, and which way what is
+    /// cut off is from there.
+    fn half_space(&self, id: u64, frame: &Frame) -> Option<(Vec3, Vec3)> {
+        if self.kind(id) != "IFCHALFSPACESOLID" {
+            return None;
+        }
+        let plane = self.value(id, 0).reference();
+        let plane = plane.filter(|p| self.kind(*p) == "IFCPLANE")?;
+        let at = frame.then(&self.axes(self.value(plane, 0).reference()));
+        // It is on the side that the plane does not face, if they agree.
+        let agrees = *self.value(id, 1) != Value::Word("F".into());
+        let z = unit(at.axes[2])?;
+        Some((at.origin, if agrees { z.map(|v| -v) } else { z }))
+    }
+
     fn point_list(&self, id: u64) -> Vec<Vec3> {
         let list = self.value(id, 0).reference().map(|l| self.value(l, 0));
         let list = list.map_or(&[][..], Value::list);
         list.iter().map(|p| self.point(p)).collect()
     }
 
-    /// The faces of shells, ignoring any that are not made of straight edges.
+    /// The faces of shells. Those that are curved are divided along their
+    /// edges, which is only near where they curve both ways.
     fn shells(&self, shells: Vec<u64>) -> (Vec<Vec3>, Vec<Vec<Vec<usize>>>) {
         let (mut points, mut faces) = (vec![], vec![]);
         for shell in shells {
             for face in self.value(shell, 0).references() {
-                let mut loops: Vec<(bool, Vec<usize>)> = vec![];
-                for bound in self.value(face, 0).references() {
-                    let Some(round) = self.value(bound, 0).reference() else {
-                        continue;
-                    };
-                    let from = points.len();
-                    points.extend(self.corners(round));
-                    let mut corners: Vec<_> = (from..points.len()).collect();
-                    if *self.value(bound, 1) == Value::Word("F".into()) {
-                        corners.reverse();
+                let bounds: Vec<_> = self.value(face, 0).references().collect();
+                if let [bound] = bounds[..]
+                    && let Some(strips) = self.strips(face, bound)
+                {
+                    for strip in strips {
+                        let from = points.len();
+                        points.extend(strip);
+                        faces.push(vec![(from..points.len()).collect()]);
                     }
+                    continue;
+                }
+                let mut loops: Vec<(bool, Vec<usize>)> = vec![];
+                for bound in bounds {
+                    let from = points.len();
+                    points.extend(self.sides(bound).concat());
+                    let corners: Vec<_> = (from..points.len()).collect();
                     loops.push((self.kind(bound) == "IFCFACEOUTERBOUND", corners));
                 }
+                loops.retain(|(_, l)| !l.is_empty());
                 loops.sort_by_key(|(outer, _)| !outer);
                 faces.push(loops.into_iter().map(|(_, l)| l).collect());
             }
@@ -752,24 +948,163 @@ impl<'a> Shapes<'a> {
         (points, faces)
     }
 
-    fn corners(&self, round: u64) -> Vec<Vec3> {
-        match self.kind(round) {
+    /// A curved face between two edges that have as many points each.
+    fn strips(&self, face: u64, bound: u64) -> Option<Vec<Vec<Vec3>>> {
+        let surface = self.value(face, 1).reference()?;
+        if self.kind(surface) == "IFCPLANE" {
+            return None;
+        }
+        let sides = self.sides(bound);
+        // Each is without its last point, which is the first of the next.
+        let count = sides.len();
+        let whole: Vec<Vec<Vec3>> = (0..count)
+            .map(|i| [&sides[i][..], &sides[(i + 1) % count][..1]].concat())
+            .collect();
+        // Two that go up and down it, and what is between them.
+        let pair = |i: usize, j: usize| {
+            let mut near = whole[i].clone();
+            near.reverse();
+            (near.len() == whole[j].len()).then(|| (near, whole[j].clone()))
+        };
+        let quads = |near: &[Vec3], far: &[Vec3]| -> Vec<Vec<Vec3>> {
+            let pairs = near.windows(2).zip(far.windows(2));
+            pairs.map(|(n, f)| vec![n[1], n[0], f[0], f[1]]).collect()
+        };
+        let place = match self.kind(surface) {
+            "IFCSURFACEOFREVOLUTION" => self.value(surface, 2).reference(),
+            _ => None,
+        };
+        let axis = match place {
+            Some(axis) => {
+                let way = self
+                    .direction(self.value(axis, 1))
+                    .unwrap_or([0.0, 0.0, 1.0]);
+                let own = self.axes(self.value(surface, 1).reference());
+                Some((own.apply(self.point(self.value(axis, 0))), own.turn(way)))
+            }
+            None if self.kind(surface) == "IFCSURFACEOFLINEAREXTRUSION" => None,
+            None => {
+                let own = self.axes(self.value(surface, 0).reference());
+                Some((own.origin, own.axes[2]))
+            }
+        };
+        let level = |side: &[Vec3]| {
+            axis.is_some_and(|(on, way)| {
+                let height = |p: Vec3| dot(minus(p, on), way);
+                side.iter()
+                    .all(|p| (height(*p) - height(side[0])).abs() < 0.05)
+            })
+        };
+        let (near, far, across) = match count {
+            2 => {
+                let (near, far) = pair(0, 1)?;
+                (near, far, None)
+            }
+            4 if level(&whole[1]) && level(&whole[3]) => {
+                let (near, far) = pair(0, 2)?;
+                (near, far, Some(whole[1].clone()))
+            }
+            4 if level(&whole[0]) && level(&whole[2]) => {
+                let (near, far) = pair(1, 3)?;
+                (near, far, Some(whole[2].clone()))
+            }
+            4 if axis.is_none() => {
+                let i = usize::from(whole[0].len() == 2);
+                let (near, far) = pair(i, i + 2)?;
+                return Some(quads(&near, &far));
+            }
+            _ => return None,
+        };
+        let (on, way) = axis?;
+        let turned = |p: Vec3, by: f64| {
+            let (sin, cos) = by.sin_cos();
+            let from = minus(p, on);
+            let (side, along) = (cross(way, from), dot(way, from) * (1.0 - cos));
+            [0, 1, 2].map(|k| on[k] + from[k] * cos + side[k] * sin + way[k] * along)
+        };
+        // How far round from one to the other, where they are furthest out.
+        let out = |p: Vec3| {
+            let from = minus(p, on);
+            let along = dot(from, way);
+            [0, 1, 2].map(|k| from[k] - way[k] * along)
+        };
+        let angle = |a: Vec3, b: Vec3| {
+            let (a, b) = (out(a), out(b));
+            dot(cross(a, b), way).atan2(dot(a, b))
+        };
+        let size = |p: Vec3| dot(out(p), out(p));
+        let widest = (0..near.len()).max_by(|i, j| size(near[*i]).total_cmp(&size(near[*j])))?;
+        let by = match across {
+            // As the edge between them goes, a little at a time.
+            Some(across) => across.windows(2).map(|w| angle(w[0], w[1])).sum::<f64>(),
+            None => {
+                let by = angle(near[widest], far[widest]);
+                // It bulges out, with what is inside it on the left.
+                let i = widest.min(near.len() - 2);
+                let along = minus(near[i], near[i + 1]);
+                let left = cross(out(near[widest]), along);
+                let ahead = dot(cross(way, out(near[widest])), left) > 0.0;
+                match (ahead, by.abs() < 1e-6) {
+                    (true, true) => TAU,
+                    (false, true) => -TAU,
+                    (true, _) => by.rem_euclid(TAU),
+                    (false, _) => by.rem_euclid(TAU) - TAU,
+                }
+            }
+        };
+        let steps = (by.abs() / (PI / 12.0)).ceil().max(1.0) as usize;
+        let line = |j: usize| -> Vec<Vec3> {
+            match j {
+                0 => near.clone(),
+                j if j == steps => far.clone(),
+                j => {
+                    let by = by * j as f64 / steps as f64;
+                    near.iter().map(|p| turned(*p, by)).collect()
+                }
+            }
+        };
+        let lines: Vec<_> = (0..=steps).map(line).collect();
+        Some(lines.windows(2).flat_map(|w| quads(&w[0], &w[1])).collect())
+    }
+
+    /// The points along each edge round a face, but for the last of each.
+    fn sides(&self, bound: u64) -> Vec<Vec<Vec3>> {
+        let Some(round) = self.value(bound, 0).reference() else {
+            return vec![];
+        };
+        let is_false = |id, i| *self.value(id, i) == Value::Word("F".into());
+        let mut sides: Vec<Vec<Vec3>> = match self.kind(round) {
             "IFCPOLYLOOP" => {
                 let corners = self.value(round, 0).list().iter();
-                corners.map(|p| self.point(p)).collect()
+                let corners: Vec<_> = corners.map(|p| self.point(p)).collect();
+                let next = corners.iter().cycle().skip(1);
+                corners
+                    .iter()
+                    .zip(next)
+                    .map(|(a, b)| vec![*a, *b])
+                    .collect()
             }
             "IFCEDGELOOP" => {
                 let edges = self.value(round, 0).references();
-                let corner = edges.filter_map(|oriented| {
-                    let edge = self.value(oriented, 2).reference()?;
-                    let backwards = *self.value(oriented, 3) == Value::Word("F".into());
-                    let vertex = self.value(edge, usize::from(backwards)).reference()?;
-                    Some(self.point(self.value(vertex, 0)))
+                let sides = edges.filter_map(|oriented| {
+                    let mut on = self.edge(self.value(oriented, 2).reference()?)?;
+                    if is_false(oriented, 3) {
+                        on.reverse();
+                    }
+                    Some(on)
                 });
-                corner.collect()
+                sides.collect()
             }
             _ => vec![],
+        };
+        if is_false(bound, 1) {
+            sides.reverse();
+            sides.iter_mut().for_each(|s| s.reverse());
         }
+        for side in &mut sides {
+            side.pop();
+        }
+        sides
     }
 
     fn operator(&self, id: u64) -> Frame {
@@ -913,21 +1248,26 @@ impl<'a> Shapes<'a> {
 
     /// Points along a curve in two dimensions.
     fn curve(&self, id: u64, depth: usize) -> Option<Vec<Point2>> {
+        let points = self.path(id, depth)?.into_iter();
+        Some(points.map(|p| Point2::new(p[0], p[1])).collect())
+    }
+
+    /// Points along any curve.
+    fn path(&self, id: u64, depth: usize) -> Option<Vec<Vec3>> {
         if depth > 8 {
             return None;
         }
-        let flat = |p: Vec3| Point2::new(p[0], p[1]);
         Some(match self.kind(id) {
             "IFCPOLYLINE" => {
                 let points = self.value(id, 0).list().iter();
-                points.map(|p| flat(self.point(p))).collect()
+                points.map(|p| self.point(p)).collect()
             }
             "IFCINDEXEDPOLYCURVE" => {
-                let all: Vec<_> = self.point_list(id).into_iter().map(flat).collect();
+                let all = self.point_list(id);
                 let Value::List(segments) = self.value(id, 1) else {
                     return Some(all);
                 };
-                let mut points: Vec<Point2> = vec![];
+                let mut points: Vec<Vec3> = vec![];
                 for segment in segments {
                     let Value::Typed(kind, inner) = segment else {
                         return None;
@@ -936,7 +1276,7 @@ impl<'a> Shapes<'a> {
                     let on: Option<Vec<_>> = on.map(|i| all.get(i).copied()).collect();
                     let mut on = on?;
                     if let ("IFCARCINDEX", [a, b, c]) = (kind.as_str(), &on[..]) {
-                        on = Line2::through(*a, *b, *c).points();
+                        on = arc([*a, *b, *c]);
                     }
                     points.pop();
                     points.extend(on);
@@ -944,9 +1284,9 @@ impl<'a> Shapes<'a> {
                 points
             }
             "IFCCOMPOSITECURVE" => {
-                let mut points: Vec<Point2> = vec![];
+                let mut points: Vec<Vec3> = vec![];
                 for segment in self.value(id, 0).references() {
-                    let mut on = self.curve(self.value(segment, 2).reference()?, depth + 1)?;
+                    let mut on = self.path(self.value(segment, 2).reference()?, depth + 1)?;
                     if *self.value(segment, 1) == Value::Word("F".into()) {
                         on.reverse();
                     }
@@ -955,27 +1295,35 @@ impl<'a> Shapes<'a> {
                 }
                 points
             }
-            "IFCCIRCLE" => {
-                let frame = self.axes(self.value(id, 0).reference());
-                moved(&frame, ellipse(self.length(id, 1)?, self.length(id, 1)?))
-            }
-            "IFCELLIPSE" => {
-                let frame = self.axes(self.value(id, 0).reference());
-                moved(&frame, ellipse(self.length(id, 1)?, self.length(id, 2)?))
+            "IFCCIRCLE" | "IFCELLIPSE" => {
+                let (frame, x, y) = self.round(id)?;
+                let on = ellipse(x, y).into_iter();
+                on.map(|p| frame.apply([p.x, p.y, 0.0])).collect()
             }
             "IFCTRIMMEDCURVE" => self.trimmed(id)?,
+            "IFCBSPLINECURVEWITHKNOTS" | "IFCRATIONALBSPLINECURVEWITHKNOTS" => self.spline(id)?,
             _ => return None,
         })
     }
 
-    fn trimmed(&self, id: u64) -> Option<Vec<Point2>> {
+    /// Where a circle or ellipse is, and how far it reaches along its axes.
+    fn round(&self, id: u64) -> Option<(Frame, f64, f64)> {
+        let x = self.length(id, 1)?;
+        let y = match self.kind(id) {
+            "IFCCIRCLE" => x,
+            "IFCELLIPSE" => self.length(id, 2)?,
+            _ => return None,
+        };
+        Some((self.axes(self.value(id, 0).reference()), x, y))
+    }
+
+    fn trimmed(&self, id: u64) -> Option<Vec<Vec3>> {
         let basis = self.value(id, 0).reference()?;
         let forwards = *self.value(id, 3) != Value::Word("F".into());
         let number = |i: usize| self.value(id, i).list().iter().find_map(Value::number);
         let point = |i: usize| {
             let at = self.value(id, i).references().next()?;
-            let [x, y, _] = self.point(&Value::Ref(at));
-            Some(Point2::new(x, y))
+            Some(self.point(&Value::Ref(at)))
         };
         if self.kind(basis) == "IFCLINE" {
             let start = self.point(self.value(basis, 0));
@@ -984,45 +1332,331 @@ impl<'a> Shapes<'a> {
             let length = self.length(vector, 1)?;
             let at = |i| {
                 let by = number(i)? * length;
-                Some(Point2::new(
-                    start[0] + along[0] * by,
-                    start[1] + along[1] * by,
-                ))
+                Some([0, 1, 2].map(|k| start[k] + along[k] * by))
             };
             return Some(vec![
                 point(1).or_else(|| at(1))?,
                 point(2).or_else(|| at(2))?,
             ]);
         }
-        let frame = self.axes(self.value(basis, 0).reference());
-        let x = self.length(basis, 1)?;
-        let y = match self.kind(basis) {
-            "IFCCIRCLE" => x,
-            "IFCELLIPSE" => self.length(basis, 2)?,
-            _ => return None,
-        };
+        let (frame, x, y) = self.round(basis)?;
         let back = invert(&frame);
         let angle = |i| {
             if let Some(angle) = number(i) {
                 return Some(angle * self.turn);
             }
-            let p = point(i)?;
-            let [u, v, _] = back.apply([p.x, p.y, 0.0]);
+            let [u, v, _] = back.apply(point(i)?);
             Some((v / y).atan2(u / x))
         };
-        let (from, to) = (angle(1)?, angle(2)?);
-        let mut sweep = if forwards { to - from } else { from - to }.rem_euclid(TAU);
-        if sweep < 1e-9 {
-            sweep = TAU;
-        }
-        let count = (sweep / (PI / 24.0)).ceil().max(2.0) as u32;
-        let sweep = if forwards { sweep } else { -sweep };
-        let on = (0..=count).map(|i| {
-            let (sin, cos) = (from + sweep * f64::from(i) / f64::from(count)).sin_cos();
-            Point2::new(x * cos, y * sin)
-        });
-        Some(moved(&frame, on.collect()))
+        Some(part_of((&frame, x, y), angle(1)?, angle(2)?, forwards))
     }
+
+    /// By de Boor's method.
+    fn spline(&self, id: u64) -> Option<Vec<Vec3>> {
+        let degree = self.value(id, 0).number()? as usize;
+        let corners: Vec<Vec3> = (self.value(id, 1).list().iter())
+            .map(|p| self.point(p))
+            .collect();
+        let numbers = |i| {
+            let all = self.value(id, i).list().iter();
+            all.filter_map(Value::number).collect::<Vec<_>>()
+        };
+        let times = numbers(5);
+        let knots: Vec<f64> = (times.iter().zip(numbers(6)))
+            .flat_map(|(n, k)| std::iter::repeat_n(k, (*n as usize).min(1 << 16)))
+            .collect();
+        let mut weights = numbers(8);
+        weights.resize(corners.len(), 1.0);
+        if degree == 0 || corners.len() <= degree || knots.len() != corners.len() + degree + 1 {
+            return None;
+        }
+        let at = |t: f64| {
+            let last = corners.len() - 1;
+            let span = (degree..last).find(|i| t < knots[i + 1]).unwrap_or(last);
+            let mut d: Vec<[f64; 4]> = (span - degree..=span)
+                .map(|i| {
+                    let ([x, y, z], w) = (corners[i], weights[i]);
+                    [x * w, y * w, z * w, w]
+                })
+                .collect();
+            for round in 1..=degree {
+                for j in (round..=degree).rev() {
+                    let i = j + span - degree;
+                    let wide = knots[i + degree - round + 1] - knots[i];
+                    let part = if wide > 0.0 {
+                        (t - knots[i]) / wide
+                    } else {
+                        0.0
+                    };
+                    d[j] = [0, 1, 2, 3].map(|k| d[j - 1][k] * (1.0 - part) + d[j][k] * part);
+                }
+            }
+            let [x, y, z, w] = d[degree];
+            [x / w, y / w, z / w]
+        };
+        let (from, to) = (knots[degree], knots[corners.len()]);
+        let count = (corners.len() * 4).min(256);
+        let steps = (0..=count).map(|i| from + (to - from) * i as f64 / count as f64);
+        Some(steps.map(at).collect())
+    }
+
+    /// Points along an edge from one of its ends to the other.
+    fn edge(&self, id: u64) -> Option<Vec<Vec3>> {
+        let end = |i| Some(self.point(self.value(self.value(id, i).reference()?, 0)));
+        let (from, to) = (end(0)?, end(1)?);
+        let straight = Some(vec![from, to]);
+        let Some(curve) = self.value(id, 2).reference() else {
+            return straight;
+        };
+        let forwards = *self.value(id, 3) != Value::Word("F".into());
+        if let Some((frame, x, y)) = self.round(curve) {
+            let back = invert(&frame);
+            let angle = |p| {
+                let [u, v, _] = back.apply(p);
+                (v / y).atan2(u / x)
+            };
+            let mut on = part_of((&frame, x, y), angle(from), angle(to), forwards);
+            let last = on.len() - 1;
+            (on[0], on[last]) = (from, to);
+            return Some(on);
+        }
+        let Some(mut on) = self.path(curve, 0).filter(|on| on.len() > 2) else {
+            return straight;
+        };
+        let near = |a: Vec3, b: Vec3| {
+            let d = minus(a, b);
+            dot(d, d) < 1.0
+        };
+        let last = on.len() - 1;
+        if near(on[0], to) && near(on[last], from) && !near(from, to) {
+            on.reverse();
+        }
+        // An edge can be only some of its curve.
+        match near(on[0], from) && near(on[last], to) {
+            true => Some(on),
+            false => straight,
+        }
+    }
+
+    /// A round bar along a path, perhaps with a hole all the way.
+    fn swept(&self, id: u64) -> Option<Solid> {
+        const SIDES: usize = 12;
+        let mut path = self.path(self.value(id, 0).reference()?, 0)?;
+        path.dedup_by(|a, b| {
+            let d = minus(*a, *b);
+            dot(d, d) < 1e-4
+        });
+        let outer = self.length(id, 1)?;
+        let inner = self.length(id, 2).filter(|r| *r > 0.0 && *r < outer);
+        let count = path.len();
+        let ways: Option<Vec<_>> = path.windows(2).map(|w| unit(minus(w[1], w[0]))).collect();
+        let ways = ways.filter(|w| !w.is_empty())?;
+        let closed = {
+            let d = minus(path[0], path[count - 1]);
+            count > 3 && dot(d, d) < 1e-2
+        };
+        let rings = if closed { count - 1 } else { count };
+        // Square to the path, and turned as little as can be along it.
+        let mut side = {
+            let other = match ways[0][2].abs() < 0.9 {
+                true => [0.0, 0.0, 1.0],
+                false => [1.0, 0.0, 0.0],
+            };
+            unit(cross(other, ways[0]))?
+        };
+        let (mut points, mut faces) = (vec![], vec![]);
+        let radii: Vec<f64> = [Some(outer), inner].into_iter().flatten().collect();
+        for (i, p) in path.iter().enumerate().take(rings) {
+            let before = match i {
+                0 if closed => ways[count - 2],
+                0 => ways[0],
+                _ => ways[i - 1],
+            };
+            let after = ways[i.min(ways.len() - 1)];
+            // Cut half way between the two directions, so it is as wide on both.
+            let way = unit([0, 1, 2].map(|k| before[k] + after[k])).unwrap_or(after);
+            let along = dot(side, before);
+            side = unit([0, 1, 2].map(|k| side[k] - before[k] * along))?;
+            let up = cross(before, side);
+            for radius in &radii {
+                for n in 0..SIDES {
+                    let (sin, cos) = (TAU * n as f64 / SIDES as f64).sin_cos();
+                    let out = [0, 1, 2].map(|k| (side[k] * cos + up[k] * sin) * radius);
+                    let slide = dot(out, way) / dot(before, way).max(0.2);
+                    points.push([0, 1, 2].map(|k| p[k] + out[k] - before[k] * slide));
+                }
+            }
+            let along = dot(side, after);
+            side = unit([0, 1, 2].map(|k| side[k] - after[k] * along)).unwrap_or(side);
+        }
+        let ring = |i: usize, r: usize| (i % rings * radii.len() + r) * SIDES;
+        for i in 0..count - 1 {
+            for (r, _) in radii.iter().enumerate() {
+                let (a, b) = (ring(i, r), ring(i + 1, r));
+                for n in 0..SIDES {
+                    let m = (n + 1) % SIDES;
+                    let mut face = vec![a + n, a + m, b + m, b + n];
+                    if r == 1 {
+                        face.reverse();
+                    }
+                    faces.push(vec![face]);
+                }
+            }
+        }
+        if !closed {
+            for (i, start) in [(0, true), (rings - 1, false)] {
+                let rounds = (0..radii.len()).map(|r| {
+                    let mut l: Vec<_> = (ring(i, r)..ring(i, r) + SIDES).collect();
+                    if start != (r == 1) {
+                        l.reverse();
+                    }
+                    l
+                });
+                faces.push(rounds.collect());
+            }
+        }
+        Some((points, faces))
+    }
+
+    /// A flat shape carried along a path that is on a surface.
+    fn carried(&self, id: u64) -> Option<Vec<Solid>> {
+        let path = self.path(self.value(id, 2).reference()?, 0)?;
+        let surface = self.value(id, 5).reference()?;
+        // Its own y stays along the surface, and its x square to that.
+        let up = match self.kind(surface) {
+            "IFCSURFACEOFLINEAREXTRUSION" => {
+                let place = self.axes(self.value(surface, 1).reference());
+                place.turn(self.direction(self.value(surface, 2))?)
+            }
+            _ => return None,
+        };
+        let ways: Option<Vec<_>> = path.windows(2).map(|w| unit(minus(w[1], w[0]))).collect();
+        let ways = ways.filter(|w| !w.is_empty())?;
+        let rings: Option<Vec<_>> = (0..path.len())
+            .map(|i| {
+                let (before, after) = (ways[i.max(1) - 1], ways[i.min(ways.len() - 1)]);
+                let way = unit([0, 1, 2].map(|k| before[k] + after[k]))?;
+                let side = unit(cross(way, up))?;
+                // Wider on a corner, so that it is as wide on both sides.
+                let wide = 1.0 / dot(way, after).max(0.2);
+                Some((path[i], side.map(|v| v * wide), up))
+            })
+            .collect();
+        let rings = rings?;
+        let made = self.profile(self.value(id, 0).reference()?, 0).into_iter();
+        let made = made.map(|(outline, holes)| {
+            stacked(outline, holes, rings.len(), false, |ring, p| {
+                let (at, x, y) = rings[ring];
+                [0, 1, 2].map(|k| at[k] + x[k] * p.x + y[k] * p.y)
+            })
+        });
+        Some(made.collect())
+    }
+
+    /// A flat shape turned about a line that it is on one side of.
+    fn revolved(&self, id: u64) -> Option<Vec<Solid>> {
+        let axis = self.value(id, 2).reference()?;
+        let on = self.point(self.value(axis, 0));
+        let way = self
+            .direction(self.value(axis, 1))
+            .unwrap_or([0.0, 0.0, 1.0]);
+        let angle = self.value(id, 3).number()? * self.turn;
+        let whole = angle.abs() > TAU - 1e-6;
+        let steps = (angle.abs() / (PI / 16.0)).ceil().clamp(1.0, 32.0) as usize;
+        let turned = |p: Vec3, by: f64| {
+            let (sin, cos) = by.sin_cos();
+            let from = minus(p, on);
+            let (side, along) = (cross(way, from), dot(way, from) * (1.0 - cos));
+            [0, 1, 2].map(|k| on[k] + from[k] * cos + side[k] * sin + way[k] * along)
+        };
+        let rings = if whole { steps } else { steps + 1 };
+        let made = self.profile(self.value(id, 0).reference()?, 0).into_iter();
+        let made = made.map(|(outline, holes)| {
+            stacked(outline, holes, rings, whole, |ring, p| {
+                turned([p.x, p.y, 0.0], angle * ring as f64 / steps as f64)
+            })
+        });
+        Some(made.collect())
+    }
+}
+
+/// Corners and faces, before those in the same place are joined up.
+type Solid = (Vec<Vec3>, Vec<Vec<Vec<usize>>>);
+
+/// A flat shape at each of several places in turn, joined up. `whole` is where
+/// the last goes on to the first.
+fn stacked(
+    outline: Loop,
+    holes: Vec<Loop>,
+    rings: usize,
+    whole: bool,
+    place: impl Fn(usize, Point2) -> Vec3,
+) -> Solid {
+    let (mut points, mut faces) = (vec![], vec![]);
+    let (mut first, mut last) = (vec![], vec![]);
+    for (i, mut l) in std::iter::once(outline).chain(holes).enumerate() {
+        // Holes run the other way round.
+        if (area(&l) > 0.0) != (i == 0) {
+            l.reverse();
+        }
+        let (from, count) = (points.len(), l.len());
+        for ring in 0..rings {
+            points.extend(l.iter().map(|p| place(ring, *p)));
+        }
+        let at = |ring: usize, i: usize| from + ring % rings * count + i % count;
+        for ring in 0..if whole { rings } else { rings - 1 } {
+            for i in 0..count {
+                faces.push(vec![vec![
+                    at(ring, i),
+                    at(ring, i + 1),
+                    at(ring + 1, i + 1),
+                    at(ring + 1, i),
+                ]]);
+            }
+        }
+        first.push((0..count).rev().map(|i| at(0, i)).collect::<Vec<_>>());
+        last.push((0..count).map(|i| at(rings - 1, i)).collect::<Vec<_>>());
+    }
+    if !whole {
+        faces.extend([first, last]);
+    }
+    (points, faces)
+}
+
+/// Points along an arc through three, or only those if they are in a line.
+fn arc([a, b, c]: [Vec3; 3]) -> Vec<Vec3> {
+    let flat = |p: Vec3| Point2::new(p[0], p[1]);
+    if [a, b, c].iter().all(|p| p[2] == 0.0) {
+        let on = Line2::through(flat(a), flat(b), flat(c)).points();
+        return on.into_iter().map(|p| [p.x, p.y, 0.0]).collect();
+    }
+    let (to_b, to_c) = (minus(b, a), minus(c, a));
+    let (Some(x), Some(z)) = (unit(to_b), unit(cross(to_b, to_c))) else {
+        return vec![a, b, c];
+    };
+    let frame = Frame {
+        axes: [x, cross(z, x), z],
+        origin: a,
+    };
+    let back = invert(&frame);
+    let [p, q, r] = [a, b, c].map(|p| flat(back.apply(p)));
+    let on = Line2::through(p, q, r).points().into_iter();
+    on.map(|p| frame.apply([p.x, p.y, 0.0])).collect()
+}
+
+/// Points along a circle or ellipse between two angles.
+fn part_of((frame, x, y): (&Frame, f64, f64), from: f64, to: f64, forwards: bool) -> Vec<Vec3> {
+    let mut sweep = if forwards { to - from } else { from - to }.rem_euclid(TAU);
+    if sweep < 1e-9 {
+        sweep = TAU;
+    }
+    let count = (sweep / (PI / 24.0)).ceil().max(2.0) as u32;
+    let sweep = if forwards { sweep } else { -sweep };
+    let on = (0..=count).map(|i| {
+        let (sin, cos) = (from + sweep * f64::from(i) / f64::from(count)).sin_cos();
+        frame.apply([x * cos, y * sin, 0.0])
+    });
+    on.collect()
 }
 
 /// Where something is in a list that counts from one.
@@ -1096,6 +1730,18 @@ fn extrude(frame: &Frame, outline: Loop, holes: Vec<Loop>, by: Vec3) -> Vec<Shap
             high: ends[0].max(ends[1]),
         }];
     }
+    let Some(m) = moved_through(frame, outline, holes, by) else {
+        return vec![];
+    };
+    m.upright().unwrap_or_else(|| vec![Shape::Mesh(m)])
+}
+
+/// The same as a mesh, even if it is upright. `by` is in the frame's own axes.
+pub fn pushed(frame: &Frame, outline: Loop, holes: Vec<Loop>, by: Vec3) -> Option<Mesh> {
+    moved_through(frame, outline, holes, frame.turn(by))
+}
+
+fn moved_through(frame: &Frame, outline: Loop, holes: Vec<Loop>, by: Vec3) -> Option<Mesh> {
     let mut points = vec![];
     let mut faces = vec![];
     let (mut near, mut far) = (vec![], vec![]);
@@ -1117,10 +1763,7 @@ fn extrude(frame: &Frame, outline: Loop, holes: Vec<Loop>, by: Vec3) -> Vec<Shap
     }
     faces.push(near);
     faces.push(far);
-    let mesh = Mesh::new(&points, faces);
-    mesh.map_or(vec![], |m| {
-        m.upright().unwrap_or_else(|| vec![Shape::Mesh(m)])
-    })
+    Mesh::new(&points, faces)
 }
 
 /// The line or arc that all of some points are on.

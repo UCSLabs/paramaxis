@@ -680,6 +680,10 @@ impl Server {
         let newer = project.doc.goes_back_newer().filter(|_| !energy);
         write(&path, text.as_bytes())?;
         let mut done = json!({"exported": path.display().to_string()});
+        let lost = project.doc.project().received.map_or(vec![], |r| r.lost);
+        if !energy && !lost.is_empty() {
+            done["not_as_it_came"] = lost.into();
+        }
         if let Some(was) = newer {
             done["note"] = format!("this project came from {was}, and goes back as IFC4").into();
         }

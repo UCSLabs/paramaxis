@@ -1,0 +1,395 @@
+//! Solids of any shape, as corners and the flat faces between them. They come
+//! from other programs, and stay as they are.
+
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+
+use crate::{Error, Loop, Point2, Result};
+
+type Corner = [f64; 3];
+/// An outline, and then any holes in it, by the numbers of their corners.
+pub type Face = Vec<Vec<u32>>;
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(try_from = "Unchecked")]
+pub struct Mesh {
+    points: Vec<Corner>,
+    /// Anticlockwise as seen from outside, and holes the other way.
+    faces: Vec<Face>,
+}
+
+#[derive(Deserialize)]
+struct Unchecked {
+    points: Vec<Corner>,
+    faces: Vec<Face>,
+}
+
+impl TryFrom<Unchecked> for Mesh {
+    type Error = Error;
+
+    fn try_from(from: Unchecked) -> Result<Self> {
+        Self::new(from.points, from.faces)
+    }
+}
+
+fn minus(a: Corner, b: Corner) -> Corner {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn cross(a: Corner, b: Corner) -> Corner {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+fn dot(a: Corner, b: Corner) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+impl Mesh {
+    pub fn new(points: Vec<Corner>, faces: Vec<Face>) -> Result<Self> {
+        let is_there = |i: &u32| (*i as usize) < points.len();
+        let sound = |face: &Face| {
+            !face.is_empty() && face.iter().all(|l| l.len() >= 3 && l.iter().all(is_there))
+        };
+        let finite = points.iter().flatten().all(|v| v.is_finite());
+        match finite && !faces.is_empty() && faces.iter().all(sound) {
+            true => Ok(Self { points, faces }),
+            false => Err(Error::InvalidValue("the shape has faces missing".into())),
+        }
+    }
+
+    pub fn points(&self) -> &[Corner] {
+        &self.points
+    }
+
+    pub fn faces(&self) -> &[Face] {
+        &self.faces
+    }
+
+    /// Twice its area, along the way that a face faces.
+    pub fn normal(&self, face: &Face) -> Corner {
+        let from = self.points[face[0][0] as usize];
+        let at = |i: u32| minus(self.points[i as usize], from);
+        let parts = face.iter().flat_map(|l| {
+            let next = l.iter().cycle().skip(1);
+            l.iter().zip(next).map(|(a, b)| cross(at(*a), at(*b)))
+        });
+        parts.fold([0.0; 3], |s, p| [s[0] + p[0], s[1] + p[1], s[2] + p[2]])
+    }
+
+    pub fn volume(&self) -> f64 {
+        let from = self.points[0];
+        let part = |f: &Face| {
+            let corner = minus(self.points[f[0][0] as usize], from);
+            dot(corner, self.normal(f))
+        };
+        (self.faces.iter().map(part).sum::<f64>() / 6.0).abs()
+    }
+
+    pub fn heights(&self) -> [f64; 2] {
+        let z = || self.points.iter().map(|p| p[2]);
+        [
+            z().fold(f64::INFINITY, f64::min),
+            z().fold(f64::NEG_INFINITY, f64::max),
+        ]
+    }
+
+    /// What it covers as seen from above, holes included. Something with no
+    /// width in plan is as wide as a line.
+    pub(crate) fn shadow(&self) -> Vec<Loop> {
+        let flat = |l: &Vec<u32>| -> Loop {
+            let points = l.iter().map(|i| self.points[*i as usize]);
+            points.map(|p| Point2::new(p[0], p[1])).collect()
+        };
+        let mut all = vec![];
+        for face in &self.faces {
+            let up = self.normal(face)[2];
+            // Those that face down cover what they do the other way round.
+            let loops = face.iter().map(flat).map(|mut l| {
+                if up < 0.0 {
+                    l.reverse();
+                }
+                l
+            });
+            if up.abs() > 0.01 {
+                all.extend(loops);
+            }
+        }
+        let mut shadow = crate::cut::covered(&all);
+        shadow.sort_by(|a, b| {
+            let size = |l: &Loop| crate::slab::signed_area(l).abs();
+            size(b).total_cmp(&size(a))
+        });
+        if shadow.is_empty() {
+            let of = |i: usize| self.points.iter().map(move |p| p[i]);
+            let least = |i| of(i).fold(f64::INFINITY, f64::min) - 1.0;
+            let most = |i| of(i).fold(f64::NEG_INFINITY, f64::max) + 1.0;
+            let [x, y, to_x, to_y] = [least(0), least(1), most(0), most(1)];
+            let corners = [(x, y), (to_x, y), (to_x, to_y), (x, to_y)];
+            shadow.push(corners.map(|(x, y)| Point2::new(x, y)).to_vec());
+        }
+        shadow
+    }
+}
+
+/// A mesh where it has been placed, without a copy of it.
+#[derive(Debug, Clone)]
+pub struct PlacedMesh {
+    pub mesh: Arc<Mesh>,
+    /// What it covers in plan, before it is placed.
+    pub(crate) shadow: Arc<Vec<Loop>>,
+    pub(crate) at: Point2,
+    pub(crate) up: f64,
+    /// Which way its x runs, with a length of one.
+    pub(crate) along: (f64, f64),
+    /// Its x is turned over before anything else.
+    pub(crate) mirrored: bool,
+}
+
+impl PartialEq for PlacedMesh {
+    fn eq(&self, other: &Self) -> bool {
+        let place = |m: &Self| (m.at, m.up, m.along, m.mirrored);
+        place(self) == place(other)
+            && (Arc::ptr_eq(&self.mesh, &other.mesh) || self.mesh == other.mesh)
+    }
+}
+
+impl PlacedMesh {
+    pub(crate) fn new(mesh: Arc<Mesh>) -> Self {
+        Self {
+            shadow: Arc::new(mesh.shadow()),
+            mesh,
+            at: Point2::new(0.0, 0.0),
+            up: 0.0,
+            along: (1.0, 0.0),
+            mirrored: false,
+        }
+    }
+
+    fn place(&self, p: Point2) -> Point2 {
+        let x = if self.mirrored { -p.x } else { p.x };
+        let (cos, sin) = self.along;
+        Point2::new(
+            self.at.x + x * cos - p.y * sin,
+            self.at.y + x * sin + p.y * cos,
+        )
+    }
+
+    /// Moves it again, from where it is now.
+    pub(crate) fn placed(&self, at: Point2, up: f64, along: (f64, f64), mirrored: bool) -> Self {
+        let by = Self {
+            at,
+            along,
+            mirrored,
+            ..self.clone()
+        };
+        // Turning it over swaps which way it had been turned.
+        let own = (
+            self.along.0,
+            if mirrored {
+                -self.along.1
+            } else {
+                self.along.1
+            },
+        );
+        Self {
+            at: by.place(self.at),
+            up: self.up + up,
+            along: (
+                own.0 * along.0 - own.1 * along.1,
+                own.0 * along.1 + own.1 * along.0,
+            ),
+            mirrored: self.mirrored != mirrored,
+            ..self.clone()
+        }
+    }
+
+    /// Whether its faces run clockwise as seen from outside.
+    pub fn is_flipped(&self) -> bool {
+        self.mirrored
+    }
+
+    pub fn points(&self) -> impl Iterator<Item = Corner> + '_ {
+        self.mesh.points.iter().map(|p| {
+            let q = self.place(Point2::new(p[0], p[1]));
+            [q.x, q.y, p[2] + self.up]
+        })
+    }
+
+    /// What it covers as seen from above, holes included.
+    pub fn from_above(&self) -> Vec<Loop> {
+        let place = |l: &Loop| l.iter().map(|p| self.place(*p)).collect();
+        self.shadow.iter().map(place).collect()
+    }
+
+    /// Its outlines where it is level with an elevation, holes included.
+    pub fn level_with(&self, elevation: f64) -> Vec<Loop> {
+        self.sliced(|p| p[2] - elevation, |p| Point2::new(p[0], p[1]))
+    }
+
+    /// Its outlines on a plane, given how far a point is from that and where
+    /// it is on it.
+    pub(crate) fn sliced(
+        &self,
+        beyond: impl Fn(Corner) -> f64,
+        on: impl Fn(Corner) -> Point2,
+    ) -> Vec<Loop> {
+        let points: Vec<_> = self.points().collect();
+        let beyond: Vec<_> = points.iter().map(|p| beyond(*p)).collect();
+        let is_past = |i: u32| beyond[i as usize] > 0.0;
+        // Where each edge meets the plane, by its two corners, which the face
+        // on its other side has too.
+        type Edge = (u32, u32);
+        let mut next: BTreeMap<Edge, Vec<Edge>> = BTreeMap::new();
+        let mut at: HashMap<Edge, Point2> = HashMap::new();
+        for face in &self.mesh.faces {
+            let mut met: Vec<(Edge, Point2)> = vec![];
+            for l in face {
+                for (a, b) in l.iter().zip(l.iter().cycle().skip(1)) {
+                    if is_past(*a) == is_past(*b) {
+                        continue;
+                    }
+                    let edge = (*a.min(b), *a.max(b));
+                    let [i, j] = [edge.0 as usize, edge.1 as usize];
+                    let part = beyond[i] / (beyond[i] - beyond[j]);
+                    let [p, q] = [points[i], points[j]];
+                    let middle = [0, 1, 2].map(|k| p[k] + (q[k] - p[k]) * part);
+                    met.push((edge, on(middle)));
+                }
+            }
+            let Some((_, first)) = met.first().copied() else {
+                continue;
+            };
+            // They are all in a line, in and out of the face by turns.
+            let reach = |of: fn(&Point2) -> f64| {
+                let far = met.iter().map(|(_, p)| (of(p) - of(&first)).abs());
+                far.fold(0.0, f64::max)
+            };
+            match reach(|p| p.x) > reach(|p| p.y) {
+                true => met.sort_by(|a, b| a.1.x.total_cmp(&b.1.x)),
+                false => met.sort_by(|a, b| a.1.y.total_cmp(&b.1.y)),
+            }
+            for &[(a, p), (b, q)] in met.as_chunks::<2>().0 {
+                next.entry(a).or_default().push(b);
+                next.entry(b).or_default().push(a);
+                at.insert(a, p);
+                at.insert(b, q);
+            }
+        }
+        let mut loops = vec![];
+        while let Some(start) = next.keys().next().copied() {
+            let mut outline: Loop = vec![];
+            let mut edge = start;
+            // Something that is not closed ends where it does.
+            while let Some(to) = next.get_mut(&edge).and_then(Vec::pop) {
+                outline.push(at[&edge]);
+                if let Some(back) = next.get_mut(&to)
+                    && let Some(i) = back.iter().position(|e| *e == edge)
+                {
+                    back.swap_remove(i);
+                }
+                if next[&edge].is_empty() {
+                    next.remove(&edge);
+                }
+                edge = to;
+            }
+            if next.get(&edge).is_some_and(Vec::is_empty) {
+                next.remove(&edge);
+            }
+            if edge != start {
+                outline.push(at[&edge]);
+            }
+            let near = |a: &Point2, b: &Point2| (a.x - b.x).hypot(a.y - b.y) < 1e-6;
+            outline.dedup_by(|a, b| near(a, b));
+            while outline.len() > 1 && near(&outline[0], &outline[outline.len() - 1]) {
+                outline.pop();
+            }
+            if outline.len() >= 3 {
+                loops.push(outline);
+            }
+        }
+        loops
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::slab::signed_area;
+
+    /// A square tube on its side along y, 100 wide with a hole of 60, and 1000 long.
+    fn tube() -> PlacedMesh {
+        let ring = |half: f64, y: f64| {
+            let at = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
+            at.map(|(x, z)| [x * half, y, z * half + 50.0])
+        };
+        let points = [
+            ring(50.0, 0.0),
+            ring(30.0, 0.0),
+            ring(50.0, 1000.0),
+            ring(30.0, 1000.0),
+        ];
+        let mut faces: Vec<Face> = vec![
+            vec![vec![0, 1, 2, 3], vec![7, 6, 5, 4]],
+            vec![vec![11, 10, 9, 8], vec![12, 13, 14, 15]],
+        ];
+        for i in 0..4 {
+            let j = (i + 1) % 4;
+            faces.push(vec![vec![j, i, 8 + i, 8 + j]]);
+            faces.push(vec![vec![4 + i, 4 + j, 12 + j, 12 + i]]);
+        }
+        PlacedMesh::new(Arc::new(Mesh::new(points.concat(), faces).unwrap()))
+    }
+
+    fn size(loops: &[Loop]) -> Vec<f64> {
+        let mut all: Vec<_> = loops.iter().map(|l| signed_area(l).abs().round()).collect();
+        all.sort_by(f64::total_cmp);
+        all
+    }
+
+    #[test]
+    fn a_tube_is_cut_with_its_hole() {
+        let tube = tube();
+        assert!((tube.mesh.volume() - 6.4e6).abs() < 1.0);
+        assert_eq!(size(&tube.from_above()), [1e5]);
+        let across = tube.sliced(|p| p[1] - 500.0, |p| Point2::new(p[0], p[2]));
+        assert_eq!(size(&across), [3600.0, 10000.0]);
+        // Level with its middle it is two strips, and with its bottom one.
+        assert_eq!(size(&tube.level_with(50.0)), [2e4, 2e4]);
+        assert_eq!(size(&tube.level_with(10.0)), [1e5]);
+        assert!(tube.level_with(101.0).is_empty());
+    }
+
+    #[test]
+    fn placing_twice_is_the_same_as_each_in_turn() {
+        let (sin, cos) = 0.7f64.sin_cos();
+        for (first, second) in [(false, false), (true, false), (false, true), (true, true)] {
+            let once = tube().placed(Point2::new(300.0, 40.0), 5.0, (cos, sin), first);
+            let twice = once.placed(Point2::new(-20.0, 7.0), 3.0, (sin, cos), second);
+            assert_eq!(twice.is_flipped(), first != second);
+            let by = PlacedMesh {
+                at: Point2::new(-20.0, 7.0),
+                along: (sin, cos),
+                mirrored: second,
+                ..tube()
+            };
+            for (p, q) in once.points().zip(twice.points()) {
+                let there = by.place(Point2::new(p[0], p[1]));
+                let far = (there.x - q[0]).hypot(there.y - q[1]) + (p[2] + 3.0 - q[2]).abs();
+                assert!(far < 1e-6, "{first} {second}");
+            }
+        }
+    }
+
+    #[test]
+    fn meshes_with_faces_missing_are_refused() {
+        assert!(Mesh::new(vec![[0.0; 3]; 3], vec![vec![vec![0, 1, 3]]]).is_err());
+        assert!(Mesh::new(vec![[f64::NAN; 3]; 3], vec![vec![vec![0, 1, 2]]]).is_err());
+        assert!(serde_json::from_str::<Mesh>(r#"{"points":[],"faces":[]}"#).is_err());
+    }
+}

@@ -3,9 +3,9 @@
 
 use std::collections::HashMap;
 
-use paramaxis_core::{BuildingModel, ElementId, Item, Point2};
+use paramaxis_core::{BuildingModel, Color, ElementId, Item, Point2, Prism};
 
-use crate::step::{Entities, Entity, Value, Writer, list, text};
+use crate::step::{Entities, Entity, Ref, Value, Writer, list, text};
 
 /// Sets that this program writes itself, from what it knows.
 pub const OWN_SET: &str = "Paramaxis";
@@ -49,10 +49,10 @@ impl Units {
     }
 }
 
-/// How much may be kept of one set, and of a file besides what its size allows.
+/// How much may be kept of one thing, and of a file besides what its size allows.
 /// What entities refer to is kept with each of them, so a small file could
 /// otherwise come to more than there is memory for.
-const SET_LIMIT: usize = 100_000;
+const LIMIT: usize = 1_000_000;
 const FILE_LIMIT: usize = 1_000_000;
 
 /// What is left out, and how many more values may be kept.
@@ -62,10 +62,28 @@ pub struct Tally {
 }
 
 impl Tally {
+    /// Takes one more value, if there may be one.
+    pub fn take(&mut self) -> Option<()> {
+        self.left = self.left.checked_sub(1)?;
+        Some(())
+    }
+
+    /// Reads one thing, and gives it if it is not too large and can be saved.
+    pub fn limited(&mut self, read: impl FnOnce(&mut Self) -> Option<Item>) -> Option<Item> {
+        let before = self.left;
+        let allowed = before.min(LIMIT);
+        self.left = allowed;
+        let found = read(self);
+        let is_over = self.left == 0;
+        self.left += before - allowed;
+        // Files with anything else are refused when they are opened.
+        found.filter(|item| !is_over && item.is_sound(0))
+    }
+
     pub fn new(entities: &Entities) -> Self {
         Self {
             lost: 0,
-            left: FILE_LIMIT + 20 * entities.len(),
+            left: FILE_LIMIT + 50 * entities.len(),
         }
     }
 }
@@ -129,14 +147,7 @@ fn length_of(kind: &str) -> Option<usize> {
 /// An entity with all that it refers to, or nothing if that is not something
 /// that can be kept. Properties that cannot are left out and counted.
 pub fn whole(entities: &Entities, id: u64, units: &Units, tally: &mut Tally) -> Option<Item> {
-    let before = tally.left;
-    let allowed = before.min(SET_LIMIT);
-    tally.left = allowed;
-    let found = thing(entities, id, units, tally, 0);
-    let is_over = tally.left == 0;
-    tally.left += before - allowed;
-    // Files with anything else are refused when they are opened.
-    found.filter(|item| !is_over && item.is_sound(0))
+    tally.limited(|tally| thing(entities, id, units, tally, 0))
 }
 
 fn thing(
@@ -228,7 +239,7 @@ fn item(
     tally: &mut Tally,
     depth: usize,
 ) -> Option<Item> {
-    tally.left = tally.left.checked_sub(1)?;
+    tally.take()?;
     Some(match value {
         Value::Ref(id) => match thing(entities, *id, units, tally, depth + 1) {
             None if entities
@@ -299,14 +310,19 @@ pub fn write_item(w: &mut Writer, item: &Item, root: Option<&str>) -> String {
                 // Worked out from the rest.
                 *first = "*".into();
             }
+            if kind == "IFCORIENTEDEDGE" {
+                values[..2].fill("*".into());
+            }
             if let Some(root) = root {
                 values.insert(0, root.into());
                 return w.add(format!("{kind}{}", list(values))).to_string();
             }
             let entity = format!("{kind}{}", list(values));
-            // A property or quantity may only be part of one thing.
-            let is_shared = kind.contains("UNIT") || kind.starts_with("IFCCLASSIFICATION");
-            match is_shared || kind == "IFCDIMENSIONALEXPONENTS" {
+            // A property, quantity or part of a material may only be part of one thing.
+            let is_own = kind.contains("PROPERTY")
+                || kind.contains("QUANTITY")
+                || kind.starts_with("IFCMATERIAL") && kind != "IFCMATERIAL";
+            match !is_own {
                 true => w.add_once(entity),
                 false => w.add(entity),
             }
@@ -314,6 +330,15 @@ pub fn write_item(w: &mut Writer, item: &Item, root: Option<&str>) -> String {
         }
         Item::Missing => "$".into(),
     }
+}
+
+/// The same for something that nothing else is to share, as it has a style.
+pub fn write_whole(w: &mut Writer, item: &Item) -> Ref {
+    let Item::Thing(kind, items) = item else {
+        return w.add("IFCDIRECTION((0.,0.,1.))");
+    };
+    let values: Vec<_> = items.iter().map(|i| write_item(w, i, None)).collect();
+    w.add(format!("{kind}{}", list(values)))
 }
 
 /// Corners of a box round something, and its volume.
@@ -336,12 +361,6 @@ impl Measured {
     }
 }
 
-fn area(points: &[Point2]) -> f64 {
-    let next = points.iter().cycle().skip(1);
-    let twice = points.iter().zip(next).map(|(a, b)| a.x * b.y - b.x * a.y);
-    twice.sum::<f64>().abs() / 2.0
-}
-
 /// Where everything is and how large, to tell later what has been edited.
 pub fn measure(model: &BuildingModel) -> HashMap<ElementId, [f64; 7]> {
     let mut all: HashMap<ElementId, Measured> = HashMap::new();
@@ -350,7 +369,7 @@ pub fn measure(model: &BuildingModel) -> HashMap<ElementId, [f64; 7]> {
         for p in component.real_parts() {
             let (low, high) = p.extent();
             m.add(&p.outline, low, high);
-            m.1 += area(&p.outline) * (high - low);
+            m.1 += p.volume();
         }
     }
     for (id, wall) in model.walls() {
@@ -392,6 +411,25 @@ pub fn measure(model: &BuildingModel) -> HashMap<ElementId, [f64; 7]> {
     all.collect()
 }
 
+/// The same for the parts of a family.
+pub fn measure_parts(parts: &[Prism]) -> [f64; 7] {
+    let mut m = Measured::default();
+    for p in parts {
+        let (low, high) = p.extent();
+        m.add(&p.outline, low, high);
+        m.1 += p.volume();
+    }
+    let [a, b, c, d, e, f] = m.0.unwrap_or_default();
+    [a, b, c, d, e, f, m.1]
+}
+
+/// The colours of the parts of a family, in the order that they come.
+pub fn colors(parts: &[Prism]) -> Vec<Color> {
+    let mut all: Vec<_> = parts.iter().map(|p| p.color).collect();
+    all.dedup();
+    all
+}
+
 /// Whether two measurements are of the same thing in the same place.
 pub fn is_same(a: &[f64; 7], b: &[f64; 7]) -> bool {
     let corners = a[..6].iter().zip(&b[..6]);
@@ -406,6 +444,8 @@ pub fn type_kind(kind: &str) -> (String, &'static str) {
         "IFCDOOR" | "IFCWINDOW" => ".NOTDEFINED.,.NOTDEFINED.,$,$",
         "IFCFURNITURE" => ".NOTDEFINED.,$",
         "IFCREINFORCINGBAR" => ".NOTDEFINED.,$,$,$,$,$,$",
+        "IFCREINFORCINGMESH" => ".NOTDEFINED.,$,$,$,$,$,$,$,$,$,$",
+        "IFCMECHANICALFASTENER" => ".NOTDEFINED.,$,$",
         "IFCSPACE" => ".NOTDEFINED.,$",
         _ => ".NOTDEFINED.",
     };

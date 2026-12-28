@@ -2,6 +2,7 @@
 
 mod cad;
 mod cloud;
+mod described;
 mod gbxml;
 mod ifc_read;
 mod ifc_write;

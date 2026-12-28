@@ -804,6 +804,13 @@ impl FamilyEditor {
                 row![field(2, "From X"), field(3, "Y")].spacing(8),
                 row![field(4, "Towards X"), field(5, "Y")].spacing(8),
             ],
+            SolidShape::Mesh(mesh) => column![
+                text(format!(
+                    "A shape from another program, with {} faces. It stays as it is.",
+                    mesh.faces().len()
+                ))
+                .size(TEXT_SIZE)
+            ],
             SolidShape::Words { says, .. } => column![
                 text("Writing. {Letter} stands for the value of a parameter called Letter.")
                     .size(TEXT_SIZE),
@@ -1343,7 +1350,8 @@ fn apply(
                         SolidShape::Box { .. }
                         | SolidShape::Cylinder { .. }
                         | SolidShape::Arc { .. }
-                        | SolidShape::Words { .. },
+                        | SolidShape::Words { .. }
+                        | SolidShape::Mesh(_),
                         _,
                     ) => {}
                 }

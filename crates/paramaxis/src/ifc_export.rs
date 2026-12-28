@@ -95,6 +95,13 @@ pub fn view<'a>(doc: &Document, draft: &Draft) -> Element<'a, Message> {
             ))
             .size(TEXT_SIZE)
         }),
+        doc.project()
+            .received
+            .filter(|r| !r.lost.is_empty())
+            .map(|r| {
+                let lost = format!("Not all of it goes back as it came: {}.", r.lost.join("; "));
+                text(lost).size(TEXT_SIZE)
+            }),
         space().height(Fill),
         row![
             space().width(Fill),

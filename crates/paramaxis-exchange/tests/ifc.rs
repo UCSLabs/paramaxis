@@ -272,9 +272,8 @@ fn a_house_comes_back_as_it_was() {
     assert_eq!(marked(&doc, &before), marked(new, &after));
     let (old_walls, new_walls) = (walls(&before), walls(&after));
     assert_eq!(new_walls.len(), 5);
-    // The stair is the only thing that cannot be edited as what it was.
-    assert_eq!(imported.notes.len(), 1, "{:?}", imported.notes);
-    assert!(imported.notes[0].starts_with("1 thing "));
+    // The stair cannot be edited as what it was, but nothing of it is lost.
+    assert!(imported.notes.is_empty(), "{:?}", imported.notes);
     for (a, b) in old_walls.iter().zip(&new_walls) {
         assert!(a.iter().zip(b).all(|(a, b)| near(*a, *b)), "{a:?} {b:?}");
     }
@@ -1346,7 +1345,7 @@ fn a_hole_that_is_only_in_the_faces_of_a_wall_is_not_lost_quietly() {
         .notes;
     assert_eq!(
         notes,
-        ["1 thing with shapes that cannot be edited here were simplified"]
+        ["only shapes, as no wall here has that shape: 1 wall"]
     );
 }
 
@@ -1709,7 +1708,10 @@ fn column_corners(text: &str) -> Vec<usize> {
     columns
         .map(|(_, _, column)| {
             let body = find(&find(&column[6])[2]);
-            let solid = find(&body[3]);
+            let mut solid = find(&body[3]);
+            if body[2] == "'MappedRepresentation'" {
+                solid = find(&find(&find(&solid[0])[1])[3]);
+            }
             let line = find(&find(&solid[0])[2]);
             // It ends where it starts.
             line[0].split(',').count() - 1
@@ -1945,6 +1947,21 @@ fn is_element(kind: &str) -> bool {
         "IFCSITE",
         "IFCBUILDING",
         "IFCGRID",
+        "IFCBEAM",
+        "IFCMEMBER",
+        "IFCPLATE",
+        "IFCRAILING",
+        "IFCSTAIR",
+        "IFCSTAIRFLIGHT",
+        "IFCRAMP",
+        "IFCELEMENTASSEMBLY",
+        "IFCGEOGRAPHICELEMENT",
+        "IFCFURNISHINGELEMENT",
+        "IFCFLOWTERMINAL",
+        "IFCFLOWSEGMENT",
+        "IFCFLOWFITTING",
+        "IFCPIPESEGMENT",
+        "IFCDUCTSEGMENT",
     ]
     .contains(&kind)
 }
@@ -1968,6 +1985,13 @@ fn what_is_not_edited_goes_back_as_it_came() {
         // One floor is in two parts, which are two floors here. One of them is new.
         let is_floor = new.iter().all(|(kind, _)| kind == "IFCSLAB");
         assert!(is_floor && new.len() <= 1, "{version} {new:?}");
+        // All are of the kind they were, or of the kind that their type said.
+        for (id, at) in ours.iter().filter(|(id, _)| theirs.contains_key(*id)) {
+            let [was, now] = [&came.0[&theirs[id]].0, &went.0[at].0];
+            let is_same = was.trim_end_matches("STANDARDCASE") == now;
+            let was_vague = was.starts_with("IFCFLOW") || was == "IFCFURNISHINGELEMENT";
+            assert!(is_same || was_vague, "{version} {id}: {was} is now {now}");
+        }
         // The same for types, and nothing has two.
         let types = went.known(|k| k.ends_with("TYPE") && !k.starts_with("IFCREL"));
         let new = types.iter().filter(|(g, _)| !theirs.contains_key(*g));
@@ -2477,6 +2501,7 @@ fn samples_are_written_for_the_validator() {
         ("starter", starter::house().unwrap()),
         ("house", house()),
         ("wider", wider()),
+        ("odd", read_ifc(ODD).unwrap().doc),
         ("office-ifc4", office("IFC4").doc),
         ("office-ifc2x3", office("IFC2x3").doc),
     ] {
@@ -2524,4 +2549,160 @@ fn samples_are_written_for_the_validator() {
     ] {
         assert!(made.contains(kind), "no {kind}");
     }
+}
+
+/// A bent bar, a wall that leans, a room with nothing round it, a fitting that widens upwards and
+/// a note.
+const ODD: &str = "ISO-10303-21;
+HEADER;FILE_SCHEMA(('IFC4'));ENDSEC;
+DATA;
+#1=IFCPROJECT('0kQjEKvCj50gtVfaj0aF01',$,'P',$,$,$,$,(#9),#2);
+#2=IFCUNITASSIGNMENT((#3,#10));
+#3=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);
+#10=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);
+#4=IFCCARTESIANPOINT((0.,0.,0.));
+#5=IFCAXIS2PLACEMENT3D(#4,$,$);
+#6=IFCLOCALPLACEMENT($,#5);
+#7=IFCBUILDINGSTOREY('0kQjEKvCj50gtVfaj0aF02',$,'Ground',$,$,#6,$,$,.ELEMENT.,0.);
+#9=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#5,$);
+#20=IFCCARTESIANPOINTLIST3D(((0.,0.,500.),(1000.,0.,500.),(1070.7107,0.,529.2893),(1100.,0.,600.),(1100.,0.,900.)));
+#21=IFCINDEXEDPOLYCURVE(#20,(IFCLINEINDEX((1,2)),IFCARCINDEX((2,3,4)),IFCLINEINDEX((4,5))),.F.);
+#22=IFCSWEPTDISKSOLID(#21,10.,$,$,$);
+#23=IFCSHAPEREPRESENTATION(#9,'Body','AdvancedSweptSolid',(#22));
+#24=IFCPRODUCTDEFINITIONSHAPE($,$,(#23));
+#25=IFCREINFORCINGBAR('0kQjEKvCj50gtVfaj0aF03',$,'Bar',$,$,#6,#24,$,$,20.,$,$,.MAIN.,$);
+#26=IFCMATERIAL('Rebar',$,$);
+#27=IFCRELASSOCIATESMATERIAL('0kQjEKvCj50gtVfaj0aF04',$,$,$,(#25),#26);
+#30=IFCCARTESIANPOINT((2000.,3000.));
+#31=IFCAXIS2PLACEMENT2D(#30,$);
+#32=IFCRECTANGLEPROFILEDEF(.AREA.,$,#31,4000.,200.);
+#33=IFCDIRECTION((0.,0.28,0.96));
+#34=IFCEXTRUDEDAREASOLID(#32,#5,#33,3000.);
+#35=IFCSHAPEREPRESENTATION(#9,'Body','SweptSolid',(#34));
+#36=IFCPRODUCTDEFINITIONSHAPE($,$,(#35));
+#37=IFCWALL('0kQjEKvCj50gtVfaj0aF05',$,'Leaning',$,$,#6,#36,$,$);
+#40=IFCCARTESIANPOINT((9000.,3000.));
+#41=IFCAXIS2PLACEMENT2D(#40,$);
+#42=IFCCIRCLEPROFILEDEF(.AREA.,$,#41,1500.);
+#43=IFCDIRECTION((0.,0.,1.));
+#44=IFCEXTRUDEDAREASOLID(#42,#5,#43,2500.);
+#45=IFCSHAPEREPRESENTATION(#9,'Body','SweptSolid',(#44));
+#46=IFCPRODUCTDEFINITIONSHAPE($,$,(#45));
+#47=IFCSPACE('0kQjEKvCj50gtVfaj0aF06',$,'1',$,$,#6,#46,'Round',.ELEMENT.,.INTERNAL.,$);
+#48=IFCRELAGGREGATES('0kQjEKvCj50gtVfaj0aF07',$,$,$,#7,(#47));
+#49=IFCANNOTATION('0kQjEKvCj50gtVfaj0aF08',$,'Note',$,$,#6,$);
+#50=IFCRELCONTAINEDINSPATIALSTRUCTURE('0kQjEKvCj50gtVfaj0aF09',$,$,$,(#25,#37,#69),#7);
+#60=IFCCARTESIANPOINTLIST3D(((-100.,-100.,0.),(100.,-100.,0.),(100.,100.,0.),(-100.,100.,0.),(-200.,-200.,300.),(200.,-200.,300.),(200.,200.,300.),(-200.,200.,300.)));
+#61=IFCINDEXEDPOLYGONALFACE((4,3,2,1));
+#62=IFCINDEXEDPOLYGONALFACE((5,6,7,8));
+#63=IFCINDEXEDPOLYGONALFACE((1,2,6,5));
+#64=IFCINDEXEDPOLYGONALFACE((2,3,7,6));
+#65=IFCINDEXEDPOLYGONALFACE((3,4,8,7));
+#66=IFCINDEXEDPOLYGONALFACE((4,1,5,8));
+#67=IFCPOLYGONALFACESET(#60,.T.,(#61,#62,#63,#64,#65,#66),$);
+#68=IFCSHAPEREPRESENTATION(#9,'Body','Tessellation',(#67));
+#70=IFCPRODUCTDEFINITIONSHAPE($,$,(#68));
+#69=IFCDUCTFITTING('0kQjEKvCj50gtVfaj0aF0A',$,'Wider on top',$,$,#6,#70,$,$);
+ENDSEC;
+END-ISO-10303-21;";
+
+#[test]
+fn odd_shapes_go_back_as_they_were_described() {
+    let imported = read_ifc(ODD).unwrap();
+    assert_eq!(
+        imported.notes,
+        [
+            "only shapes, as no wall here has that shape: 1 wall",
+            "left out: 1 annotation"
+        ]
+    );
+    let mut doc = imported.doc;
+    // As people see them.
+    let model = BuildingModel::new(&doc);
+    let volumes = model.components().values().map(|c| {
+        let parts = c.prisms.iter().map(Prism::volume);
+        parts.sum::<f64>()
+    });
+    let volumes: Vec<_> = volumes.collect();
+    let pi = std::f64::consts::PI;
+    let bar = pi * 100.0 * (1300.0 + 50.0 * pi);
+    let wall = 4000.0 * 200.0 * 3000.0 * 0.96;
+    // Round bars are drawn with twelve sides, which have a little less in them.
+    let there = |v: f64| volumes.iter().any(|w| (w / v - 1.0).abs() < 0.05);
+    let fitting = 300.0 / 3.0 * (200.0 * 200.0 + 400.0 * 400.0 + 200.0 * 400.0);
+    assert!(there(bar) && there(wall) && there(fitting), "{volumes:?}");
+
+    let kinds = |doc: &Document| {
+        let text = write_ifc(doc, &BuildingModel::new(doc), "Odd", WHEN);
+        let all: Vec<_> = text.lines().filter_map(entity).collect();
+        let of = |kind: &str| -> Vec<Vec<String>> {
+            let some = all.iter().filter(|e| e.1 == kind);
+            some.map(|e| e.2.clone()).collect()
+        };
+        [
+            "IFCSWEPTDISKSOLID",
+            "IFCREINFORCINGBAR",
+            "IFCCIRCLEPROFILEDEF",
+            "IFCSPACE",
+            "IFCWALL",
+            "IFCMATERIAL",
+        ]
+        .map(of)
+    };
+    let [disks, bars, circles, rooms, walls, materials] = kinds(&doc);
+    assert_eq!([disks.len(), circles.len()], [1, 1]);
+    assert_eq!(bars[0][0], "'0kQjEKvCj50gtVfaj0aF03'");
+    assert_eq!(bars[0][9..], ["20.", "$", "$", ".MAIN.", "$"]);
+    assert_eq!(rooms[0][0], "'0kQjEKvCj50gtVfaj0aF06'");
+    assert_eq!(walls[0][0], "'0kQjEKvCj50gtVfaj0aF05'");
+    assert!(materials.iter().any(|m| m[0] == "'Rebar'"));
+
+    // Once its shape is edited, the description is no longer of it.
+    let ids = model.components().keys();
+    let mut bars = ids.filter(|id| {
+        doc.received(**id)
+            .unwrap()
+            .class
+            .as_ref()
+            .unwrap()
+            .is("IFCREINFORCINGBAR")
+    });
+    let bar = *bars.next().unwrap();
+    let family = doc.family_of(doc.type_of(bar).unwrap()).unwrap();
+    let mut solids = doc.solids(family).unwrap().to_vec();
+    solids[0].shape = SolidShape::Box {
+        from: ["0", "0", "0"].map(String::from),
+        to: ["500", "20", "20"].map(String::from),
+    };
+    let room = *BuildingModel::new(&doc).rooms().keys().next().unwrap();
+    doc.transact("Edit", |t| {
+        t.set_solids(family, solids)?;
+        t.move_joined(&BTreeSet::from([room]), 500.0, 0.0)
+    })
+    .unwrap();
+    let [disks, bars, circles, rooms, ..] = kinds(&doc);
+    assert!(disks.is_empty() && circles.is_empty() && rooms.is_empty());
+    // It is still the same bar, of the same kind.
+    assert_eq!(bars[0][0], "'0kQjEKvCj50gtVfaj0aF03'");
+}
+
+#[test]
+fn shapes_too_large_to_describe_are_kept_as_they_look() {
+    // Two to the power of 25, if it were all kept.
+    let mut wide = String::from("#200=IFCBOOLEANRESULT(.INTERSECTION.,#44,#44);\n");
+    for i in 201..225 {
+        let last = i - 1;
+        wide += &format!("#{i}=IFCBOOLEANRESULT(.INTERSECTION.,#{last},#{last});\n");
+    }
+    wide += "#225=IFCBOOLEANRESULT(.INTERSECTION.,#22,#224);\nENDSEC;\nEND-ISO";
+    let text = ODD
+        .replace("'AdvancedSweptSolid',(#22)", "'CSG',(#225)")
+        .replace("20.,$,$,.MAIN.,$", "20.,$,$,.MA-IN.,$")
+        .replace("ENDSEC;\nEND-ISO", &wide);
+    let doc = read_ifc(&text).unwrap().doc;
+    // What is saved can be opened, and the bar is still there.
+    let doc = Document::from_file(&doc.to_file()).unwrap();
+    let out = there_and_back(&doc).0;
+    assert!(out.contains("'0kQjEKvCj50gtVfaj0aF03'"));
+    assert!(!out.contains("IFCBOOLEANRESULT"));
 }

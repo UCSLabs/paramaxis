@@ -453,6 +453,7 @@ impl Lie {
             }
         };
         Prism {
+            mesh: None,
             inside: None,
             part: None,
             outline,

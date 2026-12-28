@@ -3121,25 +3121,34 @@ fn files_saved_by_format_203_still_open() {
     assert!(Document::from_file(&doc.to_file()).is_ok());
 }
 
+#[test]
+fn files_saved_by_format_204_still_open() {
+    let doc = Document::from_file(include_str!("data/format-204.paramaxis")).unwrap();
+    assert!(doc.levels().len() >= 2);
+    assert!(Document::from_file(&doc.to_file()).is_ok());
+}
+
 /// Guards against changing the format without meaning to. If this fails, raise
 /// `FORMAT_VERSION`, keep opening the old layout, and add a new sample.
 #[test]
-fn files_saved_by_format_204_still_open() {
-    assert_eq!(FORMAT_VERSION, 204);
-    let text = include_str!("data/format-204.paramaxis");
+fn files_saved_by_format_205_still_open() {
+    assert_eq!(FORMAT_VERSION, 205);
+    let text = include_str!("data/format-205.paramaxis");
     let doc = Document::from_file(text).unwrap();
     assert_eq!(doc.to_file(), text.trim_end());
 }
 
 #[test]
 fn files_with_bad_received_data_are_refused() {
-    let text = include_str!("data/format-204.paramaxis");
+    let text = include_str!("data/format-205.paramaxis");
     for (from, to) in [
         // It could otherwise put anything at all in an IFC file.
         ("IFCPROPERTYSINGLEVALUE", "IFCWALL();#1=X"),
         ("2kQjEKvCj50gtVfaj0aFjk", "2kQjEKvCj50gtVfaj0aF');"),
         ("\"IFCWALLTYPE\"", "\"IFC WALL\""),
         ("\"TIMEUNIT\"", "\"TIME.UNIT\""),
+        ("IFCREINFORCINGBAR", "IFCWALL();#1=X"),
+        ("IFCSWEPTDISKSOLID", "IFC DISK"),
     ] {
         let changed = text.replacen(from, to, 1);
         assert_ne!(changed, text);
