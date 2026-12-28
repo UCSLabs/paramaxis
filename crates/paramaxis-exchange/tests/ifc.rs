@@ -1605,6 +1605,55 @@ fn site(t: &mut Transaction<'_>) -> Result<()> {
     Ok(())
 }
 
+/// An office from Revit 2027 in both versions of IFC, with Revit's own schedule of it.
+fn office(version: &str) -> Imported {
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/samples");
+    let path = format!("{folder}/Sample-Two-Storey-Office-{version}.ifc");
+    read_ifc(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+/// Volumes in cubic metres that Revit gives for one category, smallest first.
+fn scheduled(category: &str) -> Vec<f64> {
+    let schedule = include_str!("samples/Sample-Two-Storey-Office-Schedule.csv");
+    let rows = schedule.lines().map(|l| l.split(',').collect::<Vec<_>>());
+    let rows = rows.filter(|r| r[1] == category);
+    let mut all: Vec<f64> = rows.map(|r| r[10].parse().unwrap_or(0.0)).collect();
+    all.sort_by(f64::total_cmp);
+    all
+}
+
+#[test]
+fn an_office_from_revit_comes_back_the_size_revit_says() {
+    // From IFC4, two walls of each storey stop at the partition they meet, which makes them 3% small.
+    for (version, within) in [("IFC4", 0.035), ("IFC2x3", 0.002)] {
+        let first = office(version);
+        let again = there_and_back(&first.doc).1;
+        for (doc, trip) in [(&first.doc, "read"), (&again.doc, "back")] {
+            let model = BuildingModel::new(doc);
+            let sorted = |mut all: Vec<f64>| {
+                all.sort_by(f64::total_cmp);
+                all
+            };
+            let walls = model.walls().values().map(|w| w.volume() / 1e9);
+            let roofs = model.slabs().values();
+            let roofs = roofs.filter(|s| s.category == Category::Roofs);
+            for (category, ours) in [
+                ("Walls", sorted(walls.collect())),
+                ("Roofs", sorted(roofs.map(|s| s.volume() / 1e9).collect())),
+            ] {
+                let theirs = scheduled(category);
+                assert_eq!(ours.len(), theirs.len(), "{version} {trip} {category}");
+                for (a, b) in ours.iter().zip(&theirs) {
+                    let off = (a / b - 1.0).abs();
+                    assert!(off < within, "{version} {trip} {category}: {a} for {b}");
+                }
+            }
+            assert_eq!(doc.grids().len(), scheduled("Grids").len());
+            assert_eq!(doc.levels().len(), scheduled("Levels").len());
+        }
+    }
+}
+
 /// Files for `ci/validate_ifc.py`, which CI runs on them after the tests.
 #[test]
 fn samples_are_written_for_the_validator() {
@@ -1615,6 +1664,8 @@ fn samples_are_written_for_the_validator() {
         ("starter", starter::house().unwrap()),
         ("house", house()),
         ("wider", wider()),
+        ("office-ifc4", office("IFC4").doc),
+        ("office-ifc2x3", office("IFC2x3").doc),
     ] {
         let text = write_ifc(&doc, &BuildingModel::new(&doc), name, WHEN);
         std::fs::write(folder.join(name).with_extension("ifc"), &text).unwrap();

@@ -33,6 +33,9 @@ need 4. Steps 6 and 7 also need the matching rule from step 5.
   the file has twice, and trusses and beam systems that Revit leaves out.
 - The validator cannot find these, as it checks one file by itself. Tests of what Revit writes compare
   sizes before and after instead.
+- The office that this was found with is now one of those tests, checked against Revit's schedule. It
+  showed that a roof with a ridge and an opening was written with walls inside it, and was read back as
+  a block, with the gables under it too tall. Both are fixed.
 
 ## 3. Identity and data (R4 to R9, R13)
 
@@ -47,7 +50,7 @@ need 4. Steps 6 and 7 also need the matching rule from step 5.
 - **Check:** a round trip with no edits keeps every GlobalId, property and position. With one wall
   split and one element copied, only the new ones have new GlobalIds.
 
-## 4. Exact shapes for blocks (R10 to R12)
+## 4. Exact shapes, kinds and materials for blocks (R10 to R12, R18)
 
 - `paramaxis-core`: a solid held as a mesh, shared by every block with the same shape. Plans,
   sections, 3D and clash checks use it.
@@ -55,10 +58,14 @@ need 4. Steps 6 and 7 also need the matching rule from step 5.
 - A mesh is not exact for curves, as circles are read as 32 points. So the description of the shape is
   kept as received too, shared in the same way, and export writes that back, unless the shape or
   size was edited. The mesh is for views, sections and clash checks. (Decided by Martin Ball, 27 December 2026.)
+- Keep the kind of element that each block came as, and its materials, and write both back. Now beams,
+  ducts, pipes and stairs reach Revit as generic objects with no materials. (Decided by Martin Ball,
+  28 December 2026.)
 - Linked files use it too. `Linked` (`link.rs`) holds only upright prisms, and reading a link drops the
   import notes, so change both.
 - The list of what was lost is kept with the project and shown before export.
 - **Check:** the volume and extent of each block match the file's, before and after a round trip.
+  In the Revit office, so do the kinds of element and their materials.
   The Revit structure sample keeps its 3,680 bars. Measure R17 here, as this step costs the most.
 
 ## 5. Beams and structural columns (R14)
@@ -67,7 +74,7 @@ need 4. Steps 6 and 7 also need the matching rule from step 5.
 - Recognise sections from their outlines, as Revit writes steel as plain outlines and not as named
   sections: rectangle, round, I, channel, angle and tube.
 - **Check:** each section there and back, a rounded I section, and one just outside each limit that
-  stays a block. Try Martin's Revit model before merging.
+  stays a block. Try the Revit office before merging.
 
 ## 6. Pipes, ducts, cable trays and conduits (R15)
 

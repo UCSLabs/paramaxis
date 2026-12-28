@@ -46,6 +46,7 @@ recognised there as the same, in the same place and with its data.
 | R15 | Pipes, ducts, cable trays and conduits become native by the same rule. Imported fittings stay blocks, and Paramaxis draws none of its own where one is. |
 | R16 | Stairs of straight flights and flat landings become native by the same rule. All others stay blocks. |
 | R17 | The 29 MB Revit services sample opens in under 10 seconds, using under 1 GB of memory, in a release build on Martin's computer. This is measured by hand for each pull request. |
+| R18 | A block is written back as the kind of element it came as, such as a beam, duct, pipe or stair, with the materials it came with. |
 
 An element is **edited** when its shape, size, position or type has been changed since import.
 
@@ -60,7 +61,8 @@ Linked IFC files show the same shapes, and say what was simplified or left out.
 - **In the repository:** only files made for the purpose, or whose licence clearly allows it.
 - **On one computer only:** public samples with no stated licence, such as the Revit ones in
   `youshengCode/IfcSampleFiles`.
-- **From Martin:** a small model from Revit, wanted before R14 is merged.
+- **From Martin:** a two-storey office from Revit 2027, as IFC4 and IFC2x3, with Revit's schedule of
+  it. It was made for this purpose and is in the repository (approved by Martin Ball, 28 December 2026).
 
 ## Checks before release
 
