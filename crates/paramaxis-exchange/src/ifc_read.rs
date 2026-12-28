@@ -194,9 +194,12 @@ fn status_in(entities: &Entities, set: u64) -> Option<PhaseStatus> {
     known.map(|(status, _)| *status)
 }
 
-/// Whether a set of properties says that something is load-bearing, if it does.
+/// Whether the format's own set for columns says that one is load-bearing.
 fn load_bearing_in(entities: &Entities, set: u64) -> Option<bool> {
     let set = entities.get(&set).filter(|s| s.kind == "IFCPROPERTYSET")?;
+    if set.value(2).text() != Some("Pset_ColumnCommon") {
+        return None;
+    }
     let mut all = set.value(4).references().filter_map(|id| entities.get(&id));
     let found = all.find(|p| p.value(0).text() == Some("LoadBearing"))?;
     match found.value(2) {
@@ -310,20 +313,27 @@ impl<'a> Import<'a> {
                 | "IFCRELDEFINESBYPROPERTIES" => (e.value(5), e.value(4)),
                 _ => continue,
             };
-            let Some(one) = one.reference() else {
-                continue;
-            };
             if e.kind == "IFCRELDEFINESBYPROPERTIES" {
-                if let Some(status) = status_in(entities, one) {
-                    let all = many.references().chain(many.reference());
-                    import.statuses.extend(all.map(|id| (id, status)));
-                }
-                if let Some(is) = load_bearing_in(entities, one) {
-                    let all = many.references().chain(many.reference());
-                    import.load_bearing.extend(all.map(|id| (id, is)));
+                // One set, or several together.
+                let several = match one {
+                    Value::Typed(_, inner) => inner.first(),
+                    _ => None,
+                };
+                let several = several.into_iter().flat_map(Value::references);
+                for set in one.reference().into_iter().chain(several) {
+                    let all = || many.references().chain(many.reference());
+                    if let Some(status) = status_in(entities, set) {
+                        import.statuses.extend(all().map(|id| (id, status)));
+                    }
+                    if let Some(is) = load_bearing_in(entities, set) {
+                        import.load_bearing.extend(all().map(|id| (id, is)));
+                    }
                 }
                 continue;
             }
+            let Some(one) = one.reference() else {
+                continue;
+            };
             for other in many.references().chain(many.reference()) {
                 match e.kind.as_str() {
                     "IFCRELAGGREGATES" | "IFCRELNESTS" => {
@@ -1529,9 +1539,15 @@ impl<'a> Import<'a> {
         name
     }
 
-    /// Keeps whether a column is load-bearing, where the file says.
+    /// Keeps whether a column is load-bearing, where the file says so of it or
+    /// of its type.
     fn keep_load_bearing(&mut self, t: &mut Transaction<'_>, from: u64, to: ElementId) {
-        let Some(is) = self.load_bearing.get(&from) else {
+        let of_type = || {
+            let kind = self.entities.get(self.types.get(&from)?)?;
+            let mut sets = kind.value(5).references();
+            sets.find_map(|set| load_bearing_in(self.entities, set))
+        };
+        let Some(is) = self.load_bearing.get(&from).copied().or_else(of_type) else {
             return;
         };
         if self.bearing_parameter.is_none() {
@@ -1539,7 +1555,7 @@ impl<'a> Import<'a> {
             self.bearing_parameter = t.add_project_parameter(new, &[Category::Columns]).ok();
         }
         if let Some(parameter) = self.bearing_parameter {
-            let _ = t.set_parameter(to, parameter, Setting::YesNo(*is));
+            let _ = t.set_parameter(to, parameter, Setting::YesNo(is));
         }
     }
 

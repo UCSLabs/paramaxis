@@ -38,6 +38,8 @@ need 4. Steps 6 and 7 also need the matching rule from step 5.
   a block, with the gables under it too tall. Both are fixed.
 - The second round in Revit confirmed all of these, and that walls cut steel columns because we did not
   write `LoadBearing`. Columns now keep it and write it. Revit's other sets of properties are step 3.
+- The third round found that this puts architectural columns with the structural ones too, whatever is
+  written for them. The likely cause is that we write no column types (R6, step 3).
 - Left for step 5: Revit makes one element of all the diagonals of a truss, as they are written as faces
   and not as extrusions. It also adds a level called "Default" for the members of trusses.
 

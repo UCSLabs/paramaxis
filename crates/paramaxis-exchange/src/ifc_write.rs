@@ -602,15 +602,23 @@ impl Export<'_> {
         ));
     }
 
-    /// Whether a column holds anything up. Without this Revit takes it for
-    /// part of the walls that it touches, and they cut it.
-    fn is_load_bearing(&self, id: ElementId) -> bool {
+    /// Whether a column holds anything up, if that is known of it or its type.
+    /// Without this Revit takes it for part of the walls that it touches, and
+    /// they cut it.
+    fn is_load_bearing(&self, id: ElementId) -> Option<bool> {
         if self.doc.category(id) == Ok(Category::StructuralColumns) {
-            return true;
+            return Some(true);
         }
-        let all = self.doc.common_parameters(&BTreeSet::from([id]), None);
-        let mut all = all.unwrap_or_default().into_iter();
-        all.any(|p| p.name == LOAD_BEARING && p.value == Some(Value::YesNo(true)))
+        let own = [Some(id), self.doc.type_of(id).ok()].into_iter().flatten();
+        let mut values = own.filter_map(|of| {
+            let all = self.doc.common_parameters(&BTreeSet::from([of]), None);
+            let mut all = all.ok()?.into_iter();
+            all.find(|p| p.name == LOAD_BEARING)?.value
+        });
+        values.find_map(|value| match value {
+            Value::YesNo(is) => Some(is),
+            _ => None,
+        })
     }
 
     /// Whether it is new, was there before or is taken down, and whether a
@@ -627,8 +635,10 @@ impl Export<'_> {
                 "IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('{word}')),$)"
             )));
         }
-        if kind == "IFCCOLUMN" {
-            let is = if self.is_load_bearing(id) { "T" } else { "F" };
+        if kind == "IFCCOLUMN"
+            && let Some(is) = self.is_load_bearing(id)
+        {
+            let is = if is { "T" } else { "F" };
             values.push(self.w.add(format!(
                 "IFCPROPERTYSINGLEVALUE('LoadBearing',$,IFCBOOLEAN(.{is}.),$)"
             )));
