@@ -1665,6 +1665,86 @@ fn an_office_from_revit_comes_back_the_size_revit_says() {
     }
 }
 
+/// How many columns a file says are load-bearing, and how many it says are not.
+fn load_bearing(text: &str) -> [usize; 2] {
+    ["T", "F"].map(|is| {
+        let value = format!("'LoadBearing',$,IFCBOOLEAN(.{is}.)");
+        text.matches(&value).count()
+    })
+}
+
+#[test]
+fn columns_say_whether_they_are_load_bearing() {
+    // Revit says so of 36, and says nothing of the two that are only for show.
+    for version in ["IFC4", "IFC2x3"] {
+        let mut doc = office(version).doc;
+        for _ in 0..2 {
+            let (text, again) = there_and_back(&doc);
+            assert_eq!(load_bearing(&text), [36, 0], "{version}");
+            doc = again.doc;
+        }
+    }
+}
+
+#[test]
+fn load_bearing_is_found_wherever_a_file_says_it() {
+    let mut doc = Document::new();
+    doc.transact("Column", |t| {
+        let level = t.create_level(None, 0.0)?;
+        let kind = t.types_in(Category::StructuralColumns)[0];
+        let up = TopConstraint::Unconnected { height: 3000.0 };
+        t.create_post(kind, level, up, at(0.0, 0.0), 0.0).map(drop)
+    })
+    .unwrap();
+    let text = there_and_back(&doc).0;
+    assert_eq!(load_bearing(&text), [1, 0]);
+    let columns = |e: &(u64, &str, Vec<String>)| e.1 == "IFCCOLUMN";
+    let column = text.lines().filter_map(entity).find(columns).unwrap().0;
+    let common = text.lines().find(|l| l.contains("'Pset_ColumnCommon'"));
+    let common = common.and_then(entity).unwrap().0;
+    let related = format!("(#{column}),#{common})");
+    assert!(text.contains(&related));
+    let and = |more: &str| text.replacen("ENDSEC;\nEND-ISO", &format!("{more}ENDSEC;\nEND-ISO"), 1);
+    let back = |text: &str| {
+        let doc = read_ifc(text).unwrap().doc;
+        load_bearing(&there_and_back(&doc).0)
+    };
+    // In a set of someone else's, which does not count.
+    let other = and(&format!(
+        "#900001=IFCPROPERTYSINGLEVALUE('LoadBearing',$,IFCBOOLEAN(.F.),$);
+#900002=IFCPROPERTYSET('0000000000000000000001',$,'Mine',$,(#900001));
+#900003=IFCRELDEFINESBYPROPERTIES('0000000000000000000002',$,$,$,(#{column}),#900002);\n"
+    ));
+    assert_ne!(other, text);
+    assert_eq!(back(&other), [1, 0]);
+    // Among several sets together.
+    let together = format!("(#{column}),IFCPROPERTYSETDEFINITIONSET((#{common})))");
+    assert_eq!(back(&text.replace(&related, &together)), [1, 0]);
+    // Only on its type, and nowhere.
+    let nowhere = |text: &str| text.replace(&related, &format!("(),#{common})"));
+    let on_type = and(&format!(
+        "#900001=IFCCOLUMNTYPE('0000000000000000000001',$,'Post',$,$,(#{common}),$,$,$,.COLUMN.);
+#900002=IFCRELDEFINESBYTYPE('0000000000000000000002',$,$,$,(#{column}),#900001);\n"
+    ));
+    assert_eq!(back(&nowhere(&on_type)), [1, 0]);
+    assert_eq!(back(&nowhere(&text)), [0, 0]);
+
+    // On the type of a column that was made here.
+    let mut doc = read_ifc(&nowhere(&text)).unwrap().doc;
+    doc.transact("Say so", |t| {
+        let scope = ParameterScope::Type;
+        let new = NewParameter::new("Load Bearing", DataType::YesNo, scope);
+        let parameter = t.add_project_parameter(new, &[Category::Columns])?;
+        let kind = t.types_in(Category::Columns);
+        for kind in kind {
+            t.set_parameter(kind, parameter, Value::YesNo(true))?;
+        }
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(load_bearing(&there_and_back(&doc).0), [1, 0]);
+}
+
 /// Files for `ci/validate_ifc.py`, which CI runs on them after the tests.
 #[test]
 fn samples_are_written_for_the_validator() {
