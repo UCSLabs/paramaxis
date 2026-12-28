@@ -606,9 +606,10 @@ impl<'a> Import<'a> {
                 if again {
                     continue;
                 }
-                drawn.push((name.into(), parts.clone()));
-                let name = unique(name, |n| names.insert(n.to_string()));
-                let _ = t.create_jointed_grid(Some(&name), &parts);
+                let own = unique(name, |n| names.insert(n.to_string()));
+                if t.create_jointed_grid(Some(&own), &parts).is_ok() {
+                    drawn.push((name.into(), parts));
+                }
             }
         }
     }
@@ -683,9 +684,12 @@ impl<'a> Import<'a> {
             sloping |= slopes || part.clipped;
         }
         let sloping = sloping && !is_curtain;
-        // Steps in its top, or a lean, are lost.
+        // Steps in its top, a lean, and holes that are only in its faces are lost.
         let meshed = parts.iter().any(|p| matches!(p.shape, Shape::Mesh(_)));
-        if meshed && !sloping && !is_curtain && on_top < line.length() * width * 0.95 {
+        let footprint = line.length() * width;
+        let volume: f64 = parts.iter().map(Part::volume).sum();
+        let holed = !self.openings.contains_key(&id) && volume < footprint * (high - low) * 0.98;
+        if meshed && !sloping && !is_curtain && (holed || on_top < footprint * 0.95) {
             self.simplified += 1;
         }
         let top = self

@@ -106,6 +106,21 @@ impl Part {
         }
     }
 
+    pub fn volume(&self) -> f64 {
+        match &self.shape {
+            Shape::Upright {
+                outline,
+                holes,
+                low,
+                high,
+            } => {
+                let cut: f64 = holes.iter().map(|l| area(l).abs()).sum();
+                (area(outline).abs() - cut) * (high - low)
+            }
+            Shape::Mesh(mesh) => mesh.volume(),
+        }
+    }
+
     pub fn heights(&self) -> [f64; 2] {
         match &self.shape {
             Shape::Upright { low, high, .. } => [*low, *high],
@@ -161,18 +176,8 @@ impl Mesh {
                 mesh.faces.push(loops);
             }
         }
-        let from = *mesh.points.first()?;
-        let volume: f64 = mesh
-            .faces
-            .iter()
-            .flatten()
-            .map(|l| {
-                let corner = |i: usize| minus(mesh.points[l[i]], from);
-                let fan = (1..l.len() - 1).map(|i| dot(corner(0), cross(corner(i), corner(i + 1))));
-                fan.sum::<f64>()
-            })
-            .sum();
-        if volume < 0.0 {
+        mesh.points.first()?;
+        if mesh.volume() < 0.0 {
             mesh.faces.iter_mut().flatten().for_each(|l| l.reverse());
         }
         (!mesh.faces.is_empty()).then_some(mesh)
@@ -185,16 +190,17 @@ impl Mesh {
 
     /// The area of its level faces at a height, and whether a slope goes up to there.
     pub fn top(&self, high: f64) -> (f64, bool) {
-        let (mut level, mut sloping) = (0.0, false);
+        let (mut level, mut sloping, mut steep) = (0.0, false, false);
         for face in &self.faces {
             let up = self.normal(face).map_or(0.0, |n| n[2]);
             let corners = || face.iter().flatten().map(|i| self.points[*i]);
-            // Any steeper is the side of a wall that leans.
-            if up < 0.3 || !corners().any(|p| high - p[2] < 1.0) {
+            // No roof is steeper than this.
+            if up < 0.17 || !corners().any(|p| high - p[2] < 1.0) {
                 continue;
             }
             if up < 0.99999 {
-                sloping = true;
+                sloping |= up >= 0.3;
+                steep = true;
                 continue;
             }
             let flat = |l: &Vec<usize>| -> Loop {
@@ -204,7 +210,19 @@ impl Mesh {
             // Holes run the other way round.
             level += face.iter().map(|l| area(&flat(l))).sum::<f64>();
         }
-        (level, sloping)
+        // Under a level top, a steep face is the side of a wall that leans.
+        (level, sloping || (steep && level == 0.0))
+    }
+
+    fn volume(&self) -> f64 {
+        let from = self.points[0];
+        let corner = |i: usize| minus(self.points[i], from);
+        let fan = |l: &Vec<usize>| -> f64 {
+            let parts =
+                (1..l.len() - 1).map(|i| dot(corner(l[0]), cross(corner(l[i]), corner(l[i + 1]))));
+            parts.sum()
+        };
+        self.faces.iter().flatten().map(fan).sum::<f64>() / 6.0
     }
 
     /// Which way a face faces, with a length of one.
@@ -1191,5 +1209,40 @@ mod tests {
         };
         let p = invert(&there).apply(there.apply([1.0, 2.0, 3.0]));
         assert!(minus(p, [1.0, 2.0, 3.0]).iter().all(|v| v.abs() < 1e-12));
+    }
+
+    /// A block a metre long and 200 mm wide, with the heights of its top at each
+    /// end, and how far its top is to one side.
+    fn block(tops: [f64; 2], lean: f64) -> Mesh {
+        let [a, b] = tops;
+        let points = [
+            [0.0, 0.0, 0.0],
+            [1000.0, 0.0, 0.0],
+            [1000.0, 200.0, 0.0],
+            [0.0, 200.0, 0.0],
+            [0.0, lean, a],
+            [1000.0, lean, b],
+            [1000.0, 200.0 + lean, b],
+            [0.0, 200.0 + lean, a],
+        ];
+        let faces = [
+            [0, 3, 2, 1],
+            [4, 5, 6, 7],
+            [0, 1, 5, 4],
+            [1, 2, 6, 5],
+            [2, 3, 7, 6],
+            [3, 0, 4, 7],
+        ];
+        Mesh::new(&points, faces.map(|f| vec![f.to_vec()]).to_vec()).unwrap()
+    }
+
+    #[test]
+    fn steep_tops_slope_and_leaning_sides_do_not() {
+        assert_eq!(block([3000.0; 2], 0.0).top(3000.0), (200_000.0, false));
+        assert!(block([3000.0, 3500.0], 0.0).top(3500.0).1);
+        // At 76 degrees, and leaning by 14.
+        assert!(block([3000.0, 7000.0], 0.0).top(7000.0).1);
+        assert_eq!(block([3000.0; 2], 750.0).top(3000.0), (200_000.0, false));
+        assert!((block([3000.0; 2], 0.0).volume() - 6e8).abs() < 1.0);
     }
 }

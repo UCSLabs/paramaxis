@@ -1178,6 +1178,14 @@ fn from_revit() -> String {
         &[&[9, 11, 15, 13]],
         &[&[10, 14, 16, 12]],
     ];
+    let solid: &[&[&[usize]]] = &[
+        &[&[1, 2, 6, 5]],
+        &[&[4, 3, 7, 8]],
+        &[&[1, 3, 4, 2]],
+        &[&[5, 6, 8, 7]],
+        &[&[1, 5, 7, 3]],
+        &[&[2, 4, 8, 6]],
+    ];
     let gable = [
         [0.0, 0.0],
         [6000.0, 0.0],
@@ -1263,11 +1271,13 @@ DATA;
 #79=IFCCARTESIANPOINT((0.,0.));
 #82=IFCPOLYLINE((#79,#80));
 #83=IFCPOLYLINE((#79,#81));
-{}{}{}{}{}#401=IFCWALL('d',$,'Wall:Low',$,$,#6,#152,$,$);
+{}{}{}{}{}{}#401=IFCWALL('d',$,'Wall:Low',$,$,#6,#152,$,$);
 #402=IFCWALL('e',$,'Wall:Gable',$,$,#6,#252,$,$);
 #403=IFCROOF('f',$,'Roof:Pitched',$,$,#6,#352,$,$);
 #404=IFCRELCONTAINEDINSPATIALSTRUCTURE('h',$,$,$,(#401),#7);
 #405=IFCRELCONTAINEDINSPATIALSTRUCTURE('i',$,$,$,(#402,#403),#8);
+#406=IFCOPENINGELEMENT('j',$,'Window',$,$,#6,#472,$,$);
+#407=IFCRELVOIDSELEMENT('k',$,$,$,#401,#406);
 ENDSEC;
 END-ISO-10303-21;",
         grid(84),
@@ -1275,6 +1285,7 @@ END-ISO-10303-21;",
         faces(100, &wall, through),
         faces(200, &gable, pointed),
         faces(300, &roof, pitched),
+        faces(420, &wall[8..], solid),
     )
 }
 
@@ -1295,7 +1306,7 @@ fn what_revit_writes_comes_back_the_same_size() {
         assert_eq!(tops.len(), 2);
         let [low, gable] = [tops[0], tops[1]];
         assert_eq!((low.0, low.1, gable.0, gable.1), (0.0, false, 3000.0, true));
-        assert!((low.2 - 3.6).abs() < 0.01, "{low:?}");
+        assert!((low.2 - 3.4).abs() < 0.01, "{low:?}");
         assert!((gable.2 - 3.96).abs() < 0.01, "{gable:?}");
         let roof = model.slabs().values().next().unwrap();
         // It is there right up to its hole on every side, and not in it.
@@ -1316,6 +1327,19 @@ fn what_revit_writes_comes_back_the_same_size() {
         }
         assert_eq!(doc.grids().len(), 2);
     }
+}
+
+#[test]
+fn a_hole_that_is_only_in_the_faces_of_a_wall_is_not_lost_quietly() {
+    let text = from_revit();
+    let without = text.lines().filter(|l| !l.contains("IFCRELVOIDSELEMENT"));
+    let notes = read_ifc(&without.collect::<Vec<_>>().join("\n"))
+        .unwrap()
+        .notes;
+    assert_eq!(
+        notes,
+        ["1 thing with shapes that cannot be edited here were simplified"]
+    );
 }
 
 #[test]
