@@ -102,6 +102,8 @@ struct Export<'a> {
     measured: HashMap<ElementId, [f64; 7]>,
     /// Received identifiers that have been written, so that none is there twice.
     ids: HashSet<String>,
+    /// All that were received, so that nothing new is given one of them.
+    received: HashSet<&'a str>,
     written: HashMap<ElementId, String>,
     /// What each received set or class is of.
     sets: BTreeMap<ElementId, Vec<Ref>>,
@@ -234,6 +236,7 @@ pub fn write_ifc(doc: &Document, model: &BuildingModel, name: &str, when: &str) 
         layers: BTreeMap::new(),
         measured: measure(model),
         ids: HashSet::new(),
+        received: doc.received_ids().collect(),
         written: HashMap::new(),
         sets: BTreeMap::new(),
         types: BTreeMap::new(),
@@ -261,15 +264,23 @@ impl Export<'_> {
         const DIGITS: &[u8; 64] =
             b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$";
         let number = id.to_string();
-        let high = hash(&[kind, &number], self.seed);
-        let low = hash(&[&number, kind], self.seed.rotate_left(17));
-        let mut bits = u128::from(high) << 64 | u128::from(low);
-        let mut out = [0u8; 22];
-        for digit in out.iter_mut().rev() {
-            *digit = DIGITS[(bits & 63) as usize];
-            bits >>= 6;
+        let mut kind = kind.to_string();
+        loop {
+            let high = hash(&[&kind, &number], self.seed);
+            let low = hash(&[&number, &kind], self.seed.rotate_left(17));
+            let mut bits = u128::from(high) << 64 | u128::from(low);
+            let mut out = [0u8; 22];
+            for digit in out.iter_mut().rev() {
+                *digit = DIGITS[(bits & 63) as usize];
+                bits >>= 6;
+            }
+            let out = String::from_utf8_lossy(&out);
+            if !self.received.contains(&*out) {
+                return format!("'{out}'");
+            }
+            // It was given out here before, and has come back with something else.
+            kind.push('+');
         }
-        format!("'{}'", String::from_utf8_lossy(&out))
     }
 
     /// The start of something that may have come from another program, with the
@@ -303,19 +314,25 @@ impl Export<'_> {
         let doc = self.doc;
         let was = doc.received(id).and_then(|r| r.measured.as_ref());
         let now = self.measured.get(&id);
-        let same_type = match doc.received(id).and_then(|r| r.kind) {
-            Some([_, ours]) => doc.type_of(id) == Ok(ours),
+        let same_type = match doc.received(id).and_then(|r| r.made_as()) {
+            Some(ours) => doc.type_of(id) == Ok(ours),
             None => true,
         };
         same_type && was.zip(now).is_some_and(|(was, now)| is_same(was, now))
     }
 
     /// Gives something the type that it came with, or else its type here. What
-    /// came with none goes back with none.
+    /// came with none goes back with none, unless it has been given another here.
     fn typed(&mut self, kind: &str, id: ElementId, to: Ref) {
         let doc = self.doc;
         let of = match doc.received(id) {
-            Some(received) if received.kind.is_none() && received.global_id.is_some() => None,
+            Some(received)
+                if received.kind.is_none()
+                    && received.global_id.is_some()
+                    && received.made.is_none_or(|made| doc.type_of(id) == Ok(made)) =>
+            {
+                None
+            }
             _ => {
                 let theirs = doc.received_type_of(id).map(|(theirs, _)| theirs);
                 theirs.or(doc.type_of(id).ok())
@@ -621,13 +638,13 @@ impl Export<'_> {
         };
         // What it is called goes with its type, so another type has another name.
         let from = self.doc.received(id);
-        let kept = from.filter(|_| match from.and_then(|r| r.kind) {
-            Some([_, ours]) => self.doc.type_of(id) == Ok(ours),
+        let kept = from.filter(|r| match r.made_as() {
+            Some(ours) => self.doc.type_of(id) == Ok(ours),
             None => true,
         });
         let name = kept.and_then(|r| r.name.clone());
         let name = name.unwrap_or_else(|| type_name.clone());
-        let called = match kept.filter(|r| r.name.is_some()) {
+        let called = match kept.filter(|r| r.name.is_some() || r.object_type.is_some()) {
             Some(kept) => or_none(kept.object_type.as_deref()),
             None => text(&type_name),
         };

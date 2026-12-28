@@ -49,6 +49,7 @@ impl Item {
     /// The properties or quantities in a set.
     pub fn members(&self) -> &[Item] {
         let list = match self {
+            Self::Thing(kind, values) if kind == "IFCPHYSICALCOMPLEXQUANTITY" => values.get(2),
             Self::Thing(_, values) => values.last(),
             _ => None,
         };
@@ -83,7 +84,15 @@ impl Item {
                     let end = |i: usize| values.get(i).map_or(String::new(), Self::shown);
                     format!("{} to {}", end(3), end(2))
                 }
-                "IFCCOMPLEXPROPERTY" => all(self.members()),
+                "IFCPROPERTYTABLEVALUE" => match (values.get(2), values.get(3)) {
+                    (Some(Self::List(from)), Some(Self::List(to))) => {
+                        let rows = from.iter().zip(to);
+                        let rows = rows.map(|(a, b)| format!("{}: {}", a.shown(), b.shown()));
+                        rows.collect::<Vec<_>>().join(", ")
+                    }
+                    _ => String::new(),
+                },
+                "IFCCOMPLEXPROPERTY" | "IFCPHYSICALCOMPLEXQUANTITY" => all(self.members()),
                 kind if kind.starts_with("IFCQUANTITY") => {
                     values.get(3).map_or(String::new(), Self::shown)
                 }
@@ -93,8 +102,56 @@ impl Item {
         }
     }
 
+    /// Gives values that go by the units of their project those units as their
+    /// own, for when they leave it.
+    pub(crate) fn say_units(&mut self, units: &[Item]) {
+        let (kind, values) = match self {
+            Self::List(items) => return items.iter_mut().for_each(|i| i.say_units(units)),
+            Self::Thing(kind, values) if !kind.contains("UNIT") => (kind.as_str(), values),
+            _ => return,
+        };
+        values.iter_mut().for_each(|v| v.say_units(units));
+        // Where values are, and where their unit goes.
+        let places: &[(usize, usize)] = match kind {
+            "IFCPROPERTYSINGLEVALUE" | "IFCPROPERTYLISTVALUE" => &[(2, 3)],
+            "IFCPROPERTYBOUNDEDVALUE" => &[(2, 4), (3, 4), (5, 4)],
+            "IFCPROPERTYTABLEVALUE" => &[(2, 5), (3, 6)],
+            "IFCPROPERTYENUMERATION" => &[(1, 2)],
+            "IFCQUANTITYTIME" | "IFCQUANTITYWEIGHT" => &[(3, 2)],
+            _ => &[],
+        };
+        for &(value, unit) in places {
+            let first = match values.get(value) {
+                Some(Self::List(items)) => items.first(),
+                other => other,
+            };
+            let wanted = match (kind, first) {
+                ("IFCQUANTITYTIME", _) => "TIMEUNIT".into(),
+                ("IFCQUANTITYWEIGHT", _) => "MASSUNIT".into(),
+                // Every measure is named after its unit.
+                (_, Some(Self::Typed(measure, _))) => {
+                    let name = measure.trim_start_matches("IFC");
+                    name.replace("MEASURE", "UNIT")
+                }
+                _ => continue,
+            };
+            let is_wanted = |u: &&Item| match u {
+                Self::Thing(kind, _) if kind == "IFCMONETARYUNIT" => wanted == "MONETARYUNIT",
+                Self::Thing(_, values) => {
+                    matches!(values.get(1), Some(Self::Word(w)) if *w == wanted)
+                }
+                _ => false,
+            };
+            if let Some(slot @ Self::Missing) = values.get_mut(unit)
+                && let Some(unit) = units.iter().find(is_wanted)
+            {
+                *slot = unit.clone();
+            }
+        }
+    }
+
     /// Whether it can be written in a file with nothing else getting in.
-    fn is_sound(&self, depth: usize) -> bool {
+    pub fn is_sound(&self, depth: usize) -> bool {
         let word = |w: &str| {
             let plain = |c: char| c.is_ascii_alphanumeric() || c == '_';
             !w.is_empty() && w.chars().all(plain)
@@ -158,6 +215,9 @@ pub struct Received {
     /// given another, theirs no longer counts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<[ElementId; 2]>,
+    /// The type here that it was given if it had none there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub made: Option<ElementId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub data: Vec<ElementId>,
     /// Where it was and how large, to tell whether it has been edited.
@@ -175,6 +235,11 @@ impl Received {
         if let Some(opening) = &mut self.opening {
             opening.for_copy();
         }
+    }
+
+    /// The type here that it was given when it came.
+    pub fn made_as(&self) -> Option<ElementId> {
+        self.kind.map(|[_, ours]| ours).or(self.made)
     }
 
     fn all_data(&self) -> impl Iterator<Item = ElementId> {
@@ -235,6 +300,24 @@ impl Document {
         schema
             .starts_with("IFC2X")
             .then(|| schema.replace('X', "x"))
+    }
+
+    /// Every identifier that came from another program.
+    pub fn received_ids(&self) -> impl Iterator<Item = &str> {
+        self.iter().flat_map(|(_, record)| {
+            let (one, kind, whole) = match record {
+                Record::Instance(i) => (i.received.as_deref(), None, None),
+                Record::Received(kept) => match &**kept {
+                    Kept::Type(kind) => (None, kind.global_id.as_deref(), None),
+                    Kept::Data(_) => (None, None, None),
+                },
+                Record::Project(p) => (None, None, p.received.as_deref()),
+                _ => (None, None, None),
+            };
+            let whole = whole.map(|w| [&w.project, &w.site, &w.building]);
+            let all = one.into_iter().chain(whole.into_iter().flatten());
+            all.flat_map(Received::all_ids).chain(kind)
+        })
     }
 
     pub fn received_data(&self, id: ElementId) -> Option<&Item> {

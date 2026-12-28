@@ -80,8 +80,9 @@ need 4. Steps 6 and 7 also need the matching rule from step 5.
   its quantities are dropped if the two differ.
 - A copy loses its identity in `Transaction::add`, which everything new comes by, and in `adopt.rs`
   for pastes from another project.
-- The site goes back with the placement it came with. The origin of the project is put on the site,
-  so that models far away are still drawn exactly.
+- Models far away are moved near the origin to be drawn exactly, and that move goes back as the
+  placement of the site. Everything is where it was, but a site that was only a little way from the
+  origin goes back without a placement of its own.
 - What is not kept is under known gaps in `docs/roadmap.md`.
 
 ### Found by the second part of the fourth round (28 December 2026)

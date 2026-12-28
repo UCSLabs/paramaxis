@@ -49,14 +49,41 @@ impl Units {
     }
 }
 
+/// How much may be kept of one set, and of a file besides what its size allows.
+/// What entities refer to is kept with each of them, so a small file could
+/// otherwise come to more than there is memory for.
+const SET_LIMIT: usize = 100_000;
+const FILE_LIMIT: usize = 1_000_000;
+
+/// What is left out, and how many more values may be kept.
+pub struct Tally {
+    pub lost: usize,
+    left: usize,
+}
+
+impl Tally {
+    pub fn new(entities: &Entities) -> Self {
+        Self {
+            lost: 0,
+            left: FILE_LIMIT + 20 * entities.len(),
+        }
+    }
+}
+
 fn assigned(entities: &Entities) -> impl Iterator<Item = u64> {
     let all = entities.values().filter(|e| e.kind == "IFCUNITASSIGNMENT");
     all.flat_map(|a| a.value(0).references())
 }
 
-/// Units that files written here do not always have.
-pub fn other_units(entities: &Entities, units: &Units) -> Vec<Item> {
-    let mut ids: Vec<_> = assigned(entities).collect();
+/// Units that files written here do not always have, or nothing for those that
+/// cannot be kept.
+pub fn other_units(
+    entities: &Entities,
+    units: &Units,
+    tally: &mut Tally,
+) -> Vec<(u64, Option<Item>)> {
+    let there = |id: &u64| entities.contains_key(id);
+    let mut ids: Vec<_> = assigned(entities).filter(there).collect();
     ids.sort_unstable();
     ids.dedup();
     let is_other = |id: &u64| {
@@ -64,7 +91,7 @@ pub fn other_units(entities: &Entities, units: &Units) -> Vec<Item> {
         !matches!(kind, Some(Value::Word(kind)) if COMMON.contains(&kind.as_str()))
     };
     let ids = ids.into_iter().filter(is_other);
-    ids.filter_map(|id| thing(entities, id, units, &mut 0, 0))
+    ids.map(|id| (id, whole(entities, id, units, tally)))
         .collect()
 }
 
@@ -101,11 +128,22 @@ fn length_of(kind: &str) -> Option<usize> {
 
 /// An entity with all that it refers to, or nothing if that is not something
 /// that can be kept. Properties that cannot are left out and counted.
-pub fn thing(
+pub fn whole(entities: &Entities, id: u64, units: &Units, tally: &mut Tally) -> Option<Item> {
+    let before = tally.left;
+    let allowed = before.min(SET_LIMIT);
+    tally.left = allowed;
+    let found = thing(entities, id, units, tally, 0);
+    let is_over = tally.left == 0;
+    tally.left += before - allowed;
+    // Files with anything else are refused when they are opened.
+    found.filter(|item| !is_over && item.is_sound(0))
+}
+
+fn thing(
     entities: &Entities,
     id: u64,
     units: &Units,
-    lost: &mut usize,
+    tally: &mut Tally,
     depth: usize,
 ) -> Option<Item> {
     let entity = entities.get(&id)?;
@@ -113,19 +151,30 @@ pub fn thing(
     let length = length_of(kind).filter(|_| depth < 16)?;
     // Theirs, and their history, are not part of what a set says.
     let rooted = matches!(kind, "IFCPROPERTYSET" | "IFCELEMENTQUANTITY");
-    let has_unit = entity.values.iter().any(|v| {
-        let to = v.reference().and_then(|id| entities.get(&id));
-        to.is_some_and(|e| e.kind.contains("UNIT"))
-    });
+    let to = |v: &Value| v.reference().and_then(|id| entities.get(&id));
+    let is_a_unit = |v: &Value| to(v).is_some_and(|e| e.kind.contains("UNIT"));
     // What has units of its own is in those.
     let is_unit = kind.contains("UNIT");
-    let scaled = !has_unit && !is_unit;
+    let is_scaled = |i: usize| {
+        let has_unit = match (kind, i) {
+            // Each column has its own.
+            ("IFCPROPERTYTABLEVALUE", 2) => is_a_unit(entity.value(5)),
+            ("IFCPROPERTYTABLEVALUE", 3) => is_a_unit(entity.value(6)),
+            // They are in the unit of what they are chosen from.
+            ("IFCPROPERTYENUMERATEDVALUE", _) => {
+                to(entity.value(3)).is_some_and(|e| is_a_unit(e.value(2)))
+            }
+            _ => entity.values.iter().any(is_a_unit),
+        };
+        !has_unit && !is_unit
+    };
     let is_set = rooted || kind.contains("COMPLEX");
     let values = entity.values.iter().enumerate();
     let mut values: Vec<_> = values
         .skip(if rooted { 2 } else { 0 })
         .map(|(i, value)| {
-            let mut value = item(entities, value, units, scaled, is_set, lost, depth)?;
+            let scaled = is_scaled(i);
+            let mut value = item(entities, value, units, scaled, is_set, tally, depth)?;
             if scaled && i == 3 && kind.starts_with("IFCQUANTITY") {
                 scale(&mut value, units.of(kind));
             }
@@ -138,6 +187,9 @@ pub fn thing(
             if let Item::Word(word) = currency {
                 *currency = Item::Text(std::mem::take(word));
             }
+        }
+        ("IFCSIUNIT", values) if !matches!(values, [_, Item::Word(_), _, Item::Word(_)]) => {
+            return None;
         }
         // Dates were things of their own.
         ("IFCCLASSIFICATION", [_, _, date, ..]) => {
@@ -173,11 +225,12 @@ fn item(
     units: &Units,
     scaled: bool,
     may_lose: bool,
-    lost: &mut usize,
+    tally: &mut Tally,
     depth: usize,
 ) -> Option<Item> {
+    tally.left = tally.left.checked_sub(1)?;
     Some(match value {
-        Value::Ref(id) => match thing(entities, *id, units, lost, depth + 1) {
+        Value::Ref(id) => match thing(entities, *id, units, tally, depth + 1) {
             None if entities
                 .get(id)
                 .is_some_and(|e| e.kind == "IFCCALENDARDATE") =>
@@ -194,9 +247,9 @@ fn item(
         Value::List(items) => {
             let mut all = vec![];
             for value in items {
-                match item(entities, value, units, scaled, false, lost, depth) {
+                match item(entities, value, units, scaled, false, tally, depth) {
                     Some(item) => all.push(item),
-                    None if may_lose => *lost += 1,
+                    None if may_lose => tally.lost += 1,
                     None => return None,
                 }
             }
@@ -207,7 +260,7 @@ fn item(
         }
         Value::Typed(kind, inner) => {
             let inner = inner.iter().map(|value| {
-                let mut value = item(entities, value, units, scaled, false, lost, depth)?;
+                let mut value = item(entities, value, units, scaled, false, tally, depth)?;
                 if scaled {
                     scale(&mut value, units.of(kind));
                 }
@@ -240,9 +293,11 @@ pub fn write_item(w: &mut Writer, item: &Item, root: Option<&str>) -> String {
         Item::Typed(kind, items) => format!("{kind}{}", list(all(w, items))),
         Item::Thing(kind, items) => {
             let mut values = all(w, items);
-            if kind == "IFCSIUNIT" {
+            if kind == "IFCSIUNIT"
+                && let Some(first) = values.first_mut()
+            {
                 // Worked out from the rest.
-                values[0] = "*".into();
+                *first = "*".into();
             }
             if let Some(root) = root {
                 values.insert(0, root.into());
@@ -322,8 +377,11 @@ pub fn measure(model: &BuildingModel) -> HashMap<ElementId, [f64; 7]> {
     }
     for (id, room) in model.rooms() {
         if let Some(space) = room.enclosure() {
-            let mut m = Measured(None, area(&space.outline) * (room.top - room.bottom));
-            m.add(&space.outline, room.bottom, room.top);
+            // What is over it can be lower than its own top.
+            let heights = room.lids.iter().flat_map(|l| &l.heights).copied();
+            let top = heights.reduce(f64::max).unwrap_or(room.top);
+            let mut m = Measured(None, room.volume());
+            m.add(&space.outline, room.bottom, top);
             all.insert(*id, m);
         }
     }

@@ -133,12 +133,6 @@ impl Transaction<'_> {
     /// What in this project does for a record of another, going by its name.
     fn twin(&self, source: &Document, id: ElementId, renamed: &Renamed) -> Option<ElementId> {
         let wanted = source.record(id).ok()?;
-        if let Record::Received(_) = wanted {
-            // It has no name, and is only the same if all of it is.
-            let mine = carried(wanted, renamed).ok()?.0;
-            let mut all = self.iter();
-            return all.find(|(_, r)| **r == mine).map(|(id, _)| id);
-        }
         let name = source.name(id).ok();
         let mut others = self.others();
         let is_twin = |(here, record): &(ElementId, &Record)| match (record, wanted) {
@@ -190,6 +184,9 @@ impl Transaction<'_> {
         if !comes_along(record) && !(found.settings && is_setting(record)) {
             found.left.insert(id);
             return Ok(());
+        }
+        if let Record::Received(kept) = record {
+            return self.bring_received(source, id, kept, found);
         }
         let family = match record {
             Record::Type(t) => Some(t.family),
@@ -275,6 +272,36 @@ impl Transaction<'_> {
                 self.bring(source, parameter, found)?;
             }
         }
+        Ok(())
+    }
+
+    /// The same for what came with elements from another program. It has no
+    /// name, and is only the same as something here if all of it is.
+    fn bring_received(
+        &mut self,
+        source: &Document,
+        id: ElementId,
+        kept: &crate::Kept,
+        found: &mut Found,
+    ) -> Result<()> {
+        let mut kept = kept.clone();
+        if let crate::Kept::Data(item) = &mut kept {
+            let units = |doc: &Document| doc.project().received.map_or(vec![], |r| r.units);
+            let theirs = units(source);
+            if theirs != units(self) {
+                item.say_units(&theirs);
+            }
+        }
+        let record = self.brought_over(source, &Record::Received(Box::new(kept)), found)?;
+        let mut all = self.iter();
+        let twin = all.find(|(_, r)| **r == record).map(|(id, _)| id);
+        drop(all);
+        let here = twin.unwrap_or_else(|| {
+            let new = self.new_number();
+            self.write(new, Some(record));
+            new
+        });
+        found.renamed.insert(id, here);
         Ok(())
     }
 

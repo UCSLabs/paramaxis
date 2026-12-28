@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use paramaxis_core::{
     Boundary, BuildingModel, BuiltIn, Category, Color, CurtainGrid, DataType, Design, Document,
-    ElementId, Enclosure, EnergySettings, Error, Kept, Layer, LayerFunction, Line2, Loop,
+    ElementId, Enclosure, EnergySettings, Error, Item, Kept, Layer, LayerFunction, Line2, Loop,
     NewParameter, OpeningPlacement, Origin, ParameterScope, PhaseStatus, Point2, ProjectInfo,
     Received, ReceivedProject, ReceivedType, SlopeArrow, Solid, SolidShape, Survey, SurveyPoint,
     Through, TopConstraint, Transaction, Value as Setting, WallExtent, WallPlacement,
@@ -12,7 +12,7 @@ use paramaxis_core::{
 };
 
 use crate::ifc_write::{LOAD_BEARING, STATUSES, UNSPECIFIED};
-use crate::received::{OWN_SET, Units, measure, other_units, thing};
+use crate::received::{OWN_SET, Tally, Units, measure, other_units, whole};
 use crate::solid::{Frame, Mesh, Part, Shape, Shapes, area, hull, inside, invert, tidy};
 use crate::step::{self, Entities, Entity, Value};
 
@@ -171,17 +171,27 @@ fn located(entities: &Entities, doc: &mut Document, scale: f64, base: Frame) -> 
 /// How many metres or radians there are in a unit.
 fn size(entities: &Entities, unit: &Entity, depth: usize) -> Option<f64> {
     match unit.kind.as_str() {
-        "IFCSIUNIT" => Some(match unit.value(2) {
-            Value::Word(prefix) => match prefix.as_str() {
-                "KILO" => 1e3,
-                "DECI" => 1e-1,
-                "CENTI" => 1e-2,
-                "MILLI" => 1e-3,
-                "MICRO" => 1e-6,
+        "IFCSIUNIT" => {
+            // A square millimetre is of a millimetre, and not a thousandth of a
+            // square metre.
+            let power = match unit.value(3) {
+                Value::Word(name) if name == "SQUARE_METRE" => 2,
+                Value::Word(name) if name == "CUBIC_METRE" => 3,
+                _ => 1,
+            };
+            let prefix = match unit.value(2) {
+                Value::Word(prefix) => match prefix.as_str() {
+                    "KILO" => 1e3_f64,
+                    "DECI" => 1e-1,
+                    "CENTI" => 1e-2,
+                    "MILLI" => 1e-3,
+                    "MICRO" => 1e-6,
+                    _ => 1.0,
+                },
                 _ => 1.0,
-            },
-            _ => 1.0,
-        }),
+            };
+            Some(prefix.powi(power))
+        }
         "IFCCONVERSIONBASEDUNIT" if depth < 4 => {
             let measure = entities.get(&unit.value(3).reference()?)?;
             let of = entities.get(&measure.value(1).reference()?)?;
@@ -286,7 +296,7 @@ struct Import<'a> {
     ids: BTreeSet<String>,
     repeated: usize,
     /// Properties that cannot be kept, and sets by their kind.
-    lost: usize,
+    tally: Tally,
     lost_sets: BTreeMap<String, usize>,
     /// How things stand, where the file says.
     statuses: HashMap<u64, PhaseStatus>,
@@ -327,7 +337,7 @@ impl<'a> Import<'a> {
             kept_types: HashMap::new(),
             ids: BTreeSet::new(),
             repeated: 0,
-            lost: 0,
+            tally: Tally::new(entities),
             lost_sets: BTreeMap::new(),
             statuses: HashMap::new(),
             load_bearing: HashMap::new(),
@@ -448,10 +458,10 @@ impl<'a> Import<'a> {
                 count(self.repeated, "identifier")
             ));
         }
-        if self.lost > 0 {
+        if self.tally.lost > 0 {
             notes.push(format!(
                 "{} not kept",
-                count(self.lost, "property value").replace("values", "values were")
+                count(self.tally.lost, "property value").replace("values", "values were")
             ));
         }
         if !self.lost_sets.is_empty() {
@@ -672,12 +682,19 @@ impl<'a> Import<'a> {
             z,
             turn: self.base.angle().to_degrees(),
         };
+        let mut units = vec![];
+        for (id, unit) in other_units(self.entities, &self.units, &mut self.tally) {
+            match unit {
+                Some(unit) => units.push(unit),
+                None => *self.lost_sets.entry(self.kind(id)).or_default() += 1,
+            }
+        }
         t.set_received_project(ReceivedProject {
             schema: String::new(),
             project,
             site,
             building,
-            units: other_units(self.entities, &self.units),
+            units,
             origin: (self.base != Frame::WORLD).then_some(origin),
         })
     }
@@ -707,7 +724,7 @@ impl<'a> Import<'a> {
         let is_own = is_set && self.entity(id).value(2).text() == Some(OWN_SET);
         let item = match is_own || !(is_set || kind.starts_with("IFCCLASSIFICATION")) {
             true => None,
-            false => thing(self.entities, id, &self.units, &mut self.lost, 0),
+            false => whole(self.entities, id, &self.units, &mut self.tally),
         };
         if item.is_none() && !is_own {
             *self.lost_sets.entry(self.kind(id)).or_default() += 1;
@@ -743,12 +760,14 @@ impl<'a> Import<'a> {
         let (name, description, object_type) = (text(2), text(3), text(4));
         let kind = self.types.get(&id).copied();
         let kind = kind.filter(|k| self.entities.contains_key(k));
+        let kind = made.and_then(|made| Some([self.received_type(t, kind?), made]));
         Received {
             global_id: self.global_id(id),
             name,
             description,
             object_type,
-            kind: made.and_then(|made| Some([self.received_type(t, kind?), made])),
+            kind,
+            made: made.filter(|_| kind.is_none()),
             data: self.keep_all(t, sets),
             measured: None,
             opening: None,
@@ -771,7 +790,9 @@ impl<'a> Import<'a> {
             tag: text(7),
             element_type: text(8),
             predefined: match entity.value(9) {
-                Value::Word(word) => Some(word.clone()),
+                Value::Word(word) => {
+                    Some(word.clone()).filter(|w| Item::Word(w.clone()).is_sound(0))
+                }
                 _ => None,
             },
             data: self.keep_all(t, sets),

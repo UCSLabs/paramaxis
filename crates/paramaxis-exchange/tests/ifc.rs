@@ -2263,6 +2263,210 @@ fn an_identifier_used_twice_is_only_kept_once() {
     assert!(out.len() == walls.len() && out.contains_key(ids[0]));
 }
 
+/// A house with more in its file, which can be of its first wall.
+fn house_with(more: impl Fn(u64) -> String) -> String {
+    let text = there_and_back(&house()).0;
+    let mut all = text.lines().filter_map(entity);
+    let wall = all.find(|e| e.1 == "IFCWALL").unwrap().0;
+    let more = more(wall) + "\nENDSEC;\nEND-ISO";
+    text.replacen("ENDSEC;\nEND-ISO", &more, 1)
+}
+
+/// The same with a set of properties, #900000, on that wall.
+fn house_with_set(properties: &str, more: &str) -> String {
+    house_with(|wall| {
+        format!(
+            "#900000=IFCPROPERTYSET('0000000000000000000001',$,'Theirs',$,({properties}));
+#899999=IFCRELDEFINESBYPROPERTIES('0000000000000000000002',$,$,$,(#{wall}),#900000);
+{more}"
+        )
+    })
+}
+
+#[test]
+fn received_areas_and_volumes_are_in_the_units_written() {
+    let text = house_with_set(
+        "#900001,#900002",
+        "#900001=IFCPROPERTYSINGLEVALUE('A',$,IFCAREAMEASURE(3000000.),$);
+#900002=IFCPROPERTYSINGLEVALUE('V',$,IFCVOLUMEMEASURE(4000000000.),$);",
+    );
+    let text = text
+        .replace(".AREAUNIT.,$,", ".AREAUNIT.,.MILLI.,")
+        .replace(".VOLUMEUNIT.,$,", ".VOLUMEUNIT.,.MILLI.,");
+    let read = Read::new(&there_and_back(&read_ifc(&text).unwrap().doc).0);
+    for (name, wanted) in [("'A'", 3.0), ("'V'", 4.0)] {
+        let mut all = read.0.values();
+        let found = all.find(|(k, v)| k == "IFCPROPERTYSINGLEVALUE" && v[0] == name);
+        let value = &found.unwrap().1[2];
+        let value = value.split(['(', ')']).nth(1).unwrap();
+        assert!(near(value.parse().unwrap(), wanted), "{name} {value}");
+    }
+}
+
+#[test]
+fn tables_and_choices_are_in_units_of_their_own() {
+    let text = house_with_set(
+        "#900001,#900002",
+        "#900001=IFCPROPERTYTABLEVALUE('T',$,(IFCLENGTHMEASURE(2.)),(IFCLENGTHMEASURE(3.)),$,#900003,$,$);
+#900002=IFCPROPERTYENUMERATEDVALUE('E',$,(IFCLENGTHMEASURE(4.)),#900004);
+#900003=IFCSIUNIT(*,.LENGTHUNIT.,.CENTI.,.METRE.);
+#900004=IFCPROPERTYENUMERATION('Sizes',(IFCLENGTHMEASURE(4.),IFCLENGTHMEASURE(5.)),#900003);",
+    );
+    let mm = "IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.)";
+    let text = text.replacen(mm, "IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.)", 1);
+    let read = read_ifc(&text).unwrap().doc;
+    let out = there_and_back(&read).0;
+    // Only the second column goes by the units of the project.
+    for wanted in [
+        "('T',$,(IFCLENGTHMEASURE(2.)),(IFCLENGTHMEASURE(3000.)),$,#",
+        "('E',$,(IFCLENGTHMEASURE(4.)),#",
+        "('Sizes',(IFCLENGTHMEASURE(4.),IFCLENGTHMEASURE(5.)),#",
+    ] {
+        assert!(out.contains(wanted), "{wanted}");
+    }
+    let mut shown = walls_of(&read)
+        .into_iter()
+        .flat_map(|w| read.received_shown(w));
+    let set = shown.find(|(name, _)| name == "Theirs").unwrap();
+    assert_eq!(set.1[0], ("T".to_string(), "2: 3000".to_string()));
+}
+
+#[test]
+fn data_that_cannot_be_kept_is_left_out_and_said() {
+    let said = |text: &str, wanted: &str| {
+        let read = read_ifc(text).unwrap();
+        assert!(
+            read.notes.iter().any(|n| n.contains(wanted)),
+            "{:?}",
+            read.notes
+        );
+        // What is saved can be opened, and written.
+        let again = Document::from_file(&read.doc.to_file()).unwrap();
+        there_and_back(&again);
+    };
+    // Each refers to the next, down to lists in lists.
+    let mut deep = String::new();
+    for i in 1..14 {
+        deep += &format!(
+            "#{}=IFCCOMPLEXPROPERTY('C',$,'',(#{}));\n",
+            900_000 + i,
+            900_001 + i
+        );
+    }
+    let lists = format!("{}1{}", "(".repeat(25), ")".repeat(25));
+    deep += &format!("#900014=IFCPROPERTYLISTVALUE('L',$,{lists},$);");
+    said(
+        &house_with_set("#900001", &deep),
+        "data not kept: 1 propertyset",
+    );
+
+    // Eight to the power of twelve, if it were all kept.
+    let mut wide = String::new();
+    for layer in 1..13 {
+        let next: Vec<_> = (0..8)
+            .map(|i| format!("#{}", 900_010 + layer * 10 + i))
+            .collect();
+        for i in 0..8 {
+            let id = 900_000 + layer * 10 + i;
+            wide += &format!("#{id}=IFCCOMPLEXPROPERTY('C',$,'',({}));\n", next.join(","));
+        }
+    }
+    for i in 0..8 {
+        let id = 900_130 + i;
+        wide += &format!("#{id}=IFCPROPERTYSINGLEVALUE('S',$,IFCREAL(1.),$);\n");
+    }
+    said(
+        &house_with_set("#900010", &wide),
+        "data not kept: 1 propertyset",
+    );
+
+    let empty = house_with(|_| "#900001=IFCSIUNIT();".into());
+    let empty = empty.replacen("IFCUNITASSIGNMENT((", "IFCUNITASSIGNMENT((#900001,", 1);
+    said(&empty, "data not kept: 1 siunit");
+
+    let typed = there_and_back(&house()).0;
+    let typed = typed.replace("IFCWALLTYPE(", "IFCWALLTYPE (");
+    let odd = typed.replace(".NOTDEFINED.);", ".NOT-DEFINED.);");
+    assert_ne!(typed, odd);
+    let read = read_ifc(&odd).unwrap().doc;
+    Document::from_file(&read.to_file()).unwrap();
+}
+
+#[test]
+fn new_things_are_not_given_an_identifier_that_came_back() {
+    let mut doc = house();
+    let walls = walls_of(&doc);
+    let ids = |doc: &Document| {
+        let text = there_and_back(doc).0;
+        let known = Read::new(&text).known(|k| k == "IFCWALL");
+        known.into_keys().collect::<Vec<_>>()
+    };
+    let before = ids(&doc);
+    // One is now known by what each of the others was going to be.
+    for id in &before {
+        let received = Received {
+            global_id: Some(id.trim_matches('\'').into()),
+            ..Received::default()
+        };
+        doc.transact("Received", |t| t.set_received(walls[0], received))
+            .unwrap();
+        let now = ids(&doc);
+        assert!(now.contains(id) && now.len() == before.len(), "{now:?}");
+    }
+}
+
+#[test]
+fn a_wall_that_came_without_a_type_goes_back_with_the_one_it_is_given() {
+    let text = there_and_back(&house()).0;
+    let untyped: Vec<_> = text
+        .lines()
+        .filter(|l| !l.contains("IFCRELDEFINESBYTYPE"))
+        .collect();
+    let mut doc = read_ifc(&untyped.join("\n")).unwrap().doc;
+    let types = |doc: &Document| {
+        let read = Read::new(&there_and_back(doc).0);
+        read.known(|k| k == "IFCWALLTYPE").len()
+    };
+    assert_eq!(types(&doc), 0);
+    let wall = walls_of(&doc)[0];
+    doc.transact("Type", |t| {
+        let other = t.duplicate_type(t.type_of(wall)?, "Other")?;
+        t.change_type(wall, other)
+    })
+    .unwrap();
+    assert_eq!(types(&doc), 1);
+}
+
+#[test]
+fn quantities_of_a_room_go_once_its_ceiling_is_lower() {
+    let text = there_and_back(&house()).0;
+    let mut all = text.lines().filter_map(entity);
+    let room = all.find(|e| e.1 == "IFCSPACE").unwrap().0;
+    let more = format!(
+        "#900001=IFCQUANTITYVOLUME('Net',$,$,70.,$);
+#900002=IFCELEMENTQUANTITY('0000000000000000000001',$,'Theirs',$,$,(#900001));
+#900003=IFCRELDEFINESBYPROPERTIES('0000000000000000000002',$,$,$,(#{room}),#900002);
+ENDSEC;\nEND-ISO"
+    );
+    let mut doc = read_ifc(&text.replacen("ENDSEC;\nEND-ISO", &more, 1))
+        .unwrap()
+        .doc;
+    let is_kept = |doc: &Document| there_and_back(doc).0.contains("IFCQUANTITYVOLUME('Net'");
+    assert!(is_kept(&doc));
+    let level = doc.levels()[0];
+    doc.transact("Ceiling", |t| {
+        let kind = t.types_in(Category::Ceilings)[0];
+        t.create_slab(
+            kind,
+            level,
+            2000.0,
+            vec![rectangle(200.0, 200.0, 7800.0, 5800.0)],
+        )
+    })
+    .unwrap();
+    assert!(!is_kept(&doc));
+}
+
 /// Files for `ci/validate_ifc.py`, which CI runs on them after the tests.
 #[test]
 fn samples_are_written_for_the_validator() {
