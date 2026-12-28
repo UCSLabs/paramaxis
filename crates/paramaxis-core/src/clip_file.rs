@@ -35,6 +35,7 @@ impl Document {
             sharing: None,
             records: BTreeMap::new(),
             others: BTreeSet::new(),
+            in_families: BTreeSet::new(),
             ..self.clone()
         };
         let is_built_in = |family: ElementId| {

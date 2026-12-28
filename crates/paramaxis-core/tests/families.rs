@@ -938,3 +938,26 @@ fn a_mesh_clashes_only_where_it_is() {
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].pair, [frame, through]);
 }
+
+#[test]
+fn a_family_keeps_its_types_and_parameters_through_undo_and_deletion() {
+    let Desk {
+        p, family, kind, ..
+    } = desk();
+    let mut doc = p.doc;
+    let other = doc
+        .transact("Type", |t| t.create_type(family, "Other"))
+        .unwrap();
+    assert_eq!(doc.types_of(family), [kind, other]);
+    doc.undo(1);
+    assert_eq!(doc.types_of(family), [kind]);
+    doc.redo(1);
+    doc.transact("Delete", |t| t.delete(other)).unwrap();
+    assert_eq!(doc.types_of(family), [kind]);
+    doc.undo(3);
+    assert!(doc.types_of(family).is_empty());
+    doc.redo(1);
+    // The parts are worked out from the parameters of the family.
+    assert_eq!(doc.types_of(family), [kind]);
+    assert!(!doc.prisms(kind, None, 200.0).unwrap().is_empty());
+}

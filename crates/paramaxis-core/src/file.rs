@@ -207,6 +207,7 @@ impl Document {
         let mut formulas = vec![];
         doc.records = BTreeMap::new();
         doc.others = BTreeSet::new();
+        doc.in_families = BTreeSet::new();
         for (id, mut record) in opened.records {
             let formula = match &mut record {
                 Record::Parameter(p) => p.formula.take(),
