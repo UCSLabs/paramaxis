@@ -50,6 +50,8 @@ pub fn read_ifc(text: &str) -> Result<Imported, String> {
     let (scale, turn) = units(&entities);
     let mut doc = Document::new();
     let mut import = Import::new(&entities, Shapes::new(&entities, scale, turn));
+    let schema = text.split_once("FILE_SCHEMA").map_or("", |(_, rest)| rest);
+    import.schema = schema.split('\'').nth(1).unwrap_or("").to_uppercase();
     let result = doc.transact("Import IFC", |t| import.everything(t));
     result.map_err(|e| e.to_string())?;
     let unplaced = located(&entities, &mut doc, scale, import.base);
@@ -62,7 +64,7 @@ pub fn read_ifc(text: &str) -> Result<Imported, String> {
         Ok(())
     });
     result.map_err(|e| e.to_string())?;
-    let result = doc.transact("Import IFC", |t| import.keep_measures(t, text));
+    let result = doc.transact("Import IFC", |t| import.keep_measures(t));
     result.map_err(|e| e.to_string())?;
     doc.clear_history();
     let moved = import.base != Frame::WORLD;
@@ -76,6 +78,29 @@ pub fn read_ifc(text: &str) -> Result<Imported, String> {
             .chain(unplaced)
             .collect(),
     })
+}
+
+/// What each identifier is of: elements before types, and those before what only
+/// says something of them, and then whatever has the lowest number.
+fn owners(entities: &Entities) -> HashMap<&str, u64> {
+    let rank = |id: &u64| {
+        let kind = entities[id].kind.as_str();
+        let says = ["IFCREL", "IFCPROPERTYSET", "IFCELEMENTQUANTITY"];
+        match says.iter().any(|s| kind.starts_with(s)) {
+            true => 2,
+            false => i32::from(kind.ends_with("TYPE") || kind.ends_with("STYLE")),
+        }
+    };
+    let mut all = HashMap::new();
+    for (id, entity) in entities {
+        if let Some(text) = entity.value(0).text().filter(|t| is_global_id(t)) {
+            let owner = all.entry(text).or_insert(*id);
+            if (rank(id), id) < (rank(owner), owner) {
+                *owner = *id;
+            }
+        }
+    }
+    all
 }
 
 /// Millimetres in the file's unit of length, and radians in its unit of angle.
@@ -307,6 +332,10 @@ struct Import<'a> {
     kept_types: HashMap<u64, ElementId>,
     /// Identifiers that have been used, and how many were used again.
     ids: BTreeSet<String>,
+    /// What keeps each identifier, if several things have it.
+    owners: HashMap<&'a str, u64>,
+    /// The version of the format that the file is in.
+    schema: String,
     repeated: usize,
     /// Properties that cannot be kept, and sets by their kind.
     tally: Tally,
@@ -357,6 +386,8 @@ impl<'a> Import<'a> {
             alike: HashMap::new(),
             kept_types: HashMap::new(),
             ids: BTreeSet::new(),
+            owners: owners(entities),
+            schema: String::new(),
             repeated: 0,
             tally: Tally::new(entities),
             odd_openings: 0,
@@ -774,7 +805,7 @@ impl<'a> Import<'a> {
         let found = self.entity(id).value(0).text();
         // Without a valid one there is nothing to know it by, so it gets one of ours.
         let found = found.filter(|found| is_global_id(found))?;
-        if self.ids.insert(found.into()) {
+        if self.owners.get(found) == Some(&id) && self.ids.insert(found.into()) {
             return Some(found.into());
         }
         self.repeated += 1;
@@ -992,7 +1023,8 @@ impl<'a> Import<'a> {
             tag: text(7),
             element_type: text(8),
             predefined: match entity.value(9) {
-                Value::Word(word) => {
+                // Other versions had other words.
+                Value::Word(word) if self.schema.starts_with("IFC4") => {
                     Some(word.clone()).filter(|w| Item::Word(w.clone()).is_sound(0))
                 }
                 _ => None,
@@ -1026,7 +1058,7 @@ impl<'a> Import<'a> {
     }
 
     /// Says how large everything was, once it is all there.
-    fn keep_measures(&mut self, t: &mut Transaction<'_>, text: &str) -> Result<(), Error> {
+    fn keep_measures(&mut self, t: &mut Transaction<'_>) -> Result<(), Error> {
         let model = BuildingModel::new(t);
         self.keep_rooms(t, &model)?;
         for (id, measured) in measure(&model) {
@@ -1039,12 +1071,10 @@ impl<'a> Import<'a> {
                 t.set_received(id, received)?;
             }
         }
-        let schema = text.split_once("FILE_SCHEMA").map_or("", |(_, rest)| rest);
-        let schema = schema.split('\'').nth(1).unwrap_or("").to_uppercase();
         let lost = self.notes();
         if let Some(whole) = t.project().received {
             t.set_received_project(ReceivedProject {
-                schema,
+                schema: self.schema.clone(),
                 lost,
                 ..*whole
             })?;

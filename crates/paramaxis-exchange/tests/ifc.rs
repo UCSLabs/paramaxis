@@ -2285,6 +2285,45 @@ fn an_identifier_used_twice_is_only_kept_once() {
     let out = there_and_back(&read.doc).0;
     let out = Read::new(&out).known(|k| k == "IFCWALL");
     assert!(out.len() == walls.len() && out.contains_key(ids[0]));
+
+    // An element keeps one that its type has as well.
+    let types = Read::new(&text).known(|k| k == "IFCWALLTYPE");
+    let same = types
+        .keys()
+        .fold(text.clone(), |text, id| text.replace(id.as_str(), ids[0]));
+    let out = there_and_back(&read_ifc(&same).unwrap().doc).0;
+    assert!(
+        Read::new(&out)
+            .known(|k| k == "IFCWALL")
+            .contains_key(ids[0])
+    );
+}
+
+#[test]
+fn a_type_says_which_of_its_kind_it_is_in_any_project() {
+    let text = there_and_back(&house()).0.replace("\r\n", "\n");
+    let kind = text.lines().find(|l| l.contains("=IFCWALLTYPE(")).unwrap();
+    let text = text.replace(kind, &kind.replace(".NOTDEFINED.", ".SHEAR."));
+    for (schema, wanted) in [("IFC4", true), ("IFC2X3", false)] {
+        let text = text.replace(
+            "FILE_SCHEMA(('IFC4'))",
+            &format!("FILE_SCHEMA(('{schema}'))"),
+        );
+        let mut doc = read_ifc(&text).unwrap().doc;
+        // As in a project that did not come from IFC, once pasted there.
+        doc.transact("Forget", |t| {
+            t.set_project(ProjectInfo {
+                received: None,
+                ..t.project()
+            })
+        })
+        .unwrap();
+        assert_eq!(
+            there_and_back(&doc).0.contains(".SHEAR."),
+            wanted,
+            "{schema}"
+        );
+    }
 }
 
 /// A house with more in its file, which can be of its first wall.

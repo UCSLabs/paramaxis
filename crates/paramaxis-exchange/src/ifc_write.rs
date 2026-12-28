@@ -386,11 +386,8 @@ impl Export<'_> {
             });
             let root = self.known(&type_kind, of.number(), &name, from.as_ref());
             let is_same = theirs.is_some_and(|t| t.kind == type_kind);
-            // Only those of this version, as others had other words.
-            let whole = doc.project().received;
-            let is_ours = whole.is_some_and(|r| r.schema.starts_with("IFC4"));
             let word = theirs.and_then(|t| t.predefined.as_deref());
-            let word = word.filter(|_| is_same && is_ours && after == ".NOTDEFINED.");
+            let word = word.filter(|_| is_same && after == ".NOTDEFINED.");
             let word = word.map(|w| format!(".{w}."));
             after = word.as_deref().unwrap_or(after);
             let tag = or_none(theirs.and_then(|t| t.tag.as_deref()));
