@@ -20,6 +20,9 @@ pub const STATUSES: [(PhaseStatus, &str); 4] = [
     (PhaseStatus::Temporary, "TEMPORARY"),
 ];
 
+/// The parameter of columns that says what the format calls `LoadBearing`.
+pub const LOAD_BEARING: &str = "Load Bearing";
+
 /// The format's own set of properties for a kind of element that has a status
 /// in it.
 fn status_set(kind: &str) -> Option<&'static str> {
@@ -599,20 +602,44 @@ impl Export<'_> {
         ));
     }
 
-    /// Whether it is new, was there before or is taken down, in the set that
-    /// other programs look for that in.
+    /// Whether a column holds anything up. Without this Revit takes it for
+    /// part of the walls that it touches, and they cut it.
+    fn is_load_bearing(&self, id: ElementId) -> bool {
+        if self.doc.category(id) == Ok(Category::StructuralColumns) {
+            return true;
+        }
+        let all = self.doc.common_parameters(&BTreeSet::from([id]), None);
+        let mut all = all.unwrap_or_default().into_iter();
+        all.any(|p| p.name == LOAD_BEARING && p.value == Some(Value::YesNo(true)))
+    }
+
+    /// Whether it is new, was there before or is taken down, and whether a
+    /// column is load-bearing, in the set that other programs look for that in.
     fn status(&mut self, kind: &str, id: ElementId, element: Ref) {
-        let (Some(set), Some(status)) = (status_set(kind), self.model.status_of(self.doc, id))
-        else {
+        let Some(set) = status_set(kind) else {
             return;
         };
-        let word = STATUSES.iter().find(|(s, _)| *s == status);
-        let word = word.map_or("NOTKNOWN", |(_, word)| word);
-        let value = self.w.add(format!(
-            "IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('{word}')),$)"
-        ));
+        let mut values = vec![];
+        if let Some(status) = self.model.status_of(self.doc, id) {
+            let word = STATUSES.iter().find(|(s, _)| *s == status);
+            let word = word.map_or("NOTKNOWN", |(_, word)| word);
+            values.push(self.w.add(format!(
+                "IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('{word}')),$)"
+            )));
+        }
+        if kind == "IFCCOLUMN" {
+            let is = if self.is_load_bearing(id) { "T" } else { "F" };
+            values.push(self.w.add(format!(
+                "IFCPROPERTYSINGLEVALUE('LoadBearing',$,IFCBOOLEAN(.{is}.),$)"
+            )));
+        }
+        if values.is_empty() {
+            return;
+        }
         let root = self.root("status", id.number(), set);
-        let set = self.w.add(format!("IFCPROPERTYSET({root},({value}))"));
+        let set = self
+            .w
+            .add(format!("IFCPROPERTYSET({root},{})", list(values)));
         let root = self.root("has status", id.number(), "");
         self.w.add(format!(
             "IFCRELDEFINESBYPROPERTIES({root},({element}),{set})"

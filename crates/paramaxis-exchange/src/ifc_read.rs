@@ -3,13 +3,14 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use paramaxis_core::{
-    Boundary, BuildingModel, BuiltIn, Category, Color, CurtainGrid, Design, Document, ElementId,
-    Enclosure, EnergySettings, Error, Layer, LayerFunction, Line2, Loop, OpeningPlacement,
-    PhaseStatus, Point2, ProjectInfo, SlopeArrow, Solid, SolidShape, SurveyPoint, Through,
-    TopConstraint, Transaction, Value as Setting, WallExtent, WallPlacement, WallStructure,
+    Boundary, BuildingModel, BuiltIn, Category, Color, CurtainGrid, DataType, Design, Document,
+    ElementId, Enclosure, EnergySettings, Error, Layer, LayerFunction, Line2, Loop, NewParameter,
+    OpeningPlacement, ParameterScope, PhaseStatus, Point2, ProjectInfo, SlopeArrow, Solid,
+    SolidShape, SurveyPoint, Through, TopConstraint, Transaction, Value as Setting, WallExtent,
+    WallPlacement, WallStructure,
 };
 
-use crate::ifc_write::{STATUSES, UNSPECIFIED};
+use crate::ifc_write::{LOAD_BEARING, STATUSES, UNSPECIFIED};
 use crate::solid::{Frame, Mesh, Part, Shape, Shapes, area, hull, inside, tidy};
 use crate::step::{self, Entities, Entity, Value};
 
@@ -193,6 +194,21 @@ fn status_in(entities: &Entities, set: u64) -> Option<PhaseStatus> {
     known.map(|(status, _)| *status)
 }
 
+/// Whether a set of properties says that something is load-bearing, if it does.
+fn load_bearing_in(entities: &Entities, set: u64) -> Option<bool> {
+    let set = entities.get(&set).filter(|s| s.kind == "IFCPROPERTYSET")?;
+    let mut all = set.value(4).references().filter_map(|id| entities.get(&id));
+    let found = all.find(|p| p.value(0).text() == Some("LoadBearing"))?;
+    match found.value(2) {
+        Value::Typed(_, inner) => match inner.first()? {
+            Value::Word(word) if word == "T" => Some(true),
+            Value::Word(word) if word == "F" => Some(false),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 struct Level {
     storey: u64,
     id: ElementId,
@@ -244,6 +260,9 @@ struct Import<'a> {
     shift: [f64; 2],
     /// How things stand, where the file says.
     statuses: HashMap<u64, PhaseStatus>,
+    load_bearing: HashMap<u64, bool>,
+    /// The parameter that keeps the last on columns, once there is one.
+    bearing_parameter: Option<ElementId>,
     simplified: usize,
     skipped: BTreeMap<String, usize>,
     /// What became a block that is usually more than that, by why and by kind.
@@ -271,6 +290,8 @@ impl<'a> Import<'a> {
             made_materials: HashMap::new(),
             shift: [0.0; 2],
             statuses: HashMap::new(),
+            load_bearing: HashMap::new(),
+            bearing_parameter: None,
             simplified: 0,
             skipped: BTreeMap::new(),
             blocks: BTreeMap::new(),
@@ -296,6 +317,10 @@ impl<'a> Import<'a> {
                 if let Some(status) = status_in(entities, one) {
                     let all = many.references().chain(many.reference());
                     import.statuses.extend(all.map(|id| (id, status)));
+                }
+                if let Some(is) = load_bearing_in(entities, one) {
+                    let all = many.references().chain(many.reference());
+                    import.load_bearing.extend(all.map(|id| (id, is)));
                 }
                 continue;
             }
@@ -1485,6 +1510,9 @@ impl<'a> Import<'a> {
             t.set_rotation(placed, angle)?;
         }
         self.mark(t, id, placed);
+        if category == Category::Columns {
+            self.keep_load_bearing(t, id, placed);
+        }
         self.simplified += usize::from(simplified);
         Ok(())
     }
@@ -1499,6 +1527,20 @@ impl<'a> Import<'a> {
         let name = unique(name, |n| !self.families.contains(&n.to_lowercase()));
         self.families.insert(name.to_lowercase());
         name
+    }
+
+    /// Keeps whether a column is load-bearing, where the file says.
+    fn keep_load_bearing(&mut self, t: &mut Transaction<'_>, from: u64, to: ElementId) {
+        let Some(is) = self.load_bearing.get(&from) else {
+            return;
+        };
+        if self.bearing_parameter.is_none() {
+            let new = NewParameter::new(LOAD_BEARING, DataType::YesNo, ParameterScope::Instance);
+            self.bearing_parameter = t.add_project_parameter(new, &[Category::Columns]).ok();
+        }
+        if let Some(parameter) = self.bearing_parameter {
+            let _ = t.set_parameter(to, parameter, Setting::YesNo(*is));
+        }
     }
 
     /// Keeps the mark that something was given, and how it stands.

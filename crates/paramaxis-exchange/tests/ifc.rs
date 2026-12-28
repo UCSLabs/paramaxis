@@ -1665,6 +1665,32 @@ fn an_office_from_revit_comes_back_the_size_revit_says() {
     }
 }
 
+#[test]
+fn columns_say_whether_they_are_load_bearing() {
+    let said = |text: &str| {
+        ["T", "F"].map(|is| {
+            let value = format!("'LoadBearing',$,IFCBOOLEAN(.{is}.)");
+            text.matches(&value).count()
+        })
+    };
+    // Revit says so of 36, and says nothing of the two that are only for show.
+    for version in ["IFC4", "IFC2x3"] {
+        let mut doc = office(version).doc;
+        for _ in 0..2 {
+            let (text, again) = there_and_back(&doc);
+            assert_eq!(said(&text), [36, 2], "{version}");
+            doc = again.doc;
+        }
+    }
+    let doc = wider();
+    let model = BuildingModel::new(&doc);
+    let ours = model.components().values();
+    let ours = ours.filter(|c| c.category == Category::StructuralColumns);
+    let ours = ours.count();
+    assert!(ours > 0);
+    assert_eq!(said(&there_and_back(&doc).0)[0], ours);
+}
+
 /// Files for `ci/validate_ifc.py`, which CI runs on them after the tests.
 #[test]
 fn samples_are_written_for_the_validator() {

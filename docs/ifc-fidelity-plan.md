@@ -36,6 +36,10 @@ need 4. Steps 6 and 7 also need the matching rule from step 5.
 - The office that this was found with is now one of those tests, checked against Revit's schedule. It
   showed that a roof with a ridge and an opening was written with walls inside it, and was read back as
   a block, with the gables under it too tall. Both are fixed.
+- The second round in Revit confirmed all of these, and that walls cut steel columns because we did not
+  write `LoadBearing`. Columns now keep it and write it. Revit's other sets of properties are step 3.
+- Left for step 5: Revit makes one element of all the diagonals of a truss, as they are written as faces
+  and not as extrusions. It also adds a level called "Default" for the members of trusses.
 
 ## 3. Identity and data (R4 to R9, R13)
 
