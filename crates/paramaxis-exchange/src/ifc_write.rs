@@ -356,7 +356,8 @@ impl Export<'_> {
         below.next().unwrap_or(&self.storeys[0]).0
     }
 
-    /// Adds an element to its storey. `rest` follows its shape.
+    /// Adds an element to its storey, and gives it and its placement. `rest`
+    /// follows its shape.
     fn element(
         &mut self,
         [kind, rest]: [&str; 2],
@@ -365,14 +366,18 @@ impl Export<'_> {
         bodies: &[(Body, Option<Color>)],
         axis: Option<Ref>,
         place: Option<Place>,
-    ) -> Ref {
+    ) -> (Ref, Ref) {
         let (_, elevation, _, storey) = self.storey(level);
         let place = place.unwrap_or(Place {
             at: Point2::new(0.0, 0.0),
             elevation,
             angle: 0.0,
         });
-        let shape = self.shape(bodies, axis, place);
+        // An assembly has only the shapes of its parts.
+        let shape = match bodies.is_empty() {
+            true => "$".into(),
+            false => self.shape(bodies, axis, place).to_string(),
+        };
         let place = self.placement(storey, elevation, place);
         let names = self.doc.type_of(id).and_then(|t| {
             let family = self.doc.family_of(t)?;
@@ -391,7 +396,7 @@ impl Export<'_> {
         ));
         self.properties(id, element);
         self.status(kind, id, element);
-        element
+        (element, place)
     }
 
     fn placement(&mut self, storey: Ref, elevation: f64, place: Place) -> Ref {
@@ -684,7 +689,7 @@ impl Export<'_> {
             let parts = model.components().get(&id).map(bodies);
             let parts = parts.unwrap_or_default();
             if !parts.is_empty() {
-                let element = self.element(
+                let (element, _) = self.element(
                     match wall.curtain.is_some() {
                         true => ["IFCCURTAINWALL", ",.NOTDEFINED."],
                         false => ["IFCWALL", ",.NOTDEFINED."],
@@ -736,7 +741,7 @@ impl Export<'_> {
             });
             pieces.collect()
         };
-        let element = self.element(
+        let (element, _) = self.element(
             ["IFCWALL", ",.STANDARD."],
             id,
             level,
@@ -877,7 +882,7 @@ impl Export<'_> {
             };
             ("IFCWINDOW", format!(",{size},.WINDOW.,{panels},$"))
         };
-        let filling = self.element([kind, &rest], o.id, level, &parts, None, Some(frame));
+        let (filling, _) = self.element([kind, &rest], o.id, level, &parts, None, Some(frame));
         self.contain(level, filling);
         Some(filling)
     }
@@ -944,7 +949,7 @@ impl Export<'_> {
             Category::Soffits => ("IFCCOVERING", ",.USERDEFINED."),
             _ => ("IFCROOF", ",.NOTDEFINED."),
         };
-        let element = self.element([kind, rest], id, level, &parts, None, None);
+        let (element, _) = self.element([kind, rest], id, level, &parts, None, None);
         self.contain(level, element);
     }
 
@@ -1001,18 +1006,60 @@ impl Export<'_> {
                 _ => 0.0,
             },
         };
-        let element = self.element(
-            [kind, rest],
-            id,
-            level,
-            &bodies(component),
-            None,
-            Some(place),
-        );
+        let bodies = bodies(component);
+        let members = self.doc.members_of(id);
+        // Some programs only show the parts of an assembly, and not a shape of its own.
+        let own = if members.is_empty() { &bodies[..] } else { &[] };
+        let (element, at) = self.element([kind, rest], id, level, own, None, Some(place));
+        self.members(id, (element, at), &bodies, &members, place);
         if let Some(system) = self.doc.system_of(id) {
             self.systems.entry(system).or_default().push(element);
         }
         self.contain(level, element);
+    }
+
+    /// Writes what an assembly is made of.
+    fn members(
+        &mut self,
+        id: ElementId,
+        (whole, whole_at): (Ref, Ref),
+        mut bodies: &[(Body, Option<Color>)],
+        members: &[(usize, bool)],
+        place: Place,
+    ) {
+        if members.is_empty() {
+            return;
+        }
+        let start = Place {
+            at: Point2::new(0.0, 0.0),
+            elevation: 0.0,
+            angle: 0.0,
+        };
+        let at = self.placement(whole_at, 0.0, start);
+        let mut parts = vec![];
+        for (i, (count, is_chord)) in members.iter().enumerate() {
+            let (own, rest) = bodies.split_at((*count).min(bodies.len()));
+            bodies = rest;
+            if own.is_empty() {
+                break;
+            }
+            let shape = self.shape(own, None, place);
+            let kind = match (self.doc.category(id), is_chord) {
+                (Ok(Category::BeamSystems), _) => "IFCBEAM",
+                _ => "IFCMEMBER",
+            };
+            let (name, word) = match (kind, is_chord) {
+                ("IFCBEAM", _) => ("Joist", "JOIST"),
+                (_, true) => ("Chord", "CHORD"),
+                _ => ("Web", "MEMBER"),
+            };
+            let root = self.root(&format!("member {i} of"), id.number(), name);
+            let part = format!("{kind}({root},$,{at},{shape},$,.{word}.)");
+            parts.push(self.w.add(part));
+        }
+        if !parts.is_empty() {
+            self.aggregate("assembly", id.number(), whole, &parts);
+        }
     }
 
     fn room(&mut self, id: ElementId) {

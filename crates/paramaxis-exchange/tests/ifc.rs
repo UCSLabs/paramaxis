@@ -1107,6 +1107,249 @@ fn a_wall_does_not_follow_a_roof_that_is_under_one_of_its_windows() {
     }
 }
 
+/// A shape made of faces, each with an outline and then its holes, as the lines
+/// of a file from `n` on, and as the last of them.
+fn faces(n: usize, points: &[[f64; 3]], faces: &[&[&[usize]]]) -> String {
+    let points = points
+        .iter()
+        .map(|[x, y, z]| format!("({x:?},{y:?},{z:?})"));
+    let points = points.collect::<Vec<_>>().join(",");
+    let mut out = format!("#{n}=IFCCARTESIANPOINTLIST3D(({points}));\n");
+    let one = |l: &&[usize]| {
+        let corners = l.iter().map(|i| i.to_string());
+        format!("({})", corners.collect::<Vec<_>>().join(","))
+    };
+    let mut all = vec![];
+    for (i, face) in faces.iter().enumerate() {
+        let at = n + 1 + i;
+        let holes: Vec<_> = face[1..].iter().map(one).collect();
+        out += &match holes.is_empty() {
+            true => format!("#{at}=IFCINDEXEDPOLYGONALFACE({});\n", one(&face[0])),
+            false => format!(
+                "#{at}=IFCINDEXEDPOLYGONALFACEWITHVOIDS({},({}));\n",
+                one(&face[0]),
+                holes.join(",")
+            ),
+        };
+        all.push(format!("#{at}"));
+    }
+    let (at, all) = (n + 50, all.join(","));
+    out += &format!(
+        "#{at}=IFCPOLYGONALFACESET(#{n},.T.,({all}),$);
+#{}=IFCSHAPEREPRESENTATION(#9,'Body','Tessellation',(#{at}));
+#{}=IFCPRODUCTDEFINITIONSHAPE($,$,(#{}));\n",
+        at + 1,
+        at + 2,
+        at + 1
+    );
+    out
+}
+
+/// A box with something cut through it, in the order that `BOX` has them.
+fn box_with(
+    all: [[f64; 3]; 2],
+    hole: [[f64; 3]; 2],
+    at: impl Fn([f64; 3]) -> [f64; 3],
+) -> Vec<[f64; 3]> {
+    let corners = [all, hole]
+        .into_iter()
+        .flat_map(|b| (0..8).map(move |i| [b[i & 1][0], b[i >> 1 & 1][1], b[i >> 2 & 1][2]]));
+    corners.map(at).collect()
+}
+
+/// What Revit writes as IFC4 for a wall on the ground with a window, one over it with a gable, a
+/// pitched roof with a small hole in one side, and the same grid twice.
+fn from_revit() -> String {
+    // Through from front to back.
+    let wall = box_with(
+        [[0.0, -100.0, 0.0], [6000.0, 100.0, 3000.0]],
+        [[2000.0, -100.0, 1000.0], [3000.0, 100.0, 2000.0]],
+        |p| p,
+    );
+    let through: &[&[&[usize]]] = &[
+        &[&[1, 2, 6, 5], &[9, 13, 14, 10]],
+        &[&[4, 3, 7, 8], &[12, 16, 15, 11]],
+        &[&[1, 3, 4, 2]],
+        &[&[5, 6, 8, 7]],
+        &[&[1, 5, 7, 3]],
+        &[&[2, 4, 8, 6]],
+        &[&[9, 10, 12, 11]],
+        &[&[13, 15, 16, 14]],
+        &[&[9, 11, 15, 13]],
+        &[&[10, 14, 16, 12]],
+    ];
+    let gable = [
+        [0.0, 0.0],
+        [6000.0, 0.0],
+        [6000.0, 3000.0],
+        [3000.0, 3600.0],
+        [0.0, 3000.0],
+    ];
+    let gable: Vec<_> = [-100.0, 100.0]
+        .into_iter()
+        .flat_map(|y| gable.map(|[x, z]| [x, y, z + 3000.0]))
+        .collect();
+    let pointed: &[&[&[usize]]] = &[
+        &[&[1, 2, 3, 4, 5]],
+        &[&[10, 9, 8, 7, 6]],
+        &[&[1, 6, 7, 2]],
+        &[&[2, 7, 8, 3]],
+        &[&[3, 8, 9, 4]],
+        &[&[4, 9, 10, 5]],
+        &[&[5, 10, 6, 1]],
+    ];
+    // Its ridge is over the middle of the gable, and the hole is halfway up the east side.
+    let pitch = |x: f64| 6600.0 - (x - 3000.0).abs() * 0.2;
+    let mut roof = vec![];
+    for up in [0.0, 100.0] {
+        for x in [-1000.0, 3000.0, 7000.0] {
+            roof.extend([-3000.0, 3000.0].map(|y| [x, y, pitch(x) + up]));
+        }
+        for x in [4500.0, 5000.0] {
+            roof.extend([1000.0, 1500.0].map(|y| [x, y, pitch(x) + up]));
+        }
+    }
+    // A roof light on the west side is cut square to the slope.
+    for (along, down) in [(100.0 / 5.2, 100.0 / 1.04), (0.0, 0.0)] {
+        for x in [1000.0, 1500.0] {
+            roof.extend([1000.0, 1500.0].map(|y| [x + along, y, pitch(x) + 100.0 - down]));
+        }
+    }
+    let pitched: &[&[&[usize]]] = &[
+        &[&[1, 2, 4, 3], &[21, 23, 24, 22]],
+        &[&[21, 22, 26, 25]],
+        &[&[23, 27, 28, 24]],
+        &[&[21, 25, 27, 23]],
+        &[&[22, 24, 28, 26]],
+        &[&[3, 4, 6, 5], &[7, 9, 10, 8]],
+        &[&[11, 13, 14, 12], &[25, 26, 28, 27]],
+        &[&[13, 15, 16, 14], &[17, 18, 20, 19]],
+        &[&[1, 11, 12, 2]],
+        &[&[5, 6, 16, 15]],
+        &[&[1, 3, 13, 11]],
+        &[&[3, 5, 15, 13]],
+        &[&[2, 12, 14, 4]],
+        &[&[4, 14, 16, 6]],
+        &[&[7, 8, 18, 17]],
+        &[&[9, 19, 20, 10]],
+        &[&[7, 17, 19, 9]],
+        &[&[8, 10, 20, 18]],
+    ];
+    let grid = |n: usize| {
+        format!(
+            "#{n}=IFCGRIDAXIS('A',#82,.T.);
+#{}=IFCGRIDAXIS('1',#83,.T.);
+#{}=IFCGRID('g{n}',$,'Grid',$,$,#6,$,(#{n}),(#{}),$);\n",
+            n + 1,
+            n + 2,
+            n + 1
+        )
+    };
+    format!(
+        "ISO-10303-21;
+HEADER;FILE_SCHEMA(('IFC4'));ENDSEC;
+DATA;
+#1=IFCPROJECT('a',$,'P',$,$,$,$,(#9),#2);
+#2=IFCUNITASSIGNMENT((#3));
+#3=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);
+#4=IFCCARTESIANPOINT((0.,0.,0.));
+#5=IFCAXIS2PLACEMENT3D(#4,$,$);
+#6=IFCLOCALPLACEMENT($,#5);
+#7=IFCBUILDINGSTOREY('b',$,'Ground',$,$,#6,$,$,.ELEMENT.,0.);
+#8=IFCBUILDINGSTOREY('c',$,'First',$,$,#6,$,$,.ELEMENT.,3000.);
+#9=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#5,$);
+#80=IFCCARTESIANPOINT((0.,9000.));
+#81=IFCCARTESIANPOINT((9000.,0.));
+#79=IFCCARTESIANPOINT((0.,0.));
+#82=IFCPOLYLINE((#79,#80));
+#83=IFCPOLYLINE((#79,#81));
+{}{}{}{}{}#401=IFCWALL('d',$,'Wall:Low',$,$,#6,#152,$,$);
+#402=IFCWALL('e',$,'Wall:Gable',$,$,#6,#252,$,$);
+#403=IFCROOF('f',$,'Roof:Pitched',$,$,#6,#352,$,$);
+#404=IFCRELCONTAINEDINSPATIALSTRUCTURE('h',$,$,$,(#401),#7);
+#405=IFCRELCONTAINEDINSPATIALSTRUCTURE('i',$,$,$,(#402,#403),#8);
+ENDSEC;
+END-ISO-10303-21;",
+        grid(84),
+        grid(87),
+        faces(100, &wall, through),
+        faces(200, &gable, pointed),
+        faces(300, &roof, pitched),
+    )
+}
+
+#[test]
+fn what_revit_writes_comes_back_the_same_size() {
+    let first = read_ifc(&from_revit()).unwrap();
+    assert_eq!(first.notes, Vec::<String>::new());
+    let again = there_and_back(&first.doc).1;
+    for doc in [first.doc, again.doc] {
+        let model = BuildingModel::new(&doc);
+        let mut tops = vec![];
+        for (id, wall) in model.walls() {
+            let g = &wall.geometry;
+            let follows = doc.attached_to(*id).unwrap().is_some();
+            tops.push((g.base_elevation.round(), follows, wall.volume() / 1e9));
+        }
+        // The one on the ground is as high as it was, and only the gable goes up to the roof.
+        assert_eq!(tops.len(), 2);
+        let [low, gable] = [tops[0], tops[1]];
+        assert_eq!((low.0, low.1, gable.0, gable.1), (0.0, false, 3000.0, true));
+        assert!((low.2 - 3.6).abs() < 0.01, "{low:?}");
+        assert!((gable.2 - 3.96).abs() < 0.01, "{gable:?}");
+        let roof = model.slabs().values().next().unwrap();
+        // It is there right up to its hole on every side, and not in it.
+        let there = |x: f64, y: f64| roof.underside(at(x, y));
+        assert_eq!(there(4750.0, 1250.0), None);
+        assert_eq!(there(1250.0, 1250.0), None);
+        for (x, y) in [
+            (4400.0, 1250.0),
+            (5100.0, 1250.0),
+            (4750.0, 900.0),
+            (4750.0, 1600.0),
+        ] {
+            let z = there(x, y).expect("roof");
+            assert!(
+                (z - (6600.0 - (x - 3000.0) * 0.2)).abs() < 1.0,
+                "{x} {y}: {z}"
+            );
+        }
+        assert_eq!(doc.grids().len(), 2);
+    }
+}
+
+#[test]
+fn assemblies_go_out_as_their_members() {
+    let doc = wider();
+    let (text, imported) = there_and_back(&doc);
+    let lines: Vec<_> = text.lines().filter_map(entity).collect();
+    let model = BuildingModel::new(&doc);
+    let mut wholes = 0;
+    for (id, kind, values) in &lines {
+        if *kind != "IFCELEMENTASSEMBLY" {
+            continue;
+        }
+        wholes += 1;
+        assert_eq!(values[6], "$");
+        let whole = format!("#{id}");
+        let parts = lines
+            .iter()
+            .find(|l| l.1 == "IFCRELAGGREGATES" && l.2[4] == whole)
+            .expect("parts");
+        assert!(parts.2[5].split(',').count() > 5, "{parts:?}");
+    }
+    assert_eq!(wholes, 3);
+    for (id, shape) in model.components() {
+        if matches!(shape.category, Category::Trusses | Category::BeamSystems) {
+            let members: usize = doc.members_of(*id).iter().map(|m| m.0).sum();
+            assert_eq!(members, shape.real_parts().count());
+        }
+    }
+    // Each is still one thing here.
+    let back = BuildingModel::new(&imported.doc);
+    assert_eq!(back.components().len(), model.components().len());
+}
+
 #[test]
 fn a_door_that_does_not_fit_its_wall_is_a_block() {
     let imported = wall_cut([4.5, 5.5], [0.0, 2.1], true);

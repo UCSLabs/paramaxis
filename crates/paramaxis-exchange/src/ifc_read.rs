@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use paramaxis_core::{
     Boundary, BuildingModel, BuiltIn, Category, Color, CurtainGrid, Design, Document, ElementId,
     Enclosure, EnergySettings, Error, Layer, LayerFunction, Line2, Loop, OpeningPlacement,
-    PhaseStatus, Point2, ProjectInfo, SlopeArrow, Solid, SolidShape, SurveyPoint, TopConstraint,
-    Transaction, Value as Setting, WallExtent, WallPlacement, WallStructure,
+    PhaseStatus, Point2, ProjectInfo, SlopeArrow, Solid, SolidShape, SurveyPoint, Through,
+    TopConstraint, Transaction, Value as Setting, WallExtent, WallPlacement, WallStructure,
 };
 
 use crate::ifc_write::{STATUSES, UNSPECIFIED};
@@ -214,6 +214,7 @@ struct UnderRoof {
     wall: ElementId,
     /// Its middle is where to look for a roof.
     line: Line2,
+    width: f64,
     /// Elevations of its lowest and highest points.
     low: f64,
     high: f64,
@@ -576,6 +577,7 @@ impl<'a> Import<'a> {
 
     fn grids(&mut self, t: &mut Transaction<'_>) {
         let mut names = BTreeSet::new();
+        let mut drawn: Vec<(String, Vec<Line2>)> = vec![];
         for grid in self.all(|k| k == "IFCGRID") {
             let frame = self.frame(grid);
             let e = self.entity(grid);
@@ -589,6 +591,22 @@ impl<'a> Import<'a> {
                 let parts = parts.unwrap_or_default();
                 let name = axis.value(0).text().unwrap_or("").trim();
                 let name = if name.is_empty() { "Grid" } else { name };
+                // Some programs write a whole grid more than once.
+                let same = |a: &Line2, b: &Line2| {
+                    let near = |d: f64| {
+                        let (a, b) = (a.at(a.length() * d), b.at(b.length() * d));
+                        (a.x - b.x).hypot(a.y - b.y) < 1.0
+                    };
+                    [0.0, 0.5, 1.0].into_iter().all(near)
+                };
+                let again = drawn.iter().any(|(n, lines)| {
+                    let mut pairs = lines.iter().zip(&parts);
+                    n == name && lines.len() == parts.len() && pairs.all(|(a, b)| same(a, b))
+                });
+                if again {
+                    continue;
+                }
+                drawn.push((name.into(), parts.clone()));
                 let name = unique(name, |n| names.insert(n.to_string()));
                 let _ = t.create_jointed_grid(Some(&name), &parts);
             }
@@ -652,8 +670,24 @@ impl<'a> Import<'a> {
         let is_curtain = self.entity(id).kind == "IFCCURTAINWALL";
         let wall_type = self.wall_type(t, id, width, is_curtain)?;
         let (level, elevation) = self.level(id, low);
-        let sloping = |p: &Part| p.clipped || matches!(p.shape, Shape::Mesh(_));
-        let sloping = !is_curtain && parts.iter().any(sloping);
+        let (mut on_top, mut sloping) = (0.0, false);
+        for part in &parts {
+            let (level, slopes) = match &part.shape {
+                Shape::Mesh(mesh) => mesh.top(high),
+                Shape::Upright {
+                    outline, high: top, ..
+                } if high - top < 1.0 => (area(outline).abs(), false),
+                Shape::Upright { .. } => (0.0, false),
+            };
+            on_top += level;
+            sloping |= slopes || part.clipped;
+        }
+        let sloping = sloping && !is_curtain;
+        // Steps in its top, or a lean, are lost.
+        let meshed = parts.iter().any(|p| matches!(p.shape, Shape::Mesh(_)));
+        if meshed && !sloping && !is_curtain && on_top < line.length() * width * 0.95 {
+            self.simplified += 1;
+        }
         let top = self
             .levels
             .iter()
@@ -682,6 +716,7 @@ impl<'a> Import<'a> {
             self.under_roofs.push(UnderRoof {
                 wall,
                 line,
+                width,
                 low,
                 high,
                 sloping,
@@ -826,7 +861,11 @@ impl<'a> Import<'a> {
             let middle = wall.line.at(wall.line.length() / 2.0);
             let over = model.slabs().iter().find(|(_, s)| {
                 let is_roof = s.category == Category::Roofs && !s.faces.is_empty();
-                let meets = |z: f64| wall.sloping || (z - wall.high).abs() < 5.0;
+                // One that slopes across it is higher at its middle than at its sides.
+                let meets = |z: f64| match wall.sloping {
+                    true => z < wall.high + wall.width,
+                    false => (z - wall.high).abs() < 5.0,
+                };
                 is_roof && s.underside(middle).is_some_and(meets)
             });
             // One that started above the roof would have no wall around it.
@@ -1235,7 +1274,16 @@ impl<'a> Import<'a> {
         let odd = || Error::InvalidValue("its faces do not meet".into());
         let rim = mesh.top_rim().ok_or_else(odd)?;
         let mut boundary = Boundary::default();
+        // Nothing slopes up from these, so they are cut in the roof once it is there.
+        let mut holes: Vec<Loop> = vec![];
         let mut eaves = f64::MAX;
+        // The corners of whatever gives it its shape.
+        let mut shaping = vec![];
+        let lowest = rim
+            .iter()
+            .flatten()
+            .map(|(p, _)| p[2])
+            .fold(f64::MAX, f64::min);
         for l in &rim {
             let (mut outline, mut slopes): (Loop, Vec<Option<f64>>) = (vec![], vec![]);
             for (i, (a, normal)) in l.iter().enumerate() {
@@ -1249,7 +1297,9 @@ impl<'a> Import<'a> {
                 // How fast it rises along the edge, and in from it.
                 let (gx, gy) = (-normal[0] / normal[2], -normal[1] / normal[2]);
                 let (along, inward) = (gx * dx + gy * dy, gy * dx - gx * dy);
-                let slope = (along.abs() < 0.01 && inward > 0.02).then(|| inward.atan());
+                // Only eaves have a slope going up from them, and not holes further up.
+                let is_eaves = along.abs() < 0.01 && inward > 0.02 && a[2] - lowest < 50.0;
+                let slope = is_eaves.then(|| inward.atan());
                 if slope.is_some() {
                     eaves = eaves.min(a[2]);
                 }
@@ -1279,8 +1329,14 @@ impl<'a> Import<'a> {
                 outline.remove(0);
                 slopes.remove(0);
             }
-            boundary.loops.push(outline);
-            boundary.slopes.push(slopes);
+            match slopes.iter().all(Option::is_none) {
+                true => holes.push(outline),
+                false => {
+                    shaping.extend(l.iter().map(|(p, _)| *p));
+                    boundary.loops.push(outline);
+                    boundary.slopes.push(slopes);
+                }
+            }
         }
         let steepest = boundary.slopes.iter().flatten().flatten();
         let steepest = steepest.copied().fold(0.0, f64::max);
@@ -1291,8 +1347,30 @@ impl<'a> Import<'a> {
         }
         let kind = self.slab_type(t, id, Category::Roofs, thickness * steepest.cos())?;
         let roof = t.create_slab(kind, level, low - elevation, boundary)?;
+        for hole in holes {
+            let through = Through {
+                host: roof,
+                is_square: false,
+            };
+            if let Err(why) = t.create_opening_through(through, vec![hole]) {
+                t.delete(roof)?;
+                return Err(why);
+            }
+        }
         // If that came to something else, it was not that kind of roof.
-        if (t.slab_shape(roof)?.top - high).abs() > 50.0 {
+        let shape = t.slab_shape(roof)?;
+        let made: Vec<_> = shape
+            .faces
+            .iter()
+            .flat_map(|f| f.corners_up(shape.thickness))
+            .collect();
+        let up = shape.bottom + shape.thickness;
+        let astray = shaping.into_iter().any(|[x, y, z]| {
+            let here = |p: &Point2| (p.x - x).hypot(p.y - y) < 1.0;
+            made.iter()
+                .any(|(p, h)| here(p) && (up + h - z).abs() > 50.0)
+        });
+        if astray || (shape.top - high).abs() > 50.0 {
             t.delete(roof)?;
             return Err(odd());
         }

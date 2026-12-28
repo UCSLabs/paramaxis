@@ -1081,6 +1081,41 @@ impl Document {
         self.type_record(type_id).ok()?.structural
     }
 
+    /// How many of the solids of a truss or beam system make up each of its
+    /// members, in order, and whether it is a chord. Empty for anything else.
+    pub fn members_of(&self, id: ElementId) -> Vec<(usize, bool)> {
+        let kind = self.type_of(id).ok().and_then(|t| self.structural_type(t));
+        match (self.structural(id), kind) {
+            (Ok(Structural::System(system)), Some(StructuralType::Member { profile, stuff })) => {
+                let members = self.system_members(id, system, &profile, stuff);
+                let count = members.map_or(0, |(lines, _)| lines.len());
+                vec![(profile.strips().len(), false); count]
+            }
+            (
+                Ok(Structural::Truss(_)),
+                Some(StructuralType::Truss {
+                    panels,
+                    verticals,
+                    chord,
+                    web,
+                    ..
+                }),
+            ) => {
+                let mut members = vec![(chord.strips().len(), true); 2];
+                members.extend((0..panels).map(|_| (web.strips().len(), false)));
+                if verticals {
+                    let count = match web {
+                        Profile::Round { .. } => 1,
+                        _ => web.strips().len(),
+                    };
+                    members.extend((0..=panels).map(|_| (count, false)));
+                }
+                members
+            }
+            _ => vec![],
+        }
+    }
+
     /// What something depends on for its place: a wall for a door or a strip
     /// footing, or whatever bars and plates belong to.
     pub fn support_of(&self, id: ElementId) -> Option<ElementId> {

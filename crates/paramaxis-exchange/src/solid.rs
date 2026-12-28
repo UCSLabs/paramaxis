@@ -183,6 +183,30 @@ impl Mesh {
         [z().fold(f64::MAX, f64::min), z().fold(f64::MIN, f64::max)]
     }
 
+    /// The area of its level faces at a height, and whether a slope goes up to there.
+    pub fn top(&self, high: f64) -> (f64, bool) {
+        let (mut level, mut sloping) = (0.0, false);
+        for face in &self.faces {
+            let up = self.normal(face).map_or(0.0, |n| n[2]);
+            let corners = || face.iter().flatten().map(|i| self.points[*i]);
+            // Any steeper is the side of a wall that leans.
+            if up < 0.3 || !corners().any(|p| high - p[2] < 1.0) {
+                continue;
+            }
+            if up < 0.99999 {
+                sloping = true;
+                continue;
+            }
+            let flat = |l: &Vec<usize>| -> Loop {
+                let points = l.iter().map(|i| self.points[*i]);
+                points.map(|p| Point2::new(p[0], p[1])).collect()
+            };
+            // Holes run the other way round.
+            level += face.iter().map(|l| area(&flat(l))).sum::<f64>();
+        }
+        (level, sloping)
+    }
+
     /// Which way a face faces, with a length of one.
     fn normal(&self, face: &[Vec<usize>]) -> Option<Vec3> {
         let outer = face.first()?;
