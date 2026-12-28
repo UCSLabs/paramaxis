@@ -38,10 +38,27 @@ need 4. Steps 6 and 7 also need the matching rule from step 5.
   a block, with the gables under it too tall. Both are fixed.
 - The second round in Revit confirmed all of these, and that walls cut steel columns because we did not
   write `LoadBearing`. Columns now keep it and write it. Revit's other sets of properties are step 3.
-- The third round found that this puts architectural columns with the structural ones too, whatever is
-  written for them. The likely cause is that we write no column types (R6, step 3).
+- The third round found that this puts architectural columns with the structural ones too. The fourth
+  found why: Revit makes one family of all columns with the same outline, and a family has one
+  category. Column types make no difference. Columns not known to be load-bearing are now written
+  with an extra point half way along a side. Revit kept such pairs apart in a small file, but the
+  office has not been tried again.
 - Left for step 5: Revit makes one element of all the diagonals of a truss, as they are written as faces
   and not as extrusions. It also adds a level called "Default" for the members of trusses.
+
+### Found by the first part of the fourth round (28 December 2026)
+
+The second part, a new model from Revit, is still being made. Bring steps 4 to 7 up to date when it is in.
+
+- Revit goes by the GlobalId and not the position when a link is reloaded. A wall with a new one
+  lost its tag and dimension (R4, step 3).
+- Revit itself keeps the GlobalId, class and name of what it opens and sends back, but loses
+  systems, ports, assemblies and classifications. We cannot prevent that.
+- Our map reference is right when a file is linked. When it is opened instead, Revit reads its metres
+  as millimetres. Models written far from the origin are 560 km out when opened, but right when
+  linked. This matters for R9, so decide it in step 3.
+- Walls without a layer set usage came in half their thickness out of place. We write one for walls
+  with layers. Keep it when received materials are written back (R18, step 4).
 
 ## 3. Identity and data (R4 to R9, R13)
 
