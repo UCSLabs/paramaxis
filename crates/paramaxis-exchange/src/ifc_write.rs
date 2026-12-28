@@ -1050,8 +1050,15 @@ impl Export<'_> {
             // side keeps these apart, and leaves the shape as it is.
             for (body, _) in &mut bodies {
                 if let Body::Extrusion { outline, .. } = body {
-                    let side = Line2::new(outline[0], outline[1]);
-                    outline.insert(1, side.at(side.length() / 2.0));
+                    // Not the first, as families can have corners on top of each other.
+                    let next = outline.iter().cycle().skip(1);
+                    let sides = outline.iter().zip(next).map(|(a, b)| Line2::new(*a, *b));
+                    let longest = sides
+                        .enumerate()
+                        .max_by(|(_, a), (_, b)| a.length().total_cmp(&b.length()));
+                    if let Some((i, side)) = longest {
+                        outline.insert(i + 1, side.at(side.length() / 2.0));
+                    }
                 }
             }
         }

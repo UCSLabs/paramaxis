@@ -1723,6 +1723,25 @@ fn columns_for_show_have_an_outline_of_their_own() {
 }
 
 #[test]
+fn a_column_may_have_corners_on_top_of_each_other() {
+    let mut doc = office("IFC4").doc;
+    let ids = doc.families().into_iter();
+    let ids = ids.filter(|f| doc.category(*f) == Ok(Category::Columns));
+    let family = ids
+        .into_iter()
+        .find(|f| !doc.solids(*f).unwrap().is_empty());
+    let family = family.unwrap();
+    let mut solids = doc.solids(family).unwrap().to_vec();
+    if let SolidShape::Extrusion { corners, .. } = &mut solids[0].shape {
+        corners.insert(0, corners[0].clone());
+    }
+    doc.transact("Twice", |t| t.set_solids(family, solids))
+        .unwrap();
+    let text = write_ifc(&doc, &BuildingModel::new(&doc), "Column", WHEN);
+    assert!(!text.contains("NaN"));
+}
+
+#[test]
 fn load_bearing_is_found_wherever_a_file_says_it() {
     let mut doc = Document::new();
     doc.transact("Column", |t| {
