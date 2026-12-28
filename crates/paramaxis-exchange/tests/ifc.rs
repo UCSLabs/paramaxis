@@ -1686,6 +1686,42 @@ fn columns_say_whether_they_are_load_bearing() {
     }
 }
 
+/// How many corners the outline of each column of a file has.
+fn column_corners(text: &str) -> Vec<usize> {
+    let all: Vec<_> = text.lines().filter_map(entity).collect();
+    let find = |id: &str| {
+        let id = id.trim_matches(['(', ')', '#']).parse::<u64>().unwrap();
+        &all.iter().find(|e| e.0 == id).unwrap().2
+    };
+    let columns = all.iter().filter(|e| e.1 == "IFCCOLUMN");
+    columns
+        .map(|(_, _, column)| {
+            let body = find(&find(&column[6])[2]);
+            let solid = find(&body[3]);
+            let line = find(&find(&solid[0])[2]);
+            // It ends where it starts.
+            line[0].split(',').count() - 1
+        })
+        .collect()
+}
+
+#[test]
+fn columns_for_show_have_an_outline_of_their_own() {
+    // Revit makes one family of columns with the same outline, in one category. Two in
+    // the office are for show, and as large as two that hold up its canopy.
+    for version in ["IFC4", "IFC2x3"] {
+        let mut doc = office(version).doc;
+        // Reading takes the extra corner away, so they do not add up.
+        for _ in 0..2 {
+            let (text, again) = there_and_back(&doc);
+            let corners = column_corners(&text);
+            let count = |n| corners.iter().filter(|c| **c == n).count();
+            assert_eq!((corners.len(), count(5)), (38, 2), "{version} {corners:?}");
+            doc = again.doc;
+        }
+    }
+}
+
 #[test]
 fn load_bearing_is_found_wherever_a_file_says_it() {
     let mut doc = Document::new();

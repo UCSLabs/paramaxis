@@ -1043,7 +1043,18 @@ impl Export<'_> {
                 _ => 0.0,
             },
         };
-        let bodies = bodies(component);
+        let mut bodies = bodies(component);
+        if kind == "IFCCOLUMN" && self.is_load_bearing(id) != Some(true) {
+            // Revit makes one family of all columns with the same outline, and puts
+            // them all with the structural ones if any is. A point half way along a
+            // side keeps these apart, and leaves the shape as it is.
+            for (body, _) in &mut bodies {
+                if let Body::Extrusion { outline, .. } = body {
+                    let side = Line2::new(outline[0], outline[1]);
+                    outline.insert(1, side.at(side.length() / 2.0));
+                }
+            }
+        }
         let members = self.doc.members_of(id);
         // Some programs only show the parts of an assembly, and not a shape of its own.
         let own = if members.is_empty() { &bodies[..] } else { &[] };
