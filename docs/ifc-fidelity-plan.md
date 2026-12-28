@@ -27,6 +27,13 @@ need 4. Steps 6 and 7 also need the matching rule from step 5.
 - **Check:** it passes, and fails when an entity is broken on purpose. The Linux build is already
   required for `main`, so a failure blocks merging.
 
+### Found by opening our exports in Revit 2027 (28 December 2026)
+
+- Fixed: walls with openings going up to the roof, roof openings stretched to the eaves, grids that
+  the file has twice, and trusses and beam systems that Revit leaves out.
+- The validator cannot find these, as it checks one file by itself. Tests of what Revit writes compare
+  sizes before and after instead.
+
 ## 3. Identity and data (R4 to R9, R13)
 
 - `paramaxis-core`: keep, for each element and type, its GlobalId, received property sets,
