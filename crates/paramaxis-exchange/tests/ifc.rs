@@ -2806,6 +2806,39 @@ ENDSEC;\nEND-ISO";
 }
 
 #[test]
+fn a_block_that_differs_from_its_type_is_edited() {
+    let mut doc = read_ifc(ODD).unwrap().doc;
+    let bar = made_of(&doc, "IFCREINFORCINGBAR");
+    let family = doc.family_of(doc.type_of(bar).unwrap()).unwrap();
+    let mut solids = doc.solids(family).unwrap().to_vec();
+    solids[0].visible = "Shown".into();
+    let shown = doc.transact("Shown", |t| {
+        let shown = NewParameter::new("Shown", DataType::YesNo, ParameterScope::Instance);
+        let shown = t.add_family_parameter(family, shown, Value::YesNo(true))?;
+        t.set_solids(family, solids)?;
+        Ok(shown)
+    });
+    assert!(there_and_back(&doc).0.contains("=IFCSWEPTDISKSOLID("));
+    doc.transact("Hide", |t| {
+        t.set_parameter(bar, shown.unwrap(), Value::YesNo(false))
+    })
+    .unwrap();
+    assert!(
+        !write_ifc(&doc, &BuildingModel::new(&doc), "Odd", WHEN).contains("=IFCSWEPTDISKSOLID(")
+    );
+}
+
+#[test]
+fn a_curve_of_no_real_degree_is_left_out() {
+    let text = ODD.replace("(#21,10.,", "(#200,10.,").replace(
+        "ENDSEC;\nEND-ISO",
+        "#200=IFCBSPLINECURVEWITHKNOTS(1.E100,(#4,#4),.UNSPECIFIED.,.F.,.F.,(2,2),(0.,1.),.UNSPECIFIED.);
+ENDSEC;\nEND-ISO",
+    );
+    assert!(read_ifc(&text).is_ok());
+}
+
+#[test]
 fn a_place_that_cannot_be_is_said_to_be_lost() {
     let text = ODD.replace(
         "ENDSEC;\nEND-ISO",

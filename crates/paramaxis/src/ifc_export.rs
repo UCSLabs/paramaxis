@@ -1,5 +1,6 @@
 //! The dialog for what goes in an IFC file.
 
+use std::borrow::Cow;
 use std::time::SystemTime;
 
 use iced::widget::{checkbox, column, container, pick_list, row, scrollable, space, text};
@@ -19,6 +20,8 @@ pub struct Draft {
     /// The last, if none.
     phase: Option<ElementId>,
     demolition: bool,
+    /// What came with a shape and does not go out, as things are then.
+    pub left_out: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -35,8 +38,14 @@ impl App {
         let draft = &mut self.review.ifc;
         match message {
             Message::Help => {}
-            Message::Phase(phase) => draft.phase = Some(phase),
-            Message::Demolition(on) => draft.demolition = on,
+            Message::Phase(phase) => {
+                draft.phase = Some(phase);
+                self.find_left_out();
+            }
+            Message::Demolition(on) => {
+                draft.demolition = on;
+                self.find_left_out();
+            }
             Message::Cancel => self.review.page = None,
             Message::Export => {
                 self.review.page = None;
@@ -51,8 +60,19 @@ impl App {
 
     /// The model as a file, as the dialog says.
     pub fn ifc_text(&self, name: &str) -> String {
-        let Draft { phase, demolition } = self.review.ifc;
         let when = timestamp(SystemTime::now());
+        write_ifc(&self.doc, &self.ifc_model(), name, &when)
+    }
+
+    pub fn find_left_out(&mut self) {
+        self.review.ifc.left_out = left_out(&self.doc, &self.ifc_model());
+    }
+
+    /// What stands in the phase that was chosen.
+    fn ifc_model(&self) -> Cow<'_, BuildingModel> {
+        let Draft {
+            phase, demolition, ..
+        } = self.review.ifc;
         let phase = phase.filter(|p| self.doc.phase(*p).is_ok());
         let last = self.doc.phases().last().copied();
         match phase.or(last).filter(|p| demolition || Some(*p) != last) {
@@ -62,19 +82,17 @@ impl App {
                     demolition,
                     options: Default::default(),
                 };
-                let model = BuildingModel::at(&self.doc, Some(moment));
-                write_ifc(&self.doc, &model, name, &when)
+                Cow::Owned(BuildingModel::at(&self.doc, Some(moment)))
             }
-            None => write_ifc(&self.doc, &self.model, name, &when),
+            None => Cow::Borrowed(&self.model),
         }
     }
 }
 
-pub fn view<'a>(doc: &Document, model: &BuildingModel, draft: &Draft) -> Element<'a, Message> {
+pub fn view<'a>(doc: &Document, draft: &Draft) -> Element<'a, Message> {
     let note = |words: &'static str| text(words).size(TEXT_SIZE).style(text::secondary);
     let mut lost = doc.project().received.map_or(vec![], |r| r.lost);
-    // lean: goes by what stands now, whichever phase is chosen.
-    lost.extend(left_out(doc, model));
+    lost.extend(draft.left_out.clone());
     let phases = named_phases(doc);
     let phase = draft.phase.or_else(|| doc.phases().last().copied());
     let phase = phases.iter().find(|p| Some(p.0) == phase).cloned();

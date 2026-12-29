@@ -919,9 +919,14 @@ impl Export<'_> {
         let is_column = doc.category(id) == Ok(Category::Columns);
         let for_show = is_column && self.is_load_bearing(id) != Some(true);
         let mut items = vec![];
+        // Each can be another size.
+        let mut own = doc.family_parameters(doc.family_of(kind).ok()?).into_iter();
+        let varies = own.any(|p| doc.parameter_scope(p) == Ok(ParameterScope::Instance));
         let described = received.shape.as_ref().filter(|shape| {
-            let (measured, colors) = self.built.entry(kind).or_insert_with(|| {
-                let parts = doc.prisms(kind, None, 0.0).unwrap_or_default();
+            let of = if varies { id } else { kind };
+            let (measured, colors) = self.built.entry(of).or_insert_with(|| {
+                let parts = doc.prisms(kind, varies.then_some(id), 0.0);
+                let parts = parts.unwrap_or_default();
                 (measure_parts(&parts), colors(&parts))
             });
             // Columns for show that are plain are written with an outline of their
@@ -947,10 +952,7 @@ impl Export<'_> {
                 let map = match self.maps.get(&(kind, None)) {
                     Some(maps) => maps[0],
                     None => {
-                        // Each can be another size.
-                        let family = doc.family_of(kind).ok()?;
-                        let mut own = doc.family_parameters(family).into_iter();
-                        if own.any(|p| doc.parameter_scope(p) == Ok(ParameterScope::Instance)) {
+                        if varies {
                             return None;
                         }
                         let mut parts = doc.prisms(kind, None, 0.0).ok()?;
@@ -1779,9 +1781,8 @@ impl Export<'_> {
         let shape = self.doc.received(room.id)?.shape.as_ref()?;
         let is_same = match room.enclosure() {
             Some(_) => {
-                let [x, y, ..] = shape.measured;
-                let moved = (room.position.x - x).hypot(room.position.y - y) > 0.1;
-                !moved && shape.kind == room.level && self.is_as_it_was(room.id)
+                let lies = is_same(&measure_room(room, 0.0), &shape.measured);
+                lies && shape.kind == room.level && self.is_as_it_was(room.id)
             }
             None => open_as_received(self.doc, room),
         };

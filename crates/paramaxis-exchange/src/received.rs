@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use paramaxis_core::{BuildingModel, Color, ElementId, Item, Point2, Prism, RoomShape};
+use paramaxis_core::{BuildingModel, Color, ElementId, Enclosure, Item, Point2, Prism, RoomShape};
 
 use crate::step::{Entities, Entity, Ref, Value, Writer, list, text};
 
@@ -448,10 +448,40 @@ pub fn measure_parts(parts: &[Prism]) -> [f64; 7] {
     [a, b, c, d, e, f, parts.iter().map(Prism::volume).sum()]
 }
 
-/// Where a room was placed, and its bottom and top from its level.
+/// Where a room was placed, and how what is round it lies about that. If there
+/// is nothing all round, then its bottom and top from its level.
 pub fn measure_room(room: &RoomShape, elevation: f64) -> [f64; 7] {
-    let [low, high] = [room.bottom, room.top].map(|z| z - elevation);
-    [room.position.x, room.position.y, low, high, 0.0, 0.0, 0.0]
+    let Point2 { x, y } = room.position;
+    match room.enclosure() {
+        Some(space) => {
+            let [across, up, spread] = lie(space, room.position);
+            [x, y, 0.0, 0.0, across, up, spread]
+        }
+        None => {
+            let [low, high] = [room.bottom, room.top].map(|z| z - elevation);
+            [x, y, low, high, 0.0, 0.0, 0.0]
+        }
+    }
+}
+
+/// Where the middle of a space is from a point, and how far it spreads about
+/// that point. Two as large as each other seldom have both alike, and it does
+/// not matter which corner is first.
+fn lie(space: &Enclosure, from: Point2) -> [f64; 3] {
+    let mut sums = [0.0; 3];
+    // Islands run the other way, so they are taken off.
+    for l in std::iter::once(&space.outline).chain(&space.islands) {
+        for (a, b) in l.iter().zip(l.iter().cycle().skip(1)) {
+            let (ax, ay, bx, by) = (a.x - from.x, a.y - from.y, b.x - from.x, b.y - from.y);
+            let twice = ax * by - bx * ay;
+            sums[0] += (ax + bx) * twice / 6.0;
+            sums[1] += (ay + by) * twice / 6.0;
+            let square = ax * (ax + bx) + bx * bx + ay * (ay + by) + by * by;
+            sums[2] += square * twice / 12.0;
+        }
+    }
+    let area = space.area().max(1.0);
+    [sums[0] / area, sums[1] / area, sums[2]]
 }
 
 /// The colour of each part of a family.
@@ -485,4 +515,36 @@ pub fn type_kind(kind: &str) -> (String, &'static str) {
 /// Text, if there is any.
 pub fn or_none(value: Option<&str>) -> String {
     value.map_or("$".into(), text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spaces_of_one_size_lie_in_their_own_ways() {
+        let space = |corners: &[(f64, f64)]| Enclosure {
+            outline: corners.iter().map(|(x, y)| Point2::new(*x, *y)).collect(),
+            islands: vec![],
+        };
+        let left = [(0., 0.), (4., 0.), (4., 1.), (1., 1.), (1., 4.), (0., 4.)];
+        let right = [(0., 0.), (4., 0.), (4., 4.), (3., 4.), (3., 1.), (0., 1.)];
+        let large = |c: [(f64, f64); 6]| c.map(|(x, y)| (x * 1000.0, y * 1000.0));
+        let from = Point2::new(2000.0, 500.0);
+        let [a, b] = [large(left), large(right)].map(|c| lie(&space(&c), from));
+        assert!((a[0] + b[0]).abs() < 1e-6 && a[0] < -500.0, "{a:?} {b:?}");
+        // Another corner first is still the same.
+        let mut turned = large(left);
+        turned.rotate_left(2);
+        let same = lie(&space(&turned), from);
+        assert!(
+            a.iter()
+                .zip(same)
+                .all(|(a, b)| (a - b).abs() <= 1e-9 * a.abs())
+        );
+        // A square about its own middle.
+        let square = [(0., 0.), (6., 0.), (6., 6.), (0., 6.)];
+        let [x, y, spread] = lie(&space(&square), Point2::new(3.0, 3.0));
+        assert!(x.abs() + y.abs() < 1e-9 && (spread - 216.0).abs() < 1e-9);
+    }
 }

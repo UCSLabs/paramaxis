@@ -215,7 +215,7 @@ pub struct ReceivedShape {
     pub kind: ElementId,
     /// What the corners of that add up to, and the colour of each part, to tell
     /// whether it has been edited. For a room, the point that it was placed by,
-    /// and its bottom and top from its level.
+    /// with how what is round it lies, or else its bottom and top.
     pub measured: [f64; 7],
     pub colors: Vec<Color>,
 }

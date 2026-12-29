@@ -7,9 +7,9 @@ use iced::widget::{
 };
 use iced::{Center, Element, Fill, FillPortion};
 use paramaxis_core::{
-    Analysis, Branches, BuildingModel, Category, Clash, Climate, ConcreteGrade, Document,
-    ElementId, EnergyModel, EnergySettings, EnergyYear, Fault, Grade, Joints, LoadDirection,
-    LoadKind, MemberCheck, MemberRules, RoomLoad, Setting, Side, TimberGrade, Unsound,
+    Analysis, Branches, Category, Clash, Climate, ConcreteGrade, Document, ElementId, EnergyModel,
+    EnergySettings, EnergyYear, Fault, Grade, Joints, LoadDirection, LoadKind, MemberCheck,
+    MemberRules, RoomLoad, Setting, Side, TimberGrade, Unsound,
 };
 
 use crate::dialog::{self, action};
@@ -1221,12 +1221,7 @@ impl Review {
         }
     }
 
-    pub fn view<'a>(
-        &'a self,
-        doc: &'a Document,
-        model: &BuildingModel,
-        selected: usize,
-    ) -> Option<Element<'a, Message>> {
+    pub fn view<'a>(&'a self, doc: &'a Document, selected: usize) -> Option<Element<'a, Message>> {
         let contents = match self.page? {
             Page::Clashes => self.clashes(doc),
             Page::Faults => self.faults(doc),
@@ -1260,7 +1255,7 @@ impl Review {
             Page::CadSetups => crate::cad_setups::view(doc, &self.cad).map(Message::Cad),
             Page::Tags => crate::tag_all::view(doc, &self.tags).map(Message::Tags),
             Page::Underlay => crate::underlay::view(doc, &self.underlay).map(Message::Underlay),
-            Page::Ifc => crate::ifc_export::view(doc, model, &self.ifc).map(Message::Ifc),
+            Page::Ifc => crate::ifc_export::view(doc, &self.ifc).map(Message::Ifc),
             Page::Styles => crate::object_styles::view(doc, &self.styles).map(Message::Styles),
             Page::LinePatterns => {
                 crate::line_patterns::view(doc, &self.line_patterns).map(Message::LinePatterns)

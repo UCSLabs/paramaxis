@@ -1366,7 +1366,7 @@ impl<'a> Shapes<'a> {
 
     /// By de Boor's method.
     fn spline(&self, id: u64) -> Option<Vec<Vec3>> {
-        let degree = self.value(id, 0).number()? as usize;
+        let degree = self.value(id, 0).number().filter(|d| *d <= 32.0)? as usize;
         let corners: Vec<Vec3> = (self.value(id, 1).list().iter())
             .map(|p| self.point(p))
             .collect();
@@ -1379,7 +1379,7 @@ impl<'a> Shapes<'a> {
         let wanted = corners.len() + degree + 1;
         let is_whole =
             times.iter().all(|n| *n >= 1.0) && times.iter().sum::<f64>() == wanted as f64;
-        if degree > 32 || !is_whole {
+        if !is_whole {
             return None;
         }
         let knots: Vec<f64> = (times.iter().zip(numbers(6)))
