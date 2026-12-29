@@ -131,7 +131,8 @@ A new model from Revit with one of nearly everything, and a copy with six edits.
 - The validator finds nothing in what goes back from the public samples but what Revit wrote itself.
 - Pipes are round now and not boxes, so in elevations with hidden lines only their ends show. Lines
   down their sides depend on where they are seen from, which nothing here does yet. Do that before step 6.
-- R17 is met: 3.4 s with 0.37 GB, in a release build. It took 9.5 s until each family stopped
+- R17 is met: 3.4 s with 0.37 GB, in a release build with as much else running as the computer
+  has cores, and 5.3 to 9.0 s with over twice that. It took 9.5 s until each family stopped
   looking through the whole project for its types and parameters.
 - Left: the parts of assemblies, stairs and curtain walls have no identity or material of their own.
 
