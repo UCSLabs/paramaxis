@@ -239,10 +239,11 @@ impl Prism {
         let Some(mesh) = &self.mesh else {
             return vec![self.outline.clone()];
         };
-        let loops = mesh.level_with(cut);
-        match loops.is_empty() {
-            true => mesh.from_above(),
-            false => loops,
+        let (low, high) = self.extent();
+        match low < cut && cut < high {
+            // What is lower can be wider, as a desk with a screen on it.
+            true => mesh.between(low, cut),
+            false => mesh.from_above(),
         }
     }
 
@@ -1118,7 +1119,7 @@ impl Document {
             let built = match &mesh {
                 Some(m) => {
                     let [low, high] = m.mesh.heights();
-                    vec![(m.shadow[0].clone(), None, low, high)]
+                    vec![(m.outline(), None, low, high)]
                 }
                 None => solid.shape.build(&values),
             };

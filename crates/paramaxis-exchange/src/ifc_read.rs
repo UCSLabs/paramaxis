@@ -353,7 +353,7 @@ struct Import<'a> {
     bearing_parameter: Option<ElementId>,
     simplified: usize,
     /// Shapes that are described in ways that cannot be kept, by the first.
-    kept_shapes: HashMap<u64, Option<ElementId>>,
+    kept_shapes: HashMap<Vec<u64>, Option<ElementId>>,
     skipped: BTreeMap<String, usize>,
     /// What became a block that is usually more than that, by why and by kind.
     blocks: BTreeMap<String, BTreeMap<String, usize>>,
@@ -948,8 +948,7 @@ impl<'a> Import<'a> {
             if (x - y).abs() > 1e-6 * x || (x - z).abs() > 1e-6 * x {
                 return None;
             }
-            let first = *items.first()?;
-            let kept = match self.kept_shapes.get(&first) {
+            let kept = match self.kept_shapes.get(&items) {
                 Some(kept) => *kept,
                 None => {
                     let read = self.descriptions();
@@ -959,7 +958,7 @@ impl<'a> Import<'a> {
                     });
                     let all = all.collect::<Option<Vec<_>>>();
                     let kept = all.map(|all| t.keep_received(Kept::Shape(all)));
-                    self.kept_shapes.insert(first, kept);
+                    self.kept_shapes.insert(items, kept);
                     kept
                 }
             };

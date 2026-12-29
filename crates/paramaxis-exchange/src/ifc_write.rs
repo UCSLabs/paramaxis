@@ -3,9 +3,10 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use paramaxis_core::{
-    BuildingModel, Category, Color, ComponentShape, Design, Document, ElementId, Enclosure,
-    EnergySettings, Face, Item, Lid, Line2, Loop, PhaseStatus, Point2, Prism, Received, Region,
-    RoomShape, SlabShape, Survey, SurveyPoint, Value, WallOpening, WallShape,
+    BuildingModel, Category, Color, ComponentShape, Design, DetailLevel, Document, ElementId,
+    Enclosure, EnergySettings, Face, Item, Lid, Line2, Loop, ParameterScope, PhaseStatus, Point2,
+    Prism, Received, Region, RoomShape, SlabShape, Survey, SurveyPoint, Value, WallOpening,
+    WallShape,
 };
 
 use crate::described::{extra, has_curves};
@@ -360,8 +361,13 @@ impl Export<'_> {
                 theirs.or(doc.type_of(id).ok())
             }
         };
-        // Those that are of no kind in particular have no types.
-        if let Some(of) = of.filter(|_| extra(kind).is_none_or(|e| !e.is_empty())) {
+        // Of those that are of no kind in particular, only some may have types, which
+        // are only worth it for what theirs say.
+        let may_have = |of: &ElementId| match extra(kind) {
+            Some("") => type_kind(kind).1.is_empty() && doc.received_type(*of).is_some(),
+            _ => true,
+        };
+        if let Some(of) = of.filter(may_have) {
             self.types.entry((kind.into(), of)).or_default().push(to);
         }
     }
@@ -402,8 +408,12 @@ impl Export<'_> {
                 true => "$".into(),
                 false => list(sets),
             };
+            let after = match after {
+                "" => String::new(),
+                after => format!(",{after}"),
+            };
             let made = self.w.add(format!(
-                "{type_kind}({root},$,{sets},$,{tag},{called},{after})"
+                "{type_kind}({root},$,{sets},$,{tag},{called}{after})"
             ));
             self.has(&classes, true, made);
             let material = theirs.and_then(|t| t.material);
@@ -935,7 +945,17 @@ impl Export<'_> {
                 let map = match self.maps.get(&kind) {
                     Some(maps) => maps[0],
                     None => {
-                        let parts = doc.prisms(kind, None, 0.0).ok()?;
+                        // Each can be another size.
+                        let family = doc.family_of(kind).ok()?;
+                        let mut own = doc.family_parameters(family).into_iter();
+                        if own.any(|p| doc.parameter_scope(p) == Ok(ParameterScope::Instance)) {
+                            return None;
+                        }
+                        let mut parts = doc.prisms(kind, None, 0.0).ok()?;
+                        parts.retain(|p| p.levels.has(DetailLevel::Fine));
+                        if parts.is_empty() {
+                            return None;
+                        }
                         let start = Place {
                             at: Point2::new(0.0, 0.0),
                             elevation: 0.0,
@@ -1575,7 +1595,14 @@ impl Export<'_> {
             Category::Planting => ("IFCGEOGRAPHICELEMENT", ",.NOTDEFINED."),
             _ => ("IFCBUILDINGELEMENTPROXY", ",.NOTDEFINED."),
         };
-        let class = self.doc.received(id).and_then(|r| r.class.as_ref());
+        // Once it is made from another family it is what that says.
+        let family = |of: ElementId| self.doc.family_of(of).ok();
+        let from = self.doc.received(id).filter(|r| {
+            let now = self.doc.type_of(id).ok();
+            r.made_as()
+                .is_none_or(|m| Some(m) == now || now.and_then(family) == family(m))
+        });
+        let class = from.and_then(|r| r.class.as_ref());
         let class = match class {
             Some(Item::Thing(kind, values)) => {
                 let values = values.iter().map(|v| write_item(&mut self.w, v, None));

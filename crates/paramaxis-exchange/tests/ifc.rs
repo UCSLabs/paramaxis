@@ -2745,3 +2745,155 @@ fn shapes_too_large_to_describe_are_kept_as_they_look() {
     assert!(out.contains("'0kQjEKvCj50gtVfaj0aF03'"));
     assert!(!out.contains("IFCBOOLEANRESULT"));
 }
+
+/// The same file with more in it, and what is in it on the storey.
+fn odd_with(more: &str, there: &str) -> String {
+    ODD.replace("(#25,#37,#69)", &format!("(#25,#37,#69,{there})"))
+        .replace("ENDSEC;\nEND-ISO", &format!("{more}\nENDSEC;\nEND-ISO"))
+}
+
+#[test]
+fn a_floor_with_its_end_cut_off_is_still_a_floor() {
+    let text = odd_with(
+        "#200=IFCEXTRUDEDAREASOLID(#32,#5,#43,300.);
+#201=IFCCARTESIANPOINT((2000.,0.,0.));
+#202=IFCDIRECTION((1.,0.,0.));
+#203=IFCDIRECTION((0.,1.,0.));
+#204=IFCAXIS2PLACEMENT3D(#201,#202,#203);
+#205=IFCPLANE(#204);
+#206=IFCHALFSPACESOLID(#205,.F.);
+#207=IFCBOOLEANCLIPPINGRESULT(.DIFFERENCE.,#200,#206);
+#208=IFCSHAPEREPRESENTATION(#9,'Body','Clipping',(#207));
+#209=IFCPRODUCTDEFINITIONSHAPE($,$,(#208));
+#210=IFCSLAB('0kQjEKvCj50gtVfaj0aF0B',$,'Floor',$,$,#6,#209,$,.FLOOR.);",
+        "#210",
+    );
+    let doc = read_ifc(&text).unwrap().doc;
+    let model = BuildingModel::new(&doc);
+    let volumes: Vec<_> = model.slabs().values().map(|s| s.volume()).collect();
+    assert!(
+        volumes.len() == 1 && near(volumes[0], 2000.0 * 200.0 * 300.0),
+        "{volumes:?}"
+    );
+}
+
+#[test]
+fn shapes_that_only_start_alike_are_told_apart() {
+    let mut more = String::new();
+    for i in 0..3 {
+        let radius = 111 * (i + 1);
+        more += &format!(
+            "#20{i}=IFCCIRCLEPROFILEDEF(.AREA.,$,#41,{radius}.);
+#21{i}=IFCEXTRUDEDAREASOLID(#20{i},#5,#43,500.);\n"
+        );
+    }
+    for (i, other) in [(1, 1), (2, 2)] {
+        more += &format!(
+            "#22{i}=IFCSHAPEREPRESENTATION(#9,'Body','SweptSolid',(#210,#21{other}));
+#23{i}=IFCPRODUCTDEFINITIONSHAPE($,$,(#22{i}));
+#24{i}=IFCDUCTFITTING('0kQjEKvCj50gtVfaj0aF1{i}',$,'Two',$,$,#6,#23{i},$,$);\n"
+        );
+    }
+    let doc = read_ifc(&odd_with(&more, "#241,#242")).unwrap().doc;
+    let out = there_and_back(&doc).0;
+    for radius in [111, 222, 333] {
+        let wanted = format!(",{radius}.)");
+        let mut all = out.lines().filter(|l| l.contains("IFCCIRCLEPROFILEDEF"));
+        assert!(all.any(|l| l.contains(&wanted)), "{radius}");
+    }
+}
+
+#[test]
+fn a_block_made_into_something_else_is_no_longer_what_it_came_as() {
+    let mut doc = read_ifc(ODD).unwrap().doc;
+    let bars = |doc: &Document| there_and_back(doc).0.matches("=IFCREINFORCINGBAR(").count();
+    let is_bar = |doc: &Document, id| {
+        let class = doc.received(id).and_then(|r| r.class.as_ref());
+        class.is_some_and(|c| c.is("IFCREINFORCINGBAR"))
+    };
+    let model = BuildingModel::new(&doc);
+    let bar = *model
+        .components()
+        .keys()
+        .find(|id| is_bar(&doc, **id))
+        .unwrap();
+    let kind = doc.type_of(bar).unwrap();
+    let family = doc.family_of(kind).unwrap();
+    let solids = doc.solids(family).unwrap().to_vec();
+    // Another type of the same family is still a bar.
+    doc.transact("Type", |t| {
+        let other = t.duplicate_type(kind, "Other")?;
+        t.change_type(bar, other)
+    })
+    .unwrap();
+    assert_eq!(bars(&doc), 1);
+    let category = doc.category(bar).unwrap();
+    doc.transact("Family", |t| {
+        let family = t.load_family("Something else", category)?;
+        t.set_solids(family, solids)?;
+        let other = t.create_type(family, "Usual")?;
+        t.change_type(bar, other)
+    })
+    .unwrap();
+    assert_eq!(bars(&doc), 0);
+}
+
+#[test]
+fn types_of_no_kind_in_particular_keep_their_data() {
+    let text = odd_with(
+        "#200=IFCFURNISHINGELEMENT('0kQjEKvCj50gtVfaj0aF0B',$,'Desk',$,$,#6,#70,$);
+#201=IFCPROPERTYSINGLEVALUE('Maker',$,IFCLABEL('Someone'),$);
+#202=IFCPROPERTYSET('0kQjEKvCj50gtVfaj0aF0C',$,'Theirs',$,(#201));
+#203=IFCFURNISHINGELEMENTTYPE('0kQjEKvCj50gtVfaj0aF0D',$,'Desk type',$,$,(#202),$,$,$);
+#204=IFCRELDEFINESBYTYPE('0kQjEKvCj50gtVfaj0aF0E',$,$,$,(#200),#203);",
+        "#200",
+    );
+    let out = there_and_back(&read_ifc(&text).unwrap().doc).0;
+    let mut types = out.lines().filter_map(entity);
+    let kind = types.find(|e| e.1 == "IFCFURNISHINGELEMENTTYPE").unwrap();
+    assert_eq!(kind.2.len(), 9);
+    assert_eq!(kind.2[0], "'0kQjEKvCj50gtVfaj0aF0D'");
+    assert!(out.contains("('Maker',$,IFCLABEL('Someone'),$)"));
+}
+
+#[test]
+fn a_curve_that_asks_for_too_much_is_left_out() {
+    let times = vec!["65536"; 40_000].join(",");
+    let knots = vec!["0."; 40_000].join(",");
+    let text = ODD
+        .replace("IFCSWEPTDISKSOLID(#21,", "IFCSWEPTDISKSOLID(#200,")
+        .replace(
+            "ENDSEC;\nEND-ISO",
+            &format!(
+                "#200=IFCBSPLINECURVEWITHKNOTS(3,(#4,#4,#4,#4,#4),.UNSPECIFIED.,.F.,.F.,({times}),({knots}),.UNSPECIFIED.);
+ENDSEC;\nEND-ISO"
+            ),
+        );
+    assert!(read_ifc(&text).is_ok());
+}
+
+#[test]
+fn only_what_a_block_really_is_goes_out() {
+    let mut doc = read_ifc(ODD).unwrap().doc;
+    let model = BuildingModel::new(&doc);
+    let mut all = model.components().keys();
+    let fitting = all.find(|id| {
+        let class = doc.received(**id).and_then(|r| r.class.as_ref());
+        class.is_some_and(|c| c.is("IFCDUCTFITTING"))
+    });
+    let family = doc
+        .family_of(doc.type_of(*fitting.unwrap()).unwrap())
+        .unwrap();
+    let mut solids = doc.solids(family).unwrap().to_vec();
+    let mut simple = solids[0].clone();
+    simple.name = "Simple".into();
+    simple.shape = SolidShape::Box {
+        from: ["0", "0", "0"].map(String::from),
+        to: ["777", "20", "20"].map(String::from),
+    };
+    simple.levels = Levels::new([DetailLevel::Coarse]);
+    solids.push(simple);
+    doc.transact("Edit", |t| t.set_solids(family, solids))
+        .unwrap();
+    assert!(!there_and_back(&doc).0.contains("777."));
+}

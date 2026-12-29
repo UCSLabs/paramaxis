@@ -87,12 +87,17 @@ impl BuildingModel {
             return vec![];
         };
         let slices = |p: &crate::Prism| -> Vec<Block> {
-            let count = ((p.high - p.low) / 250.0).ceil().clamp(1.0, 40.0);
+            // All that a mesh covers between two heights counts, so those are closer.
+            let (each, most) = match p.mesh {
+                Some(_) => (100.0, 60.0),
+                None => (250.0, 40.0),
+            };
+            let count = ((p.high - p.low) / each).ceil().clamp(1.0, most);
             let step = (p.high - p.low) / count;
             let slice = |i: u32| {
                 let low = p.low + step * f64::from(i);
                 let outlines = match &p.mesh {
-                    Some(mesh) => mesh.level_with(low + step / 2.0),
+                    Some(mesh) => mesh.between(low, low + step),
                     None => vec![p.outline_at(low + step / 2.0)],
                 };
                 Block::new(outlines, low, low + step)

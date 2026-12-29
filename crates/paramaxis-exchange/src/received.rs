@@ -447,6 +447,7 @@ pub fn type_kind(kind: &str) -> (String, &'static str) {
         "IFCREINFORCINGMESH" => ".NOTDEFINED.,$,$,$,$,$,$,$,$,$,$",
         "IFCMECHANICALFASTENER" => ".NOTDEFINED.,$,$",
         "IFCSPACE" => ".NOTDEFINED.,$",
+        "IFCFURNISHINGELEMENT" | "IFCDISTRIBUTIONELEMENT" | "IFCCIVILELEMENT" => "",
         _ => ".NOTDEFINED.",
     };
     (format!("{kind}TYPE"), after)

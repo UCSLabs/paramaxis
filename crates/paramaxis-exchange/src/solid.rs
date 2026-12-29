@@ -122,7 +122,20 @@ impl Part {
     }
 
     /// Without what is on one side of a plane.
-    fn cut_by(mut self, on: Vec3, away: Vec3) -> Option<Self> {
+    fn cut_by(self, on: Vec3, away: Vec3) -> Vec<Self> {
+        let (color, clipped) = (self.color, self.clipped);
+        let Some(shapes) = self.shapes_cut_by(on, away) else {
+            return vec![];
+        };
+        let part = |shape| Self {
+            shape,
+            color,
+            clipped,
+        };
+        shapes.into_iter().map(part).collect()
+    }
+
+    fn shapes_cut_by(self, on: Vec3, away: Vec3) -> Option<Vec<Shape>> {
         let mesh = match &self.shape {
             Shape::Mesh(mesh) => mesh.clone(),
             Shape::Upright {
@@ -145,7 +158,7 @@ impl Part {
         };
         let past = |p: &Vec3| dot(minus(*p, on), away);
         if mesh.points.iter().all(|p| past(p) < 1e-3) {
-            return Some(self);
+            return Some(vec![self.shape]);
         }
         let mut points = vec![];
         let mut faces: Vec<Vec<Vec<usize>>> = vec![];
@@ -221,8 +234,8 @@ impl Part {
             }
         }
         let mesh = Mesh::new(&points, faces)?;
-        self.shape = Shape::Mesh(mesh);
-        Some(self)
+        // It can still be upright, as one with a corner off is.
+        Some(mesh.upright().unwrap_or_else(|| vec![Shape::Mesh(mesh)]))
     }
 
     pub fn heights(&self) -> [f64; 2] {
@@ -824,7 +837,7 @@ impl<'a> Shapes<'a> {
                 match plane.filter(|_| *word == Value::Word("DIFFERENCE".into())) {
                     Some((on, away)) => {
                         let parts = out.split_off(before);
-                        out.extend(parts.into_iter().filter_map(|p| p.cut_by(on, away)));
+                        out.extend(parts.into_iter().flat_map(|p| p.cut_by(on, away)));
                     }
                     None => out[before..].iter_mut().for_each(|p| p.clipped |= !both),
                 }
@@ -1362,12 +1375,19 @@ impl<'a> Shapes<'a> {
             all.filter_map(Value::number).collect::<Vec<_>>()
         };
         let times = numbers(5);
+        // A small file can ask for any number of them.
+        let wanted = corners.len() + degree + 1;
+        let is_whole =
+            times.iter().all(|n| *n >= 1.0) && times.iter().sum::<f64>() == wanted as f64;
+        if degree > 32 || !is_whole {
+            return None;
+        }
         let knots: Vec<f64> = (times.iter().zip(numbers(6)))
-            .flat_map(|(n, k)| std::iter::repeat_n(k, (*n as usize).min(1 << 16)))
+            .flat_map(|(n, k)| std::iter::repeat_n(k, *n as usize))
             .collect();
         let mut weights = numbers(8);
         weights.resize(corners.len(), 1.0);
-        if degree == 0 || corners.len() <= degree || knots.len() != corners.len() + degree + 1 {
+        if degree == 0 || corners.len() <= degree || knots.len() != wanted {
             return None;
         }
         let at = |t: f64| {

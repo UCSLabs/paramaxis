@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
+use crate::slab::signed_area;
 use crate::{Error, Loop, Point2, Result};
 
 type Corner = [f64; 3];
@@ -137,6 +138,22 @@ impl Mesh {
     }
 }
 
+/// The part of an outline at heights that are not less than nothing.
+fn clipped(l: Vec<Corner>, over: impl Fn(f64) -> f64) -> Vec<Corner> {
+    let mut kept = vec![];
+    for (a, b) in l.iter().zip(l.iter().cycle().skip(1)) {
+        let (p, q) = (over(a[2]), over(b[2]));
+        if p >= 0.0 {
+            kept.push(*a);
+        }
+        if (p < 0.0) != (q < 0.0) {
+            let part = p / (p - q);
+            kept.push([0, 1, 2].map(|k| a[k] + (b[k] - a[k]) * part));
+        }
+    }
+    kept
+}
+
 /// A mesh where it has been placed, without a copy of it.
 #[derive(Debug, Clone)]
 pub struct PlacedMesh {
@@ -225,6 +242,51 @@ impl PlacedMesh {
     pub fn from_above(&self) -> Vec<Loop> {
         let place = |l: &Loop| l.iter().map(|p| self.place(*p)).collect();
         self.shadow.iter().map(place).collect()
+    }
+
+    /// One outline that holds what it covers, which is what it covers if that
+    /// is all in one.
+    pub(crate) fn outline(&self) -> Loop {
+        let mut parts = self.shadow.iter().filter(|l| signed_area(l) > 0.0);
+        match (parts.next(), parts.next()) {
+            (Some(only), None) => only.clone(),
+            _ => crate::stair::hull(self.shadow.iter().flatten().copied().collect()),
+        }
+    }
+
+    /// What it covers of a plan between two elevations, holes included.
+    pub(crate) fn between(&self, low: f64, high: f64) -> Vec<Loop> {
+        // Where it was made, so that every face still has the same side up.
+        let home = Self {
+            at: Point2::new(0.0, 0.0),
+            up: 0.0,
+            along: (1.0, 0.0),
+            mirrored: false,
+            ..self.clone()
+        };
+        let ends = [low - self.up, high - self.up];
+        let caps = ends.map(|z| crate::cut::pieces(&home.level_with(z), &[], false));
+        let mut all = caps.concat();
+        for face in &self.mesh.faces {
+            let up = self.mesh.normal(face)[2];
+            if up == 0.0 {
+                continue;
+            }
+            for l in face {
+                let corners = l.iter().map(|i| self.mesh.points[*i as usize]).collect();
+                let over = clipped(corners, |z| z - ends[0]);
+                let within = clipped(over, |z| ends[1] - z);
+                let mut flat: Loop = within.iter().map(|p| Point2::new(p[0], p[1])).collect();
+                if up < 0.0 {
+                    flat.reverse();
+                }
+                if flat.len() >= 3 {
+                    all.push(flat);
+                }
+            }
+        }
+        let place = |l: Loop| l.into_iter().map(|p| self.place(p)).collect();
+        crate::cut::covered(&all).into_iter().map(place).collect()
     }
 
     /// Its outlines where it is level with an elevation, holes included.
@@ -320,7 +382,6 @@ impl PlacedMesh {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::slab::signed_area;
 
     /// A square tube on its side along y, 100 wide with a hole of 60, and 1000 long.
     fn tube() -> PlacedMesh {
@@ -363,6 +424,31 @@ mod tests {
         assert_eq!(size(&tube.level_with(50.0)), [2e4, 2e4]);
         assert_eq!(size(&tube.level_with(10.0)), [1e5]);
         assert!(tube.level_with(101.0).is_empty());
+    }
+
+    #[test]
+    fn all_of_it_between_two_heights_counts() {
+        // A bar 100 thick that falls 1000 in its length of 10000.
+        let end = |x: f64, z: f64| {
+            let at = [(0.0, 0.0), (100.0, 0.0), (100.0, 100.0), (0.0, 100.0)];
+            at.map(|(y, up)| [x, y, z + up])
+        };
+        let points = [end(0.0, 1000.0), end(10_000.0, 0.0)].concat();
+        let mut faces: Vec<Face> = vec![vec![vec![3, 2, 1, 0]], vec![vec![4, 5, 6, 7]]];
+        for i in 0..4 {
+            let j = (i + 1) % 4;
+            faces.push(vec![vec![i, j, 4 + j, 4 + i]]);
+        }
+        let mesh = PlacedMesh::new(Arc::new(Mesh::new(points, faces).unwrap()));
+        assert_eq!(size(&mesh.between(0.0, 1100.0)), [1e6]);
+        // It is in this band for 2000 along, and level with its middle for 1000.
+        assert_eq!(size(&mesh.between(500.0, 600.0)), [2e5]);
+        assert_eq!(size(&mesh.level_with(550.0)), [1e5]);
+        let turned = mesh.placed(Point2::new(5.0, 6.0), 40.0, (0.6, 0.8), true);
+        assert_eq!(size(&turned.between(540.0, 640.0)), [2e5]);
+        assert!(mesh.between(2000.0, 2100.0).is_empty());
+        // Holes stay.
+        assert_eq!(size(&tube().between(30.0, 70.0)), [2e4, 2e4]);
     }
 
     #[test]
