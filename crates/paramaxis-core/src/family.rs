@@ -942,8 +942,8 @@ impl Document {
 
     /// Parameters of a family, in the order they were added.
     pub fn family_parameters(&self, family: ElementId) -> Vec<ElementId> {
-        let parameters = self.user_parameters();
-        let own = parameters.filter(|(_, p)| p.binding == Binding::Family(family));
+        let own = self.in_family(family);
+        let own = own.filter(|(_, r)| matches!(r, Record::Parameter(_)));
         own.map(|(id, _)| id).collect()
     }
 
