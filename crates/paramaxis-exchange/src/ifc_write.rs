@@ -3,12 +3,17 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use paramaxis_core::{
-    BuildingModel, Category, Color, ComponentShape, Design, Document, ElementId, EnergySettings,
-    Item, Lid, Line2, Loop, PhaseStatus, Point2, Prism, Received, Region, SlabShape, Survey,
-    SurveyPoint, Value, WallOpening, WallShape,
+    BuildingModel, Category, Color, ComponentShape, Design, DetailLevel, Document, ElementId,
+    Enclosure, EnergySettings, Face, Item, Lid, Line2, Loop, ParameterScope, PhaseStatus, Point2,
+    Prism, Received, Region, RoomShape, SlabShape, Survey, SurveyPoint, Value, WallOpening,
+    WallShape,
 };
 
-use crate::received::{OWN_SET, is_same, measure, or_none, type_kind, write_item};
+use crate::described::{extra, has_curves};
+use crate::received::{
+    OWN_SET, colors, is_same, measure, measure_parts, measure_room, or_none, type_kind, write_item,
+    write_whole,
+};
 use crate::step::{Ref, Writer, list, real, text};
 
 /// The material of layers that have none, as the format insists on one.
@@ -70,7 +75,15 @@ enum Body {
         points: Vec<[f64; 3]>,
         faces: Vec<Vec<usize>>,
     },
+    /// The same, where faces can have holes.
+    Holed {
+        points: Vec<[f64; 3]>,
+        faces: Vec<Face>,
+    },
 }
+
+/// Axes and an origin that leave things where they are.
+const UNMOVED: [f64; 12] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0];
 
 /// Where an element's own coordinates start, and which way its x runs.
 #[derive(Clone, Copy)]
@@ -100,6 +113,14 @@ struct Export<'a> {
     /// Walls and their types' layers, to say which go together.
     layers: BTreeMap<ElementId, Vec<Ref>>,
     measured: HashMap<ElementId, [f64; 7]>,
+    /// Shapes for others to stand for, by what was received or the type here.
+    /// By what they show, and the colour of what has none of its own.
+    maps: HashMap<(ElementId, Option<[u8; 3]>), Vec<Ref>>,
+    /// How large each type is, and its colours.
+    built: HashMap<ElementId, ([f64; 7], Vec<Color>)>,
+    /// What came with each material, and the types that were received of blocks.
+    materials: BTreeMap<ElementId, Vec<Ref>>,
+    block_types: BTreeSet<ElementId>,
     /// Received identifiers that have been written, so that none is there twice.
     ids: HashSet<String>,
     /// All that were received, so that nothing new is given one of them.
@@ -235,6 +256,10 @@ pub fn write_ifc(doc: &Document, model: &BuildingModel, name: &str, when: &str) 
         systems: BTreeMap::new(),
         layers: BTreeMap::new(),
         measured: measure(model),
+        maps: HashMap::new(),
+        built: HashMap::new(),
+        materials: BTreeMap::new(),
+        block_types: BTreeSet::new(),
         ids: HashSet::new(),
         received: doc.received_ids().collect(),
         written: HashMap::new(),
@@ -338,7 +363,13 @@ impl Export<'_> {
                 theirs.or(doc.type_of(id).ok())
             }
         };
-        if let Some(of) = of {
+        // Of those that are of no kind in particular, only some may have types, which
+        // are only worth it for what theirs say.
+        let may_have = |of: &ElementId| match extra(kind) {
+            Some("") => type_kind(kind).1.is_empty() && doc.received_type(*of).is_some(),
+            _ => true,
+        };
+        if let Some(of) = of.filter(may_have) {
             self.types.entry((kind.into(), of)).or_default().push(to);
         }
     }
@@ -363,11 +394,8 @@ impl Export<'_> {
             });
             let root = self.known(&type_kind, of.number(), &name, from.as_ref());
             let is_same = theirs.is_some_and(|t| t.kind == type_kind);
-            // Only those of this version, as others had other words.
-            let whole = doc.project().received;
-            let is_ours = whole.is_some_and(|r| r.schema.starts_with("IFC4"));
             let word = theirs.and_then(|t| t.predefined.as_deref());
-            let word = word.filter(|_| is_same && is_ours && after == ".NOTDEFINED.");
+            let word = word.filter(|_| is_same && after == ".NOTDEFINED.");
             let word = word.map(|w| format!(".{w}."));
             after = word.as_deref().unwrap_or(after);
             let tag = or_none(theirs.and_then(|t| t.tag.as_deref()));
@@ -382,15 +410,32 @@ impl Export<'_> {
                 true => "$".into(),
                 false => list(sets),
             };
+            let after = match after {
+                "" => String::new(),
+                after => format!(",{after}"),
+            };
             let made = self.w.add(format!(
-                "{type_kind}({root},$,{sets},$,{tag},{called},{after})"
+                "{type_kind}({root},$,{sets},$,{tag},{called}{after})"
             ));
             self.has(&classes, true, made);
+            let material = theirs.and_then(|t| t.material);
+            if let Some(material) = material.filter(|_| self.block_types.contains(&of)) {
+                self.materials.entry(material).or_default().push(made);
+            }
             let root = self.root(&format!("are {type_kind}"), of.number(), "");
             self.w.add(format!(
                 "IFCRELDEFINESBYTYPE({root},{},{made})",
                 list(things)
             ));
+        }
+        for (id, things) in std::mem::take(&mut self.materials) {
+            if let Some(written) = self.set(id) {
+                let root = self.root("are of", id.number(), "");
+                self.w.add(format!(
+                    "IFCRELASSOCIATESMATERIAL({root},{},{written})",
+                    list(things)
+                ));
+            }
         }
         for (id, things) in std::mem::take(&mut self.sets) {
             let Some(written) = self.set(id) else {
@@ -614,17 +659,27 @@ impl Export<'_> {
         axis: Option<Ref>,
         place: Option<Place>,
     ) -> (Ref, Ref) {
-        let (_, elevation, _, storey) = self.storey(level);
         let place = place.unwrap_or(Place {
             at: Point2::new(0.0, 0.0),
-            elevation,
+            elevation: self.storey(level).1,
             angle: 0.0,
         });
         // An assembly has only the shapes of its parts.
-        let shape = match bodies.is_empty() {
-            true => "$".into(),
-            false => self.shape(bodies, axis, place).to_string(),
-        };
+        let shape = (!bodies.is_empty()).then(|| self.shape(bodies, axis, place));
+        self.shaped([kind, rest], id, level, shape, place)
+    }
+
+    /// Writes an element with a shape that has been written.
+    fn shaped(
+        &mut self,
+        [kind, rest]: [&str; 2],
+        id: ElementId,
+        level: ElementId,
+        shape: Option<Ref>,
+        place: Place,
+    ) -> (Ref, Ref) {
+        let (_, elevation, _, storey) = self.storey(level);
+        let shape = shape.map_or("$".into(), |s| s.to_string());
         let place = self.placement(storey, elevation, place);
         let names = self.doc.type_of(id).and_then(|t| {
             let family = self.doc.family_of(t)?;
@@ -687,7 +742,7 @@ impl Export<'_> {
         self.contents.entry(level).or_default().push(element);
     }
 
-    fn shape(&mut self, bodies: &[(Body, Option<Color>)], axis: Option<Ref>, place: Place) -> Ref {
+    fn representation(&mut self, bodies: &[(Body, Option<Color>)], place: Place) -> Ref {
         let base = place.elevation;
         let own = |p: Point2| {
             let (x, y) = (p.x - place.at.x, p.y - place.at.y);
@@ -696,7 +751,9 @@ impl Export<'_> {
         };
         let own_loop = |l: &Loop| l.iter().map(|p| own(*p)).collect::<Loop>();
         // One representation cannot mix the two kinds.
-        let meshed = bodies.iter().any(|(b, _)| matches!(b, Body::Mesh { .. }));
+        let meshed = bodies
+            .iter()
+            .any(|(b, _)| !matches!(b, Body::Extrusion { .. }));
         let items: Vec<_> = bodies
             .iter()
             .map(|(body, color)| {
@@ -730,6 +787,13 @@ impl Export<'_> {
                         };
                         self.mesh(&mesh, base)
                     }
+                    Body::Holed { points, faces } => {
+                        let points = points.iter().map(|[x, y, z]| {
+                            let p = own(Point2::new(*x, *y));
+                            [p.x, p.y, *z]
+                        });
+                        self.faces(points.collect(), faces, base)
+                    }
                 };
                 if let Some(color) = color {
                     let style = self.style(*color);
@@ -739,11 +803,15 @@ impl Export<'_> {
             })
             .collect();
         let kind = if meshed { "Tessellation" } else { "SweptSolid" };
-        let body = self.w.add(format!(
+        self.w.add(format!(
             "IFCSHAPEREPRESENTATION({},'Body','{kind}',{})",
             self.body,
             list(items)
-        ));
+        ))
+    }
+
+    fn shape(&mut self, bodies: &[(Body, Option<Color>)], axis: Option<Ref>, place: Place) -> Ref {
+        let body = self.representation(bodies, place);
         let representations = list(axis.into_iter().chain([body]));
         self.w
             .add(format!("IFCPRODUCTDEFINITIONSHAPE($,$,{representations})"))
@@ -803,6 +871,195 @@ impl Export<'_> {
             "IFCPOLYGONALFACESET({points},.T.,{},$)",
             list(faces)
         ))
+    }
+
+    /// Faces that can have holes.
+    fn faces(&mut self, points: Vec<[f64; 3]>, faces: &[Face], base: f64) -> Ref {
+        let points = points
+            .iter()
+            .map(|[x, y, z]| format!("({},{},{})", real(*x), real(*y), real(z - base)));
+        let points = list(points);
+        let points = self.w.add(format!("IFCCARTESIANPOINTLIST3D({points})"));
+        // It is closed if each edge is there once each way.
+        let mut edges: HashMap<(u32, u32), i32> = HashMap::new();
+        for l in faces.iter().flatten() {
+            for (a, b) in l.iter().zip(l.iter().cycle().skip(1)) {
+                let by = if a < b { 1 } else { -1 };
+                *edges.entry((*a.min(b), *a.max(b))).or_default() += by;
+            }
+        }
+        let closed = match edges.values().all(|n| *n == 0) {
+            true => ".T.",
+            false => ".F.",
+        };
+        let written = faces.iter().map(|face| {
+            let mut loops = face.iter().map(|l| list(l.iter().map(|i| i + 1)));
+            let outline = loops.next().unwrap_or_default();
+            let holes = list(loops);
+            match face.len() {
+                1 => format!("IFCINDEXEDPOLYGONALFACE({outline})"),
+                _ => format!("IFCINDEXEDPOLYGONALFACEWITHVOIDS({outline},{holes})"),
+            }
+        });
+        let written: Vec<_> = written.collect();
+        let written: Vec<_> = written.into_iter().map(|f| self.w.add(f)).collect();
+        self.w.add(format!(
+            "IFCPOLYGONALFACESET({points},{closed},{},$)",
+            list(written)
+        ))
+    }
+
+    /// The shape of something that came from another file and has not been
+    /// edited, as it was described there. Those that are alike share it.
+    fn as_received(&mut self, id: ElementId) -> Option<Ref> {
+        let doc = self.doc;
+        let kind = doc.type_of(id).ok()?;
+        let (_, _, _, mirrored) = doc.component_place(id)?;
+        let received = doc.received(id).filter(|_| !mirrored)?;
+        let is_column = doc.category(id) == Ok(Category::Columns);
+        let for_show = is_column && self.is_load_bearing(id) != Some(true);
+        let mut items = vec![];
+        // Each can be another size.
+        let mut own = doc.family_parameters(doc.family_of(kind).ok()?).into_iter();
+        let varies = own.any(|p| doc.parameter_scope(p) == Ok(ParameterScope::Instance));
+        let described = received.shape.as_ref().filter(|shape| {
+            let of = if varies { id } else { kind };
+            let (measured, colors) = self.built.entry(of).or_insert_with(|| {
+                let parts = doc.prisms(kind, varies.then_some(id), 0.0);
+                let parts = parts.unwrap_or_default();
+                (measure_parts(&parts), colors(&parts))
+            });
+            // Columns for show that are plain are written with an outline of their
+            // own, for what Revit does with them.
+            let mut items = shape.parts.iter();
+            let mut items = items.by_ref().filter_map(|(id, _)| doc.received_shape(*id));
+            let is_plain = for_show && !items.any(|i| i.iter().any(|(i, _)| has_curves(i)));
+            !is_plain
+                && shape.kind == kind
+                && *colors == shape.colors
+                && is_same(measured, &shape.measured)
+        });
+        match described {
+            Some(shape) => {
+                for (kept, frame) in &shape.parts {
+                    for map in self.described(*kept, shape.colors.first().copied())? {
+                        items.push(self.mapped(map, frame));
+                    }
+                }
+            }
+            None => {
+                received.class.as_ref().filter(|_| !is_column)?;
+                let map = match self.maps.get(&(kind, None)) {
+                    Some(maps) => maps[0],
+                    None => {
+                        if varies {
+                            return None;
+                        }
+                        let mut parts = doc.prisms(kind, None, 0.0).ok()?;
+                        parts.retain(|p| p.levels.has(DetailLevel::Fine));
+                        if parts.is_empty() {
+                            return None;
+                        }
+                        let start = Place {
+                            at: Point2::new(0.0, 0.0),
+                            elevation: 0.0,
+                            angle: 0.0,
+                        };
+                        let bodies: Vec<_> = parts.iter().map(body).collect();
+                        let shape = self.representation(&bodies, start);
+                        let map = self.map(shape);
+                        self.maps.insert((kind, None), vec![map]);
+                        map
+                    }
+                };
+                items.push(self.mapped(map, &UNMOVED));
+            }
+        }
+        Some(self.mapped_shape(items))
+    }
+
+    /// The shape of something made of what others share.
+    fn mapped_shape(&mut self, items: Vec<Ref>) -> Ref {
+        let shape = self.w.add(format!(
+            "IFCSHAPEREPRESENTATION({},'Body','MappedRepresentation',{})",
+            self.body,
+            list(items)
+        ));
+        self.w
+            .add(format!("IFCPRODUCTDEFINITIONSHAPE($,$,({shape}))"))
+    }
+
+    /// Something for others to stand for.
+    fn map(&mut self, shape: Ref) -> Ref {
+        let origin = self.w.add_once("IFCCARTESIANPOINT((0.,0.,0.))".into());
+        let axes = self
+            .w
+            .add_once(format!("IFCAXIS2PLACEMENT3D({origin},$,$)"));
+        self.w.add(format!("IFCREPRESENTATIONMAP({axes},{shape})"))
+    }
+
+    fn mapped(&mut self, map: Ref, frame: &[f64; 12]) -> Ref {
+        let point = list(frame[9..].iter().map(|v| real(*v)));
+        let origin = self.w.add_once(format!("IFCCARTESIANPOINT({point})"));
+        let size = frame[0].hypot(frame[1]).hypot(frame[2]);
+        let to = match frame[..9] == UNMOVED[..9] {
+            true => format!("IFCCARTESIANTRANSFORMATIONOPERATOR3D($,$,{origin},$,$)"),
+            false => {
+                let [x, y, z] = [0, 3, 6].map(|i| {
+                    let along = frame[i..i + 3].iter().map(|v| format!("{:.12}", v / size));
+                    self.w.add_once(format!("IFCDIRECTION({})", list(along)))
+                });
+                let size = format!("{size:.9}");
+                format!("IFCCARTESIANTRANSFORMATIONOPERATOR3D({x},{y},{origin},{size},{z})")
+            }
+        };
+        let to = self.w.add_once(to);
+        self.w.add(format!("IFCMAPPEDITEM({map},{to})"))
+    }
+
+    /// What was received of a shape, for others to stand for. One representation
+    /// cannot mix different kinds of item, so there can be several.
+    fn described(&mut self, kept: ElementId, other: Option<Color>) -> Option<Vec<Ref>> {
+        let all = self.doc.received_shape(kept)?;
+        let other = other.filter(|_| all.iter().any(|(_, color)| color.is_none()));
+        let key = (kept, other.map(|c| [c.r, c.g, c.b]));
+        if let Some(maps) = self.maps.get(&key) {
+            return Some(maps.clone());
+        }
+        let mut kinds: BTreeMap<&str, Vec<Ref>> = BTreeMap::new();
+        for (item, color) in all {
+            let Item::Thing(kind, _) = item else {
+                return None;
+            };
+            let called = match kind.as_str() {
+                "IFCEXTRUDEDAREASOLID" | "IFCREVOLVEDAREASOLID" => "SweptSolid",
+                "IFCSURFACECURVESWEPTAREASOLID" => "AdvancedSweptSolid",
+                "IFCSWEPTDISKSOLID" | "IFCSWEPTDISKSOLIDPOLYGONAL" => "AdvancedSweptSolid",
+                "IFCBOOLEANCLIPPINGRESULT" => "Clipping",
+                "IFCBOOLEANRESULT" | "IFCCSGSOLID" | "IFCBLOCK" => "CSG",
+                "IFCADVANCEDBREP" => "AdvancedBrep",
+                "IFCFACETEDBREP" => "Brep",
+                "IFCPOLYGONALFACESET" | "IFCTRIANGULATEDFACESET" => "Tessellation",
+                _ => "SurfaceModel",
+            };
+            let written = write_whole(&mut self.w, item);
+            if let Some(color) = color.or(other) {
+                let style = self.style(color);
+                self.w.add(format!("IFCSTYLEDITEM({written},({style}),$)"));
+            }
+            kinds.entry(called).or_default().push(written);
+        }
+        let mut maps = vec![];
+        for (kind, items) in kinds {
+            let shape = self.w.add(format!(
+                "IFCSHAPEREPRESENTATION({},'Body','{kind}',{})",
+                self.body,
+                list(items)
+            ));
+            maps.push(self.map(shape));
+        }
+        self.maps.insert(key, maps.clone());
+        Some(maps)
     }
 
     fn style(&mut self, color: Color) -> Ref {
@@ -1345,6 +1602,23 @@ impl Export<'_> {
             Category::Planting => ("IFCGEOGRAPHICELEMENT", ",.NOTDEFINED."),
             _ => ("IFCBUILDINGELEMENTPROXY", ",.NOTDEFINED."),
         };
+        // Once it is made from another family it is what that says.
+        let family = |of: ElementId| self.doc.family_of(of).ok();
+        let from = self.doc.received(id).filter(|r| {
+            let now = self.doc.type_of(id).ok();
+            r.made_as()
+                .is_none_or(|m| Some(m) == now || now.and_then(family) == family(m))
+        });
+        let class = from.and_then(|r| r.class.as_ref());
+        let class = match class {
+            Some(Item::Thing(kind, values)) => {
+                let values = values.iter().map(|v| write_item(&mut self.w, v, None));
+                Some((kind.as_str(), values.map(|v| format!(",{v}")).collect()))
+            }
+            _ => None,
+        };
+        let (kind, rest): (&str, String) = class.unwrap_or((kind, rest.into()));
+        let rest = rest.as_str();
         let low = prisms.iter().map(|p| p.extent().0);
         let low = low.fold(f64::INFINITY, f64::min);
         let level = self.level_at(low);
@@ -1357,6 +1631,37 @@ impl Export<'_> {
                 _ => 0.0,
             },
         };
+        if let Some(shape) = self.as_received(id)
+            && let Some((at, elevation, angle, _)) = self.doc.component_place(id)
+        {
+            let place = Place {
+                at,
+                elevation,
+                angle,
+            };
+            // Some programs only show the parts of an assembly.
+            let is_whole = kind == "IFCELEMENTASSEMBLY";
+            let own = (!is_whole).then_some(shape);
+            let (element, there) = self.shaped([kind, rest], id, level, own, place);
+            if is_whole {
+                let start = Place {
+                    at: Point2::new(0.0, 0.0),
+                    elevation: 0.0,
+                    angle: 0.0,
+                };
+                let there = self.placement(there, 0.0, start);
+                let root = self.root("shape of", id.number(), "");
+                let part = format!("IFCMEMBER({root},$,{there},{shape},$,.NOTDEFINED.)");
+                let part = self.w.add(part);
+                self.aggregate("assembly", id.number(), element, &[part]);
+            }
+            self.made_of(id, element);
+            if let Some(system) = self.doc.system_of(id) {
+                self.systems.entry(system).or_default().push(element);
+            }
+            self.contain(level, element);
+            return;
+        }
         let mut bodies = bodies(component);
         if kind == "IFCCOLUMN" && self.is_load_bearing(id) != Some(true) {
             // Revit makes one family of all columns with the same outline, and puts
@@ -1381,10 +1686,21 @@ impl Export<'_> {
         let own = if members.is_empty() { &bodies[..] } else { &[] };
         let (element, at) = self.element([kind, rest], id, level, own, None, Some(place));
         self.members(id, (element, at), &bodies, &members, place);
+        self.made_of(id, element);
         if let Some(system) = self.doc.system_of(id) {
             self.systems.entry(system).or_default().push(element);
         }
         self.contain(level, element);
+    }
+
+    /// Says what materials a block came with, and that its type did.
+    fn made_of(&mut self, id: ElementId, element: Ref) {
+        let material = self.doc.received(id).and_then(|r| r.material);
+        if let Some(material) = material {
+            self.materials.entry(material).or_default().push(element);
+        }
+        let of = self.doc.received_type_of(id).map(|(theirs, _)| theirs);
+        self.block_types.extend(of);
     }
 
     /// Writes what an assembly is made of.
@@ -1434,10 +1750,55 @@ impl Export<'_> {
     fn room(&mut self, id: ElementId) {
         let model = self.model;
         let room = &model.rooms()[&id];
-        let Some(space) = room.enclosure() else {
-            return;
-        };
         let (level, elevation, _, storey) = self.storey(room.level);
+        let place = Place {
+            at: Point2::new(0.0, 0.0),
+            elevation,
+            angle: 0.0,
+        };
+        let shape = match (self.room_as_received(room), room.enclosure()) {
+            (Some(shape), _) => shape,
+            (None, Some(space)) => self.room_shape(room, space, place),
+            (None, None) => return,
+        };
+        let place = self.placement(storey, elevation, place);
+        let from = self.doc.received(id);
+        let root = self.known("element", id.number(), &room.number, from);
+        let element = self.w.add(format!(
+            "IFCSPACE({root},$,{place},{shape},{},.ELEMENT.,.INTERNAL.,$)",
+            text(&room.name)
+        ));
+        self.properties(id, element);
+        if let Some(from) = from {
+            self.typed("IFCSPACE", id, element);
+            self.has(&from.data, self.is_as_it_was(id), element);
+        }
+        self.spaces.entry(level).or_default().push(element);
+    }
+
+    /// The shape that a room came with, unless it or what is round it was edited.
+    fn room_as_received(&mut self, room: &RoomShape) -> Option<Ref> {
+        let shape = self.doc.received(room.id)?.shape.as_ref()?;
+        let is_same = match room.enclosure() {
+            Some(_) => {
+                let lies = is_same(&measure_room(room, 0.0), &shape.measured);
+                lies && shape.kind == room.level && self.is_as_it_was(room.id)
+            }
+            None => open_as_received(self.doc, room),
+        };
+        if !is_same {
+            return None;
+        }
+        let mut items = vec![];
+        for (kept, frame) in &shape.parts {
+            for map in self.described(*kept, None)? {
+                items.push(self.mapped(map, frame));
+            }
+        }
+        Some(self.mapped_shape(items))
+    }
+
+    fn room_shape(&mut self, room: &RoomShape, space: &Enclosure, place: Place) -> Ref {
         let heights = room.lids.iter().flat_map(|l| &l.heights);
         let highest = heights.clone().copied().fold(f64::MIN, f64::max);
         let is_level = heights.copied().all(|z| (z - highest).abs() < 0.1);
@@ -1462,26 +1823,31 @@ impl Export<'_> {
                 lids.map(|lid| (under(lid, room.bottom), None)).collect()
             }
         };
-        let place = Place {
-            at: Point2::new(0.0, 0.0),
-            elevation,
-            angle: 0.0,
-        };
-        let shape = self.shape(&bodies, None, place);
-        let place = self.placement(storey, elevation, place);
-        let from = self.doc.received(id);
-        let root = self.known("element", id.number(), &room.number, from);
-        let element = self.w.add(format!(
-            "IFCSPACE({root},$,{place},{shape},{},.ELEMENT.,.INTERNAL.,$)",
-            text(&room.name)
-        ));
-        self.properties(id, element);
-        if let Some(from) = from {
-            self.typed("IFCSPACE", id, element);
-            self.has(&from.data, self.is_as_it_was(id), element);
-        }
-        self.spaces.entry(level).or_default().push(element);
+        self.shape(&bodies, None, place)
     }
+}
+
+/// Whether a room with nothing all round it is still where it came, and as high.
+fn open_as_received(doc: &Document, room: &RoomShape) -> bool {
+    let is_same = || {
+        let received = doc.received(room.id)?;
+        let shape = received.shape.as_ref()?;
+        let now = measure_room(room, doc.elevation(room.level).ok()?);
+        let is_there = received.measured.is_none() && shape.kind == room.level;
+        Some(is_there && is_same(&now, &shape.measured))
+    };
+    is_same().unwrap_or(false)
+}
+
+/// What came with a shape and is left out now that it has been edited, if anything.
+pub fn left_out(doc: &Document, model: &BuildingModel) -> Option<String> {
+    let rooms = model.rooms().values().filter(|room| {
+        let had_shape = doc.received(room.id).is_some_and(|r| r.shape.is_some());
+        had_shape && room.enclosure().is_none() && !open_as_received(doc, room)
+    });
+    let rooms: Vec<_> = rooms.map(|r| format!("{} {}", r.number, r.name)).collect();
+    let why = "rooms left out, as they were edited and nothing here goes all round";
+    (!rooms.is_empty()).then(|| format!("{why}: {}", rooms.join(", ")))
 }
 
 /// The part of a room that is under one part of its top.
@@ -1641,24 +2007,33 @@ fn sides(count: usize, points: Vec<[f64; 3]>) -> Body {
 }
 
 fn bodies(component: &ComponentShape) -> Vec<(Body, Option<Color>)> {
-    let body = |p: &Prism| {
-        if let Some(top) = &p.top {
-            let at = |l: &[Point2], z: f64| l.iter().map(|q| [q.x, q.y, z]).collect::<Vec<_>>();
-            return sides(top.len(), [at(&p.outline, p.low), at(top, p.high)].concat());
+    component.real_parts().map(body).collect()
+}
+
+fn body(p: &Prism) -> (Body, Option<Color>) {
+    let body = if let Some(mesh) = &p.mesh {
+        let mut faces = mesh.mesh.faces().to_vec();
+        if mesh.is_flipped() {
+            faces.iter_mut().flatten().for_each(|l| l.reverse());
         }
-        if p.tilt == (0.0, 0.0) {
-            Body::Extrusion {
-                outline: p.outline.clone(),
-                holes: vec![],
-                low: p.low,
-                high: p.high,
-            }
-        } else {
-            upright(&p.outline, [p.low, p.high], |q| p.rise_at(q))
+        Body::Holed {
+            points: mesh.points().collect(),
+            faces,
         }
+    } else if let Some(top) = &p.top {
+        let at = |l: &[Point2], z: f64| l.iter().map(|q| [q.x, q.y, z]).collect::<Vec<_>>();
+        sides(top.len(), [at(&p.outline, p.low), at(top, p.high)].concat())
+    } else if p.tilt == (0.0, 0.0) {
+        Body::Extrusion {
+            outline: p.outline.clone(),
+            holes: vec![],
+            low: p.low,
+            high: p.high,
+        }
+    } else {
+        upright(&p.outline, [p.low, p.high], |q| p.rise_at(q))
     };
-    let parts = component.real_parts();
-    parts.map(|p| (body(p), Some(p.color))).collect()
+    (body, Some(p.color))
 }
 
 /// The frame, leaves and glass of a door or window with no parts of its own.

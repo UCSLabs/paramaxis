@@ -133,10 +133,11 @@ use crate::{
 /// 200 second units under the line of dimensions,
 /// 201 curtain walls with bare edges,
 /// 202 railings with panes of glass,
-/// 203 sweeps and revolves in families, and
-/// 204 what came with elements from other programs.
+/// 203 sweeps and revolves in families,
+/// 204 what came with elements from other programs, and
+/// 205 the exact shapes, kinds and materials that they came with.
 /// Earlier files open as they are.
-pub const FORMAT_VERSION: u32 = 204;
+pub const FORMAT_VERSION: u32 = 205;
 const FORMAT: &str = "paramaxis";
 
 /// Read first, so that a file from the future gives a clear message.

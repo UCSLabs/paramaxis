@@ -891,3 +891,50 @@ fn parts_are_drawn_as_subcategories() {
             .is_err()
     );
 }
+
+#[test]
+fn a_mesh_clashes_only_where_it_is() {
+    let mut p = project();
+    let l1 = p.l1;
+    // A frame 1000 wide and high round an opening of 600, 200 deep.
+    let round = [
+        [0.0, 0.0],
+        [200.0, 0.0],
+        [200.0, 800.0],
+        [800.0, 800.0],
+        [800.0, 0.0],
+        [1000.0, 0.0],
+        [1000.0, 1000.0],
+        [0.0, 1000.0],
+    ];
+    let points = [0.0, 200.0].map(|y| round.map(|[x, z]| [x, y, z]));
+    let mut faces = vec![vec![(0..8).collect()], vec![(8..16).rev().collect()]];
+    faces.extend((0..8).map(|i| vec![vec![(i + 1) % 8, i, i + 8, (i + 1) % 8 + 8]]));
+    let mesh = Mesh::new(points.concat(), faces).unwrap();
+    near(mesh.volume(), (1e6 - 600.0 * 800.0) * 200.0);
+    let solid = Solid {
+        shape: SolidShape::Mesh(std::sync::Arc::new(mesh)),
+        ..block("Frame", ["0"; 3], ["1"; 3])
+    };
+    let duct = |t: &mut Transaction<'_>, x: f64| {
+        let (kind, system) = (t.types_in(Category::Ducts)[0], t.systems()[0]);
+        let ends = [-1000.0, 1000.0].map(|y| (Point2::new(x, y), 400.0));
+        t.create_run(kind, l1, system, ends, [100.0, 100.0])
+    };
+    let (frame, through) = p
+        .doc
+        .transact("Frame", |t| {
+            let family = t.load_family("Frame", Category::GenericModels)?;
+            t.set_solids(family, vec![solid])?;
+            let kind = t.create_type(family, "Frame")?;
+            let frame = t.place_component(kind, l1, 0.0, Point2::new(0.0, 0.0))?;
+            duct(t, 500.0)?;
+            Ok((frame, duct(t, 100.0)?))
+        })
+        .unwrap();
+    let model = BuildingModel::new(&p.doc);
+    let sides = [Category::GenericModels, Category::Ducts].map(|c| BTreeSet::from([c]));
+    let found = model.clashes(&p.doc, &sides[0], &sides[1]);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].pair, [frame, through]);
+}

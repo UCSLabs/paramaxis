@@ -47,6 +47,8 @@ pub struct Linked {
     levels: Vec<(ElementId, String, f64)>,
     grids: Vec<(ElementId, String, Vec<Line2>)>,
     cloud: Option<Arc<PointCloud>>,
+    /// What of it could not be read, if another program made it.
+    lost: Vec<String>,
     /// Where it says that it is, if it does.
     pub(crate) survey: Option<crate::Survey>,
 }
@@ -131,8 +133,13 @@ impl Linked {
             levels: levels.collect(),
             grids: grids.collect(),
             cloud: None,
+            lost: doc.project().received.map_or(vec![], |r| r.lost),
             survey: doc.survey_point().map(|_| doc.survey()),
         }
+    }
+
+    pub fn lost(&self) -> &[String] {
+        &self.lost
     }
 
     /// What a scanner measured.
@@ -193,6 +200,8 @@ impl Link {
             Prism {
                 outline,
                 top,
+                mesh: (p.mesh.as_ref())
+                    .map(|m| m.placed(self.position, up, (cos, sin), self.mirrored)),
                 low: p.low + up,
                 high: p.high + up,
                 tilt,
@@ -269,6 +278,11 @@ impl Document {
             Some(linked) => drop(self.linked.insert(path.into(), Arc::new(linked))),
             None => drop(self.linked.remove(path)),
         }
+    }
+
+    /// What of a link could not be read as it is, if another program made it.
+    pub fn lost_in_link(&self, link: ElementId) -> &[String] {
+        self.linked_to(link).map_or(&[], |l| &l.lost)
     }
 
     /// Whether the file of a link has been read.

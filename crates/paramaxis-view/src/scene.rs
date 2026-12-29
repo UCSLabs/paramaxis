@@ -5,8 +5,8 @@ use std::sync::Arc;
 use glam::{DVec3, Vec3};
 use paramaxis_core::{
     BuildingModel, Category, Coat, Color, ComponentShape, DetailLevel, ElementId, Graphics, Hatch,
-    Layers, Line2, LinePattern, PartShape, Patterns, PlacedCloud, Point2, Prism, SectionBox, Sight,
-    SlabShape, Texture, WallOpening, WallShape,
+    Layers, Line2, LinePattern, PartShape, Patterns, PlacedCloud, PlacedMesh, Point2, Prism,
+    SectionBox, Sight, SlabShape, Texture, WallOpening, WallShape,
 };
 
 use crate::Ray;
@@ -902,6 +902,10 @@ impl Chunk {
                     face: Hatch::None,
                 }),
             };
+            if let Some(mesh) = &prism.mesh {
+                self.add_mesh(mesh, material);
+                continue;
+            }
             let points = &prism.outline;
             let o = points[0];
             let flat = points.iter().map(|p| [p.x - o.x, p.y - o.y]);
@@ -964,6 +968,71 @@ impl Chunk {
             && let Some(element) = self.elements.last_mut()
         {
             element.lines = line..self.lines.len();
+        }
+    }
+
+    /// Adds the faces of a mesh, with lines where they meet at an angle.
+    fn add_mesh(&mut self, mesh: &PlacedMesh, material: Material) {
+        // Sides that stand for a curve turn by less than this at each edge.
+        const SMOOTH: f32 = 0.8;
+        let points: Vec<_> = mesh.points().collect();
+        let mut edges: BTreeMap<(u32, u32), (Vec3, bool)> = BTreeMap::new();
+        for face in mesh.mesh.faces() {
+            let from = points[face[0][0] as usize];
+            let near = |i: u32| {
+                let p = points[i as usize];
+                DVec3::new(p[0] - from[0], p[1] - from[1], p[2] - from[2])
+            };
+            let sides = face.iter().flat_map(|l| {
+                let next = l.iter().cycle().skip(1);
+                l.iter().zip(next).map(|(a, b)| near(*a).cross(near(*b)))
+            });
+            let normal = sides.sum::<DVec3>().normalize_or_zero();
+            if normal == DVec3::ZERO {
+                continue;
+            }
+            // Seen along whichever axis it faces most, where nothing overlaps.
+            let size = normal.abs();
+            let flat = |p: DVec3| match (size.x > size.y && size.x > size.z, size.y > size.z) {
+                (true, _) => [p.y, p.z],
+                (_, true) => [p.x, p.z],
+                _ => [p.x, p.y],
+            };
+            let mut starts = vec![];
+            let mut count = 0;
+            for l in face {
+                if count > 0 {
+                    starts.push(count);
+                }
+                count += l.len() as u32;
+            }
+            let corners = || face.iter().flatten().copied();
+            let mut triangles: Vec<u32> = vec![];
+            let seen: Vec<_> = corners().map(|i| flat(near(i))).collect();
+            earcut::Earcut::new().earcut(seen, &starts, &mut triangles);
+            let normal = match mesh.is_flipped() {
+                true => -normal.as_vec3(),
+                false => normal.as_vec3(),
+            };
+            let base = self.vertices.len() as u32;
+            for i in corners() {
+                let p = points[i as usize];
+                let p = self.point(Point2::new(p[0], p[1]), p[2]);
+                self.vertex(p, normal, material);
+            }
+            self.triangles.extend(triangles.iter().map(|i| base + i));
+            for l in face {
+                for (a, b) in l.iter().zip(l.iter().cycle().skip(1)) {
+                    let edge = edges.entry((*a.min(b), *a.max(b)));
+                    edge.and_modify(|(other, sharp)| *sharp = other.dot(normal) < SMOOTH)
+                        .or_insert((normal, true));
+                }
+            }
+        }
+        for ((a, b), _) in edges.into_iter().filter(|(_, (_, sharp))| *sharp) {
+            let ends = [a, b].map(|i| points[i as usize]);
+            let [a, b] = ends.map(|p| self.point(Point2::new(p[0], p[1]), p[2]));
+            self.line(a, b);
         }
     }
 

@@ -951,7 +951,10 @@ fn links<'a>(doc: &Document) -> Element<'a, Message> {
             true => format!("loaded, {watched} copies watched"),
             false => "not found".into(),
         };
-        row![
+        let lost = doc.lost_in_link(id);
+        let lost = (!lost.is_empty())
+            .then(|| text(format!("Not all as in its file: {}.", lost.join("; "))).size(TEXT_SIZE));
+        let row = row![
             cell(path.to_string(), 6),
             cell(state, 3),
             action("Show", Some(Message::Show(vec![id]))),
@@ -971,8 +974,8 @@ fn links<'a>(doc: &Document) -> Element<'a, Message> {
             action("Remove", Some(Message::Unlink(id))),
         ]
         .spacing(6)
-        .align_y(Center)
-        .into()
+        .align_y(Center);
+        column![row, lost].spacing(2).into()
     });
     let drawings = drawings.into_iter().map(|(id, path)| {
         let name = doc.placed_drawing(id).map(|d| d.drawing.name.clone());
@@ -1321,7 +1324,7 @@ impl Review {
             Page::CadSetups => (820.0, 640.0),
             Page::Tags => (560.0, 460.0),
             Page::Underlay => (480.0, 330.0),
-            Page::Ifc => (500.0, 260.0),
+            Page::Ifc => (500.0, 300.0),
             Page::Styles => (980.0, 640.0),
             Page::LinePatterns => (720.0, 480.0),
             Page::LineWeights => (720.0, 640.0),

@@ -118,6 +118,23 @@ A new model from Revit with one of nearly everything, and a copy with six edits.
   In the Revit office, so do the kinds of element and their materials.
   The Revit structure sample keeps its 3,680 bars. Measure R17 here, as this step costs the most.
 
+### As built (28 December 2026)
+
+- Descriptions are kept only if every entity in them is on a list (`described.rs`), checked
+  against the IFC4 schema. Shapes of flat faces only are not kept, as the mesh is as good.
+- A description is dropped once the size or colours of its family change, or it is mirrored.
+- Walls that lean, or whose top is stepped or fits no roof here, came in as upright boxes, up to five
+  times too large, with only a note. They are blocks now, unless they have openings. Lines that
+  separate rooms go round them, as rooms do not stop at blocks.
+- Rooms keep their shape too. Those with nothing round them here were left out on export without
+  a word, such as all 37 in the Duplex services sample.
+- The validator finds nothing in what goes back from the public samples but what Revit wrote itself.
+- Pipes are round now and not boxes, so in elevations with hidden lines only their ends show. Lines
+  down their sides depend on where they are seen from, which nothing here does yet. Do that before step 6.
+- R17 is not shown to be met: 19 s on a busy computer, 10 to 14 s of it the program's own work, with
+  0.38 GB. Measure it again on a quiet one.
+- Left: the parts of assemblies, stairs and curtain walls have no identity or material of their own.
+
 ## 5. Beams and structural columns (R14)
 
 - Write the matching rule once, for steps 5 to 7.

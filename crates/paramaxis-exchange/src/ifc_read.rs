@@ -1,19 +1,24 @@
 //! Opens an IFC file as a model that can be edited.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::Arc;
 
 use paramaxis_core::{
     Boundary, BuildingModel, BuiltIn, Category, Color, CurtainGrid, DataType, Design, Document,
     ElementId, Enclosure, EnergySettings, Error, Item, Kept, Layer, LayerFunction, Line2, Loop,
     NewParameter, OpeningPlacement, Origin, ParameterScope, PhaseStatus, Point2, ProjectInfo,
-    Received, ReceivedProject, ReceivedType, SlopeArrow, Solid, SolidShape, Survey, SurveyPoint,
-    Through, TopConstraint, Transaction, Value as Setting, WallExtent, WallPlacement,
+    Received, ReceivedProject, ReceivedShape, ReceivedType, SlopeArrow, Solid, SolidShape, Survey,
+    SurveyPoint, Through, TopConstraint, Transaction, Value as Setting, WallExtent, WallPlacement,
     WallStructure, is_global_id,
 };
 
+use crate::described::{Descriptions, is_faceted};
 use crate::ifc_write::{LOAD_BEARING, STATUSES, UNSPECIFIED};
-use crate::received::{OWN_SET, Tally, Units, measure, other_units, whole};
-use crate::solid::{Frame, Mesh, Part, Shape, Shapes, area, hull, inside, invert, tidy};
+use crate::received::{
+    OWN_SET, Tally, Units, colors, measure, measure_parts, measure_room, other_units, whole,
+};
+use crate::solid::{Frame, Mesh, Part, Shape, Shapes, area, hull, inside, invert, pushed, tidy};
 use crate::step::{self, Entities, Entity, Value};
 
 /// A model read from a file, and anything the reader should be told about it.
@@ -47,9 +52,11 @@ pub fn read_ifc(text: &str) -> Result<Imported, String> {
     let (scale, turn) = units(&entities);
     let mut doc = Document::new();
     let mut import = Import::new(&entities, Shapes::new(&entities, scale, turn));
+    let schema = text.split_once("FILE_SCHEMA").map_or("", |(_, rest)| rest);
+    import.schema = schema.split('\'').nth(1).unwrap_or("").to_uppercase();
     let result = doc.transact("Import IFC", |t| import.everything(t));
     result.map_err(|e| e.to_string())?;
-    let unplaced = located(&entities, &mut doc, scale, import.base);
+    import.unplaced = located(&entities, &mut doc, scale, import.base);
     // Rooms go in once there are walls to find around them.
     let model = BuildingModel::new(&doc);
     let roofs = std::mem::take(&mut import.under_roofs);
@@ -59,13 +66,38 @@ pub fn read_ifc(text: &str) -> Result<Imported, String> {
         Ok(())
     });
     result.map_err(|e| e.to_string())?;
-    let result = doc.transact("Import IFC", |t| import.keep_measures(t, text));
+    let result = doc.transact("Import IFC", |t| import.keep_measures(t));
     result.map_err(|e| e.to_string())?;
     doc.clear_history();
+    let moved = import.base != Frame::WORLD;
+    let moved = moved.then(|| "moved near the origin from a long way off".to_string());
     Ok(Imported {
         doc,
-        notes: import.notes().into_iter().chain(unplaced).collect(),
+        notes: import.notes().into_iter().chain(moved).collect(),
     })
+}
+
+/// What each identifier is of: elements before types, and those before what only
+/// says something of them, and then whatever has the lowest number.
+fn owners(entities: &Entities) -> HashMap<&str, u64> {
+    let rank = |id: &u64| {
+        let kind = entities[id].kind.as_str();
+        let says = ["IFCREL", "IFCPROPERTYSET", "IFCELEMENTQUANTITY"];
+        match says.iter().any(|s| kind.starts_with(s)) {
+            true => 2,
+            false => i32::from(kind.ends_with("TYPE") || kind.ends_with("STYLE")),
+        }
+    };
+    let mut all = HashMap::new();
+    for (id, entity) in entities {
+        if let Some(text) = entity.value(0).text().filter(|t| is_global_id(t)) {
+            let owner = all.entry(text).or_insert(*id);
+            if (rank(id), id) < (rank(owner), owner) {
+                *owner = *id;
+            }
+        }
+    }
+    all
 }
 
 /// Millimetres in the file's unit of length, and radians in its unit of angle.
@@ -251,6 +283,9 @@ struct Wall {
 
 /// A wall whose top may follow a roof.
 struct UnderRoof {
+    from: u64,
+    /// It has openings.
+    cut: bool,
     wall: ElementId,
     /// Its middle is where to look for a roof.
     line: Line2,
@@ -294,16 +329,30 @@ struct Import<'a> {
     kept_types: HashMap<u64, ElementId>,
     /// Identifiers that have been used, and how many were used again.
     ids: BTreeSet<String>,
+    /// What keeps each identifier, if several things have it.
+    owners: HashMap<&'a str, u64>,
+    /// The version of the format that the file is in.
+    schema: String,
     repeated: usize,
     /// Properties that cannot be kept, and sets by their kind.
     tally: Tally,
+    /// Openings that are not rectangles, but are here.
+    odd_openings: usize,
+    /// What each room was made from.
+    rooms: Vec<(u64, ElementId)>,
+    /// Rooms with no shape to write.
+    open_rooms: usize,
     lost_sets: BTreeMap<String, usize>,
+    /// Why where the model is could not be kept, if so.
+    unplaced: Option<String>,
     /// How things stand, where the file says.
     statuses: HashMap<u64, PhaseStatus>,
     load_bearing: HashMap<u64, bool>,
     /// The parameter that keeps the last on columns, once there is one.
     bearing_parameter: Option<ElementId>,
     simplified: usize,
+    /// Shapes that are described in ways that cannot be kept, by the first.
+    kept_shapes: HashMap<Vec<u64>, Option<ElementId>>,
     skipped: BTreeMap<String, usize>,
     /// What became a block that is usually more than that, by why and by kind.
     blocks: BTreeMap<String, BTreeMap<String, usize>>,
@@ -336,13 +385,20 @@ impl<'a> Import<'a> {
             alike: HashMap::new(),
             kept_types: HashMap::new(),
             ids: BTreeSet::new(),
+            owners: owners(entities),
+            schema: String::new(),
             repeated: 0,
             tally: Tally::new(entities),
+            odd_openings: 0,
+            rooms: vec![],
+            open_rooms: 0,
             lost_sets: BTreeMap::new(),
+            unplaced: None,
             statuses: HashMap::new(),
             load_bearing: HashMap::new(),
             bearing_parameter: None,
             simplified: 0,
+            kept_shapes: HashMap::new(),
             skipped: BTreeMap::new(),
             blocks: BTreeMap::new(),
             uncut: 0,
@@ -429,7 +485,7 @@ impl<'a> Import<'a> {
         let mut notes = vec![];
         if self.simplified > 0 {
             notes.push(format!(
-                "{} with shapes that cannot be edited here were simplified",
+                "{} with cuts that cannot be shown here are drawn without them",
                 count(self.simplified, "thing")
             ));
         }
@@ -452,6 +508,18 @@ impl<'a> Import<'a> {
         if !self.skipped.is_empty() {
             notes.push(format!("left out: {}", list(&self.skipped)));
         }
+        if self.odd_openings > 0 {
+            notes.push(format!(
+                "{} of another shape made rectangular",
+                count(self.odd_openings, "opening")
+            ));
+        }
+        if self.open_rooms > 0 {
+            notes.push(format!(
+                "left out when exported, as nothing here goes all round: {}",
+                count(self.open_rooms, "room")
+            ));
+        }
         if self.repeated > 0 {
             notes.push(format!(
                 "{} used more than once, so given new ones",
@@ -467,9 +535,7 @@ impl<'a> Import<'a> {
         if !self.lost_sets.is_empty() {
             notes.push(format!("data not kept: {}", list(&self.lost_sets)));
         }
-        if self.base != Frame::WORLD {
-            notes.push("moved near the origin from a long way off".into());
-        }
+        notes.extend(self.unplaced.clone());
         notes
     }
 
@@ -487,6 +553,31 @@ impl<'a> Import<'a> {
         if self.component(t, id).is_err() {
             return self.skip(id);
         }
+        self.count_block(id, why);
+    }
+
+    /// Draws lines round a wall that is only a block, as rooms go through those.
+    // lean: round all that it covers, so too far out for one that leans.
+    fn bound_rooms(&mut self, t: &mut Transaction<'_>, id: u64) {
+        if !self.entities.values().any(|e| e.kind == "IFCSPACE") {
+            return;
+        }
+        let parts = self.parts(id, 0);
+        let outline = hull(parts.iter().flat_map(Part::points).collect());
+        let Some((outline, [low, high])) = outline.zip(extent(&parts)) else {
+            return;
+        };
+        let (own, _) = self.level(id, low);
+        let above = |l: &&Level| l.elevation > low && l.elevation < high - 1.0 && l.id != own;
+        let levels: Vec<_> = self.levels.iter().filter(above).map(|l| l.id).collect();
+        for level in levels.into_iter().chain([own]) {
+            for (a, b) in outline.iter().zip(outline.iter().cycle().skip(1)) {
+                let _ = t.create_separator(level, Line2::new(*a, *b));
+            }
+        }
+    }
+
+    fn count_block(&mut self, id: u64, why: &str) {
         let kind = self.kind(id);
         let kinds = self.blocks.entry(why.into()).or_default();
         *kinds.entry(kind).or_default() += 1;
@@ -614,6 +705,9 @@ impl<'a> Import<'a> {
                 )
             })
             .collect();
+        for id in self.all(|kind| kind == "IFCANNOTATION") {
+            self.skip(id);
+        }
         let filling: BTreeSet<u64> = self.fillings.values().copied().collect();
         for id in products {
             if filling.contains(&id) {
@@ -648,10 +742,15 @@ impl<'a> Import<'a> {
                     continue;
                 }
             };
-            match done {
-                Err(Error::InvalidValue(why)) => self.block(t, id, &why),
-                Err(why) => self.block(t, id, &why.to_string()),
-                Ok(()) => {}
+            if let Err(why) = done {
+                let why = match why {
+                    Error::InvalidValue(why) => why,
+                    why => why.to_string(),
+                };
+                self.block(t, id, &why);
+                if self.entity(id).kind.starts_with("IFCWALL") {
+                    self.bound_rooms(t, id);
+                }
             }
         }
         self.all_openings(t);
@@ -690,6 +789,7 @@ impl<'a> Import<'a> {
             }
         }
         t.set_received_project(ReceivedProject {
+            lost: vec![],
             schema: String::new(),
             project,
             site,
@@ -706,7 +806,7 @@ impl<'a> Import<'a> {
         let found = self.entity(id).value(0).text();
         // Without a valid one there is nothing to know it by, so it gets one of ours.
         let found = found.filter(|found| is_global_id(found))?;
-        if self.ids.insert(found.into()) {
+        if self.owners.get(found) == Some(&id) && self.ids.insert(found.into()) {
             return Some(found.into());
         }
         self.repeated += 1;
@@ -769,9 +869,143 @@ impl<'a> Import<'a> {
             kind,
             made: made.filter(|_| kind.is_none()),
             data: self.keep_all(t, sets),
-            measured: None,
-            opening: None,
+            material: self.received_material(t, id),
+            ..Received::default()
         }
+    }
+
+    fn descriptions(&self) -> Descriptions<'a> {
+        Descriptions {
+            entities: self.entities,
+            scale: self.shapes.scale,
+            turn: self.shapes.turn,
+        }
+    }
+
+    fn received_material(&mut self, t: &mut Transaction<'_>, of: u64) -> Option<ElementId> {
+        let id = *self.materials.get(&of)?;
+        self.entities.get(&id)?;
+        if let Some(kept) = self.kept.get(&id) {
+            return *kept;
+        }
+        let item = self.descriptions().whole(id, &mut self.tally);
+        if item.is_none() {
+            *self.lost_sets.entry(self.kind(id)).or_default() += 1;
+        }
+        let kept = item.map(|item| t.keep_received(Kept::Data(item)));
+        self.kept.insert(id, kept);
+        kept
+    }
+
+    /// How the shape of something was described, if that says more than a mesh
+    /// can. `local` takes what is in the file to the family made from it.
+    fn received_shape(
+        &mut self,
+        t: &mut Transaction<'_>,
+        id: u64,
+        kind: ElementId,
+        local: &Frame,
+    ) -> Option<Box<ReceivedShape>> {
+        let of_parts = self.shapes.sources(id).is_none_or(|s| s.is_empty());
+        let things = match of_parts {
+            true => self.parts.get(&id).cloned().unwrap_or_default(),
+            false => vec![id],
+        };
+        let mut sources = vec![];
+        for thing in things {
+            self.entities.get(&thing)?;
+            let frame = local.then(&self.frame(thing));
+            let own = self.shapes.sources(thing)?;
+            // Parts of parts are only kept as they look.
+            if own.is_empty() {
+                return None;
+            }
+            sources.extend(own.into_iter().map(|(items, f)| (items, frame.then(&f))));
+        }
+        let mut items = sources.iter().flat_map(|(items, _)| items);
+        if items.all(|i| self.entities.get(i).is_none_or(|e| is_faceted(&e.kind))) {
+            return None;
+        }
+        let parts = self.described(t, sources)?;
+        let built = t.prisms(kind, None, 0.0).ok()?;
+        Some(Box::new(ReceivedShape {
+            parts,
+            kind,
+            measured: measure_parts(&built),
+            colors: colors(&built),
+        }))
+    }
+
+    /// Keeps the descriptions of items, each with where it goes.
+    fn described(
+        &mut self,
+        t: &mut Transaction<'_>,
+        sources: Vec<(Vec<u64>, Frame)>,
+    ) -> Option<Vec<(ElementId, [f64; 12])>> {
+        let mut parts = vec![];
+        for (items, frame) in sources {
+            // Only what is the same size all ways round can be put back.
+            let [x, y, z] = frame.axes.map(|a| a[0].hypot(a[1]).hypot(a[2]));
+            if (x - y).abs() > 1e-6 * x || (x - z).abs() > 1e-6 * x {
+                return None;
+            }
+            let kept = match self.kept_shapes.get(&items) {
+                Some(kept) => *kept,
+                None => {
+                    let read = self.descriptions();
+                    let all = items.iter().map(|i| {
+                        let color = self.shapes.color_of(*i);
+                        Some((read.whole(*i, &mut self.tally)?, color))
+                    });
+                    let all = all.collect::<Option<Vec<_>>>();
+                    let kept = all.map(|all| t.keep_received(Kept::Shape(all)));
+                    self.kept_shapes.insert(items, kept);
+                    kept
+                }
+            };
+            let [x, y, z] = frame.axes;
+            let all = [x, y, z, frame.origin].concat();
+            parts.push((kept?, all.try_into().ok()?));
+        }
+        Some(parts)
+    }
+
+    /// Keeps the shapes of rooms, as what goes round them here may not be the same.
+    /// Counts those that would have none to go back with.
+    fn keep_rooms(&mut self, t: &mut Transaction<'_>, model: &BuildingModel) -> Result<(), Error> {
+        for (id, made) in std::mem::take(&mut self.rooms) {
+            let Some(room) = model.rooms().get(&made) else {
+                continue;
+            };
+            let level = room.level;
+            let elevation = t.elevation(level)?;
+            let down = Frame {
+                origin: [0.0, 0.0, -elevation],
+                ..Frame::WORLD
+            };
+            let place = down.then(&self.frame(id));
+            let sources = self.shapes.sources(id).unwrap_or_default();
+            let sources = sources
+                .into_iter()
+                .map(|(items, f)| (items, place.then(&f)));
+            let parts = self.described(t, sources.collect());
+            let Some(parts) = parts.filter(|p| !p.is_empty()) else {
+                self.open_rooms += usize::from(room.enclosure().is_none());
+                continue;
+            };
+            let shape = ReceivedShape {
+                parts,
+                kind: level,
+                measured: measure_room(room, elevation),
+                colors: vec![],
+            };
+            let received = Received {
+                shape: Some(Box::new(shape)),
+                ..t.received(made).cloned().unwrap_or_default()
+            };
+            t.set_received(made, received)?;
+        }
+        Ok(())
     }
 
     fn received_type(&mut self, t: &mut Transaction<'_>, id: u64) -> ElementId {
@@ -790,12 +1024,14 @@ impl<'a> Import<'a> {
             tag: text(7),
             element_type: text(8),
             predefined: match entity.value(9) {
-                Value::Word(word) => {
+                // Other versions had other words.
+                Value::Word(word) if self.schema.starts_with("IFC4") => {
                     Some(word.clone()).filter(|w| Item::Word(w.clone()).is_sound(0))
                 }
                 _ => None,
             },
             data: self.keep_all(t, sets),
+            material: self.received_material(t, id),
         });
         let kept = t.keep_received(kind);
         self.kept_types.insert(id, kept);
@@ -823,8 +1059,10 @@ impl<'a> Import<'a> {
     }
 
     /// Says how large everything was, once it is all there.
-    fn keep_measures(&mut self, t: &mut Transaction<'_>, text: &str) -> Result<(), Error> {
-        for (id, measured) in measure(&BuildingModel::new(t)) {
+    fn keep_measures(&mut self, t: &mut Transaction<'_>) -> Result<(), Error> {
+        let model = BuildingModel::new(t);
+        self.keep_rooms(t, &model)?;
+        for (id, measured) in measure(&model) {
             if let Some(received) = t.received(id) {
                 let measured = Some(measured);
                 let received = Received {
@@ -834,10 +1072,13 @@ impl<'a> Import<'a> {
                 t.set_received(id, received)?;
             }
         }
-        let schema = text.split_once("FILE_SCHEMA").map_or("", |(_, rest)| rest);
-        let schema = schema.split('\'').nth(1).unwrap_or("").to_uppercase();
+        let lost = self.notes();
         if let Some(whole) = t.project().received {
-            t.set_received_project(ReceivedProject { schema, ..*whole })?;
+            t.set_received_project(ReceivedProject {
+                schema: self.schema.clone(),
+                lost,
+                ..*whole
+            })?;
         }
         Ok(())
     }
@@ -993,12 +1234,16 @@ impl<'a> Import<'a> {
             sloping |= slopes || part.clipped;
         }
         let sloping = sloping && !is_curtain;
-        // Steps in its top, a lean, and holes that are only in its faces are lost.
+        // Walls here have no steps in their top or holes that are only in their faces.
         let meshed = parts.iter().any(|p| matches!(p.shape, Shape::Mesh(_)));
         let footprint = line.length() * width;
         let volume: f64 = parts.iter().map(Part::volume).sum();
         let holed = !self.openings.contains_key(&id) && volume < footprint * (high - low) * 0.98;
         if meshed && !sloping && !is_curtain && (holed || on_top < footprint * 0.95) {
+            // No block can be cut by an opening, so one with any stays a wall.
+            if !self.openings.contains_key(&id) {
+                return Err(Error::InvalidValue("no wall here has that shape".into()));
+            }
             self.simplified += 1;
         }
         let top = self
@@ -1029,6 +1274,8 @@ impl<'a> Import<'a> {
         );
         if sloping || (top.is_none() && !is_curtain) {
             self.under_roofs.push(UnderRoof {
+                from: id,
+                cut: self.openings.contains_key(&id),
                 wall,
                 line,
                 width,
@@ -1115,7 +1362,36 @@ impl<'a> Import<'a> {
             set = self.entities.get(&set.value(0).reference()?)?;
         }
         if set.kind != "IFCMATERIALLAYERSET" {
-            return None;
+            // One material all the way through.
+            let mut only = set;
+            // One can be made of itself.
+            let mut depth = 0;
+            while only.kind != "IFCMATERIAL" {
+                depth += 1;
+                if depth > 8 {
+                    return None;
+                }
+                let mut parts = match only.kind.as_str() {
+                    "IFCMATERIALLIST" => only.value(0).references(),
+                    "IFCMATERIALCONSTITUENTSET" => only.value(2).references(),
+                    _ => return None,
+                };
+                let part = self
+                    .entities
+                    .get(&parts.next().filter(|_| parts.next().is_none())?)?;
+                only = match part.kind.as_str() {
+                    "IFCMATERIALCONSTITUENT" => self.entities.get(&part.value(2).reference()?)?,
+                    "IFCMATERIAL" => part,
+                    _ => return None,
+                };
+            }
+            let name = only.value(0).text().map(str::trim);
+            let name = name.filter(|n| !n.is_empty() && *n != UNSPECIFIED)?;
+            let layer = Layer {
+                material: self.material(t, name),
+                ..Layer::new(LayerFunction::Structure, width)
+            };
+            return WallStructure::new(vec![], vec![layer], vec![]).ok();
         }
         let mut layers = vec![];
         for layer in set.value(0).references() {
@@ -1198,7 +1474,23 @@ impl<'a> Import<'a> {
                 done.is_ok()
             });
             if !attached {
-                self.simplified += usize::from(wall.sloping);
+                // It keeps its slope as a block, but no block can be cut by an opening.
+                let as_block = wall.sloping && !wall.cut;
+                let done = as_block
+                    && doc
+                        .transact("Import IFC", |t| {
+                            t.delete(wall.wall)?;
+                            let own = self.entity(wall.from).value(0).text();
+                            own.map(|own| self.ids.remove(own));
+                            self.component(t, wall.from)?;
+                            self.bound_rooms(t, wall.from);
+                            Ok(())
+                        })
+                        .is_ok();
+                if done {
+                    self.count_block(wall.from, "no roof here fits their top");
+                }
+                self.simplified += usize::from(wall.sloping && !done);
                 continue;
             }
             // By itself it would most likely go up to the storey.
@@ -1251,12 +1543,19 @@ impl<'a> Import<'a> {
         let Some([low, high]) = extent(&parts) else {
             return false;
         };
-        let points = parts.iter().flat_map(Part::points);
-        let along = points.map(|p| line.distance_along(p));
+        let points = || parts.iter().flat_map(Part::points);
+        let along = points().map(|p| line.distance_along(p));
         let from = along.clone().fold(f64::MAX, f64::min);
         let to = along.fold(f64::MIN, f64::max);
+        let across = points().map(|p| line.left_of(p));
+        let deep = across.clone().fold(f64::MIN, f64::max) - across.fold(f64::MAX, f64::min);
+        let volume: f64 = parts.iter().map(Part::volume).sum();
+        // Every opening here is a rectangle.
+        let is_odd = !line.is_arc() && volume < (to - from) * (high - low) * deep * 0.98;
         let Some(filling) = filling else {
-            return self.cut(t, key, id, [from, to], [low, high]);
+            let done = self.cut(t, key, id, [from, to], [low, high]);
+            self.odd_openings += usize::from(done && is_odd);
+            return done;
         };
         let (middle, sill) = ((from + to) / 2.0, low - elevation);
         let size = [round(to - from), round(high - low)];
@@ -1286,6 +1585,7 @@ impl<'a> Import<'a> {
             self.mark(t, filling, placed);
             self.receive(t, Some(filling), Some(id), placed);
             self.take(key, size);
+            self.odd_openings += usize::from(is_odd);
         }
         placed.is_ok()
     }
@@ -1737,43 +2037,63 @@ impl<'a> Import<'a> {
         };
         let mut simplified = false;
         let mut solids = vec![];
+        let (sin, cos) = angle.sin_cos();
+        let local = |[x, y, z]: [f64; 3]| {
+            let (x, y) = (x - origin[0], y - origin[1]);
+            let own = [x * cos + y * sin, y * cos - x * sin, z - origin[2]];
+            own.map(round)
+        };
+        let meshed = |mesh: &Mesh| {
+            let points = mesh.points.iter().map(|p| local(*p)).collect();
+            let number = |l: &Vec<usize>| l.iter().map(|i| *i as u32).collect();
+            let faces = mesh.faces.iter().map(|f| f.iter().map(number).collect());
+            let made = paramaxis_core::Mesh::new(points, faces.collect());
+            made.ok().map(|m| SolidShape::Mesh(Arc::new(m)))
+        };
         for part in &parts {
-            let (outline, [from, to]) = match &part.shape {
-                Shape::Upright { outline, holes, .. } => {
-                    simplified |= !holes.is_empty();
-                    (Some(outline.clone()), part.heights())
-                }
-                Shape::Mesh(mesh) => {
-                    simplified = true;
-                    (mesh.hull(), part.heights())
-                }
-            };
             simplified |= part.clipped;
-            let (sin, cos) = angle.sin_cos();
-            let local = outline.map(|o| {
-                let o = o.into_iter().map(|p| {
-                    let (x, y) = (p.x - origin[0], p.y - origin[1]);
-                    Point2::new(round(x * cos + y * sin), round(y * cos - x * sin))
-                });
-                o.collect()
-            });
-            let Some(outline) = local.and_then(tidy).filter(|o| area(o).abs() > 1.0) else {
+            let shape = match &part.shape {
+                Shape::Upright {
+                    outline,
+                    holes,
+                    low,
+                    high,
+                } if holes.is_empty() => {
+                    let flat = outline.iter().map(|p| local([p.x, p.y, 0.0]));
+                    let flat = tidy(flat.map(|p| Point2::new(p[0], p[1])).collect());
+                    let [from, to] = [low, high].map(|z| round(z - origin[2]));
+                    flat.filter(|o| area(o).abs() > 1.0 && to - from >= 1.0)
+                        .map(|outline| SolidShape::Extrusion {
+                            corners: outline
+                                .iter()
+                                .map(|p| [p.x.to_string(), p.y.to_string()])
+                                .collect(),
+                            from: from.to_string(),
+                            to: to.to_string(),
+                        })
+                }
+                Shape::Upright {
+                    outline,
+                    holes,
+                    low,
+                    high,
+                } => {
+                    let base = Frame {
+                        origin: [0.0, 0.0, *low],
+                        ..Frame::WORLD
+                    };
+                    let up = [0.0, 0.0, high - low];
+                    let mesh = pushed(&base, outline.clone(), holes.clone(), up);
+                    mesh.as_ref().and_then(meshed)
+                }
+                Shape::Mesh(mesh) => meshed(mesh),
+            };
+            let Some(shape) = shape else {
                 continue;
             };
-            let (from, to) = (round(from - origin[2]), round(to - origin[2]));
-            if to - from < 1.0 {
-                continue;
-            }
             solids.push(Solid {
                 name: format!("Part {}", solids.len() + 1),
-                shape: SolidShape::Extrusion {
-                    corners: outline
-                        .iter()
-                        .map(|p| [p.x.to_string(), p.y.to_string()])
-                        .collect(),
-                    from: from.to_string(),
-                    to: to.to_string(),
-                },
+                shape,
                 color: part.color.unwrap_or(GREY),
                 visible: String::new(),
                 material: String::new(),
@@ -1798,7 +2118,10 @@ impl<'a> Import<'a> {
             "IFCLIGHTFIXTURE" => Category::LightingFixtures,
             _ => Category::GenericModels,
         };
-        let key = format!("{category:?} {solids:?}");
+        // Some are far too long to keep as they are.
+        let mut key = DefaultHasher::new();
+        format!("{category:?} {solids:?}").hash(&mut key);
+        let key = format!("{:x}", key.finish());
         let kind = match self.made_types.get(&key) {
             Some(kind) => *kind,
             None => {
@@ -1824,6 +2147,21 @@ impl<'a> Import<'a> {
         }
         self.mark(t, id, placed);
         self.receive(t, Some(id), None, placed);
+        let turned = Frame {
+            axes: [[cos, sin, 0.0], [-sin, cos, 0.0], [0.0, 0.0, 1.0]],
+            origin,
+        };
+        let shape = self.received_shape(t, id, kind, &invert(&turned));
+        let of = self.types.get(&id).and_then(|t| self.entities.get(t));
+        let class = self.descriptions().class(id, of.map(|e| e.kind.as_str()));
+        if let Some(received) = t.received(placed).cloned() {
+            let received = Received {
+                class,
+                shape,
+                ..received
+            };
+            t.set_received(placed, received)?;
+        }
         if category == Category::Columns {
             self.keep_load_bearing(t, id, placed);
         }
@@ -1905,6 +2243,7 @@ impl<'a> Import<'a> {
                 continue;
             };
             self.receive(t, Some(id), None, room);
+            self.rooms.push((id, room));
             let e = self.entity(id);
             for (parameter, i) in [(BuiltIn::Number, 2), (BuiltIn::Name, 7)] {
                 if let Some(text) = e.value(i).text().filter(|t| !t.trim().is_empty()) {

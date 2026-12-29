@@ -209,6 +209,7 @@ impl Frame {
 
 pub(crate) fn prism(outline: Loop, low: f64, high: f64, color: Color) -> Prism {
     Prism {
+        mesh: None,
         inside: None,
         part: None,
 

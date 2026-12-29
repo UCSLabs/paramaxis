@@ -3,6 +3,7 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -16,8 +17,8 @@ use crate::slab::signed_area;
 use crate::transaction::Transaction;
 use crate::{
     BuiltIn, Category, Color, DataType, Design, DetailLevel, Document, ElementId, Error,
-    FamilyKind, Levels, Line2, Loop, NewParameter, ParameterScope, Point2, Result, Sides, Sight,
-    Texture, Value,
+    FamilyKind, Levels, Line2, Loop, Mesh, NewParameter, ParameterScope, PlacedMesh, Point2,
+    Result, Sides, Sight, Texture, Value,
 };
 
 /// One part of a family. Its sizes are formulas, in which a number without a
@@ -153,6 +154,8 @@ pub enum SolidShape {
         height: String,
         says: String,
     },
+    /// Any shape at all, as another program made it. It has no formulas.
+    Mesh(Arc<Mesh>),
 }
 
 /// A line that plans show for something placed, where it was drawn as part of
@@ -197,6 +200,9 @@ pub struct Prism {
     pub levels: Levels,
     /// The object style of the subcategory that it is drawn as, if any.
     pub part: Option<ElementId>,
+    /// Its real shape, if it is not upright. The rest is then what that covers
+    /// as seen from above, between its lowest and highest points.
+    pub mesh: Option<PlacedMesh>,
 }
 
 /// The look of the sides of a solid that face one way in plan.
@@ -218,6 +224,27 @@ impl Prism {
     pub fn is_on_plan(&self, cut: f64) -> bool {
         let (low, high) = self.extent();
         self.in_plan || self.when_cut && low <= cut && high >= cut
+    }
+
+    pub fn volume(&self) -> f64 {
+        if let Some(mesh) = &self.mesh {
+            return mesh.mesh.volume();
+        }
+        let (low, high) = self.extent();
+        signed_area(&self.outline).abs() * (high - low)
+    }
+
+    /// What a plan cut at an elevation shows of it, holes included.
+    pub fn in_plan_at(&self, cut: f64) -> Vec<Loop> {
+        let Some(mesh) = &self.mesh else {
+            return vec![self.outline.clone()];
+        };
+        let (low, high) = self.extent();
+        match low < cut && cut < high {
+            // What is lower can be wider, as a desk with a screen on it.
+            true => mesh.between(low, cut),
+            false => mesh.from_above(),
+        }
     }
 
     /// How much higher a point in plan is than the first corner.
@@ -418,6 +445,7 @@ impl SolidShape {
             Self::Line { path } => path.iter().flatten().collect(),
             Self::Arc { centre, from, to } => centre.iter().chain(from).chain(to).collect(),
             Self::Words { at, height, .. } => at.iter().chain([height]).collect(),
+            Self::Mesh(_) => vec![],
         }
     }
 
@@ -472,6 +500,7 @@ impl SolidShape {
             Self::Line { path } => path.iter_mut().flatten().collect(),
             Self::Arc { centre, from, to } => centre.iter_mut().chain(from).chain(to).collect(),
             Self::Words { at, height, .. } => at.iter_mut().chain([height]).collect(),
+            Self::Mesh(_) => vec![],
         }
     }
 
@@ -490,6 +519,7 @@ impl SolidShape {
                 pairs(path.len())
             }
             Self::Arc { .. } => pairs(3),
+            Self::Mesh(_) => vec![],
         }
     }
 
@@ -804,7 +834,7 @@ fn hollowed(from: Prism, void: &Prism) -> Vec<Prism> {
     let (solid, hole) = ([from.outline.clone()], [void.outline.clone()]);
     let apart = high - low < 1e-6 || crate::cut::pieces(&solid, &hole, true).is_empty();
     // Those whose tops are not over their bottoms stay whole.
-    if apart || from.top.is_some() {
+    if apart || from.top.is_some() || from.mesh.is_some() {
         return vec![from];
     }
     let between = |low: f64, high: f64| {
@@ -1082,7 +1112,17 @@ impl Document {
             let values = solid.shape.formulas().into_iter().map(length);
             let values: Vec<f64> = values.collect::<Result<_>>().map_err(named)?;
             solid.shape.check_lists().map_err(named)?;
-            let built = solid.shape.build(&values);
+            let mesh = match &solid.shape {
+                SolidShape::Mesh(mesh) => Some(PlacedMesh::new(mesh.clone())),
+                _ => None,
+            };
+            let built = match &mesh {
+                Some(m) => {
+                    let [low, high] = m.mesh.heights();
+                    vec![(m.outline(), None, low, high)]
+                }
+                None => solid.shape.build(&values),
+            };
             let solid_enough = |(outline, top, low, high): &(Loop, Option<Loop>, f64, f64)| {
                 let areas = [Some(outline), top.as_ref()].into_iter().flatten();
                 let mut areas = areas.map(|l| match l.len() {
@@ -1098,7 +1138,8 @@ impl Document {
                         | SolidShape::Revolve { .. }
                 );
                 let least = if sliced { 0.01 } else { MIN_SIZE };
-                areas.any(|a| a >= MIN_SIZE * MIN_SIZE) && high - low >= least
+                // What another program made can be a sheet with no thickness.
+                mesh.is_some() || areas.any(|a| a >= MIN_SIZE * MIN_SIZE) && high - low >= least
             };
             if built.is_empty() || !built.iter().all(solid_enough) {
                 return Err(Error::InvalidValue(format!(
@@ -1122,7 +1163,7 @@ impl Document {
             );
             let built = built.into_iter().map(|(outline, top, low, high)| Prism {
                 inside: None,
-
+                mesh: mesh.clone(),
                 top,
                 outline,
                 low,
@@ -1147,7 +1188,7 @@ impl Document {
                 continue;
             }
             for void in built {
-                if void.top.is_some() {
+                if void.top.is_some() || void.mesh.is_some() {
                     return Err(Error::InvalidValue(format!(
                         "{:?} cannot be a void, as its sides are not upright",
                         solid.name
@@ -1367,6 +1408,7 @@ impl Document {
             Prism {
                 outline: placed(&prism.outline),
                 top: prism.top.as_ref().map(placed),
+                mesh: (prism.mesh.as_ref()).map(|m| m.placed(position, bottom, along, mirrored)),
                 low: prism.low + bottom,
                 high: prism.high + bottom,
                 sides: Sides {
@@ -1386,6 +1428,13 @@ impl Document {
             lines: lines.collect(),
             cloud: None,
         })
+    }
+
+    /// Where the origin of what something was placed from is: in plan, its
+    /// elevation, which way its x runs, and whether that is turned over.
+    pub fn component_place(&self, id: ElementId) -> Option<(Point2, f64, f64, bool)> {
+        let c = self.component(id).ok()?;
+        Some((c.position, self.elevation(id).ok()?, c.rotation, c.mirrored))
     }
 
     /// One thing placed from a family with parts, as built.

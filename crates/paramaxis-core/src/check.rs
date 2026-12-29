@@ -87,16 +87,26 @@ impl BuildingModel {
             return vec![];
         };
         let slices = |p: &crate::Prism| -> Vec<Block> {
-            let count = ((p.high - p.low) / 250.0).ceil().clamp(1.0, 40.0);
+            // All that a mesh covers between two heights counts, so those are closer.
+            let (each, most) = match p.mesh {
+                Some(_) => (100.0, 60.0),
+                None => (250.0, 40.0),
+            };
+            let count = ((p.high - p.low) / each).ceil().clamp(1.0, most);
             let step = (p.high - p.low) / count;
             let slice = |i: u32| {
                 let low = p.low + step * f64::from(i);
-                Block::new(vec![p.outline_at(low + step / 2.0)], low, low + step)
+                let outlines = match &p.mesh {
+                    Some(mesh) => mesh.between(low, low + step),
+                    None => vec![p.outline_at(low + step / 2.0)],
+                };
+                Block::new(outlines, low, low + step)
             };
             (0..count as u32).filter_map(slice).collect()
         };
-        let (leaning, plain): (Vec<_>, Vec<_>) =
-            component.real_parts().partition(|p| p.top.is_some());
+        let (leaning, plain): (Vec<_>, Vec<_>) = component
+            .real_parts()
+            .partition(|p| p.top.is_some() || p.mesh.is_some());
         let leaning: Vec<_> = leaning.into_iter().flat_map(slices).collect();
         let blocks = plain.into_iter().flat_map(|prism| {
             let (low, high) = prism.extent();

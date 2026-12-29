@@ -3,9 +3,9 @@
 
 use std::collections::HashMap;
 
-use paramaxis_core::{BuildingModel, ElementId, Item, Point2};
+use paramaxis_core::{BuildingModel, Color, ElementId, Enclosure, Item, Point2, Prism, RoomShape};
 
-use crate::step::{Entities, Entity, Value, Writer, list, text};
+use crate::step::{Entities, Entity, Ref, Value, Writer, list, text};
 
 /// Sets that this program writes itself, from what it knows.
 pub const OWN_SET: &str = "Paramaxis";
@@ -49,10 +49,10 @@ impl Units {
     }
 }
 
-/// How much may be kept of one set, and of a file besides what its size allows.
+/// How much may be kept of one thing, and of a file besides what its size allows.
 /// What entities refer to is kept with each of them, so a small file could
 /// otherwise come to more than there is memory for.
-const SET_LIMIT: usize = 100_000;
+const LIMIT: usize = 1_000_000;
 const FILE_LIMIT: usize = 1_000_000;
 
 /// What is left out, and how many more values may be kept.
@@ -62,10 +62,28 @@ pub struct Tally {
 }
 
 impl Tally {
+    /// Takes one more value, if there may be one.
+    pub fn take(&mut self) -> Option<()> {
+        self.left = self.left.checked_sub(1)?;
+        Some(())
+    }
+
+    /// Reads one thing, and gives it if it is not too large and can be saved.
+    pub fn limited(&mut self, read: impl FnOnce(&mut Self) -> Option<Item>) -> Option<Item> {
+        let before = self.left;
+        let allowed = before.min(LIMIT);
+        self.left = allowed;
+        let found = read(self);
+        let is_over = self.left == 0;
+        self.left += before - allowed;
+        // Files with anything else are refused when they are opened.
+        found.filter(|item| !is_over && item.is_sound(0))
+    }
+
     pub fn new(entities: &Entities) -> Self {
         Self {
             lost: 0,
-            left: FILE_LIMIT + 20 * entities.len(),
+            left: FILE_LIMIT + 50 * entities.len(),
         }
     }
 }
@@ -129,14 +147,7 @@ fn length_of(kind: &str) -> Option<usize> {
 /// An entity with all that it refers to, or nothing if that is not something
 /// that can be kept. Properties that cannot are left out and counted.
 pub fn whole(entities: &Entities, id: u64, units: &Units, tally: &mut Tally) -> Option<Item> {
-    let before = tally.left;
-    let allowed = before.min(SET_LIMIT);
-    tally.left = allowed;
-    let found = thing(entities, id, units, tally, 0);
-    let is_over = tally.left == 0;
-    tally.left += before - allowed;
-    // Files with anything else are refused when they are opened.
-    found.filter(|item| !is_over && item.is_sound(0))
+    tally.limited(|tally| thing(entities, id, units, tally, 0))
 }
 
 fn thing(
@@ -228,7 +239,7 @@ fn item(
     tally: &mut Tally,
     depth: usize,
 ) -> Option<Item> {
-    tally.left = tally.left.checked_sub(1)?;
+    tally.take()?;
     Some(match value {
         Value::Ref(id) => match thing(entities, *id, units, tally, depth + 1) {
             None if entities
@@ -299,14 +310,19 @@ pub fn write_item(w: &mut Writer, item: &Item, root: Option<&str>) -> String {
                 // Worked out from the rest.
                 *first = "*".into();
             }
+            if kind == "IFCORIENTEDEDGE" {
+                values[..2].fill("*".into());
+            }
             if let Some(root) = root {
                 values.insert(0, root.into());
                 return w.add(format!("{kind}{}", list(values))).to_string();
             }
             let entity = format!("{kind}{}", list(values));
-            // A property or quantity may only be part of one thing.
-            let is_shared = kind.contains("UNIT") || kind.starts_with("IFCCLASSIFICATION");
-            match is_shared || kind == "IFCDIMENSIONALEXPONENTS" {
+            // A property, quantity or part of a material may only be part of one thing.
+            let is_own = kind.contains("PROPERTY")
+                || kind.contains("QUANTITY")
+                || kind.starts_with("IFCMATERIAL") && kind != "IFCMATERIAL";
+            match !is_own {
                 true => w.add_once(entity),
                 false => w.add(entity),
             }
@@ -314,6 +330,15 @@ pub fn write_item(w: &mut Writer, item: &Item, root: Option<&str>) -> String {
         }
         Item::Missing => "$".into(),
     }
+}
+
+/// The same for something that nothing else is to share, as it has a style.
+pub fn write_whole(w: &mut Writer, item: &Item) -> Ref {
+    let Item::Thing(kind, items) = item else {
+        return w.add("IFCDIRECTION((0.,0.,1.))");
+    };
+    let values: Vec<_> = items.iter().map(|i| write_item(w, i, None)).collect();
+    w.add(format!("{kind}{}", list(values)))
 }
 
 /// Corners of a box round something, and its volume.
@@ -336,12 +361,6 @@ impl Measured {
     }
 }
 
-fn area(points: &[Point2]) -> f64 {
-    let next = points.iter().cycle().skip(1);
-    let twice = points.iter().zip(next).map(|(a, b)| a.x * b.y - b.x * a.y);
-    twice.sum::<f64>().abs() / 2.0
-}
-
 /// Where everything is and how large, to tell later what has been edited.
 pub fn measure(model: &BuildingModel) -> HashMap<ElementId, [f64; 7]> {
     let mut all: HashMap<ElementId, Measured> = HashMap::new();
@@ -350,7 +369,7 @@ pub fn measure(model: &BuildingModel) -> HashMap<ElementId, [f64; 7]> {
         for p in component.real_parts() {
             let (low, high) = p.extent();
             m.add(&p.outline, low, high);
-            m.1 += area(&p.outline) * (high - low);
+            m.1 += p.volume();
         }
     }
     for (id, wall) in model.walls() {
@@ -392,6 +411,84 @@ pub fn measure(model: &BuildingModel) -> HashMap<ElementId, [f64; 7]> {
     all.collect()
 }
 
+/// Numbers that are only alike for parts of a family with the same shape, as two
+/// can be as large as each other. Every corner counts by a different amount.
+/// Sums can be compared with a little to spare, which a hash cannot.
+pub fn measure_parts(parts: &[Prism]) -> [f64; 7] {
+    let (mut sums, mut count) = ([0.0; 6], 0.0_f64);
+    let mut add = |values: [f64; 4]| {
+        count += 1.0;
+        let share = 1.0 + (count * 0.618_033_988_749_895).fract();
+        for (sum, v) in sums.iter_mut().zip(values) {
+            *sum += v * share;
+        }
+        sums[4] = count;
+    };
+    for p in parts {
+        let Some(mesh) = &p.mesh else {
+            for (on, z) in [(&p.outline[..], p.low), (p.top_outline(), p.high)] {
+                for (q, foot) in on.iter().zip(&p.outline) {
+                    add([q.x, q.y, z + p.rise_at(*foot), 0.0]);
+                }
+            }
+            continue;
+        };
+        for [x, y, z] in mesh.points() {
+            add([x, y, z, 0.0]);
+        }
+        for l in mesh.mesh.faces().iter().flatten() {
+            for i in l {
+                add([0.0, 0.0, 0.0, f64::from(*i)]);
+            }
+            // Where one ends and the next starts.
+            add([0.0, 0.0, 0.0, -1.0]);
+        }
+    }
+    let [a, b, c, d, e, f] = sums;
+    [a, b, c, d, e, f, parts.iter().map(Prism::volume).sum()]
+}
+
+/// Where a room was placed, and how what is round it lies about that. If there
+/// is nothing all round, then its bottom and top from its level.
+pub fn measure_room(room: &RoomShape, elevation: f64) -> [f64; 7] {
+    let Point2 { x, y } = room.position;
+    match room.enclosure() {
+        Some(space) => {
+            let [across, up, spread] = lie(space, room.position);
+            [x, y, 0.0, 0.0, across, up, spread]
+        }
+        None => {
+            let [low, high] = [room.bottom, room.top].map(|z| z - elevation);
+            [x, y, low, high, 0.0, 0.0, 0.0]
+        }
+    }
+}
+
+/// Where the middle of a space is from a point, and how far it spreads about
+/// that point. Two as large as each other seldom have both alike, and it does
+/// not matter which corner is first.
+fn lie(space: &Enclosure, from: Point2) -> [f64; 3] {
+    let mut sums = [0.0; 3];
+    // Islands run the other way, so they are taken off.
+    for l in std::iter::once(&space.outline).chain(&space.islands) {
+        for (a, b) in l.iter().zip(l.iter().cycle().skip(1)) {
+            let (ax, ay, bx, by) = (a.x - from.x, a.y - from.y, b.x - from.x, b.y - from.y);
+            let twice = ax * by - bx * ay;
+            sums[0] += (ax + bx) * twice / 6.0;
+            sums[1] += (ay + by) * twice / 6.0;
+            let square = ax * (ax + bx) + bx * bx + ay * (ay + by) + by * by;
+            sums[2] += square * twice / 12.0;
+        }
+    }
+    let area = space.area().max(1.0);
+    [sums[0] / area, sums[1] / area, sums[2]]
+}
+
+/// The colour of each part of a family.
+pub fn colors(parts: &[Prism]) -> Vec<Color> {
+    parts.iter().map(|p| p.color).collect()
+}
+
 /// Whether two measurements are of the same thing in the same place.
 pub fn is_same(a: &[f64; 7], b: &[f64; 7]) -> bool {
     let corners = a[..6].iter().zip(&b[..6]);
@@ -406,7 +503,10 @@ pub fn type_kind(kind: &str) -> (String, &'static str) {
         "IFCDOOR" | "IFCWINDOW" => ".NOTDEFINED.,.NOTDEFINED.,$,$",
         "IFCFURNITURE" => ".NOTDEFINED.,$",
         "IFCREINFORCINGBAR" => ".NOTDEFINED.,$,$,$,$,$,$",
+        "IFCREINFORCINGMESH" => ".NOTDEFINED.,$,$,$,$,$,$,$,$,$,$",
+        "IFCMECHANICALFASTENER" => ".NOTDEFINED.,$,$",
         "IFCSPACE" => ".NOTDEFINED.,$",
+        "IFCFURNISHINGELEMENT" | "IFCDISTRIBUTIONELEMENT" | "IFCCIVILELEMENT" => "",
         _ => ".NOTDEFINED.",
     };
     (format!("{kind}TYPE"), after)
@@ -415,4 +515,36 @@ pub fn type_kind(kind: &str) -> (String, &'static str) {
 /// Text, if there is any.
 pub fn or_none(value: Option<&str>) -> String {
     value.map_or("$".into(), text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spaces_of_one_size_lie_in_their_own_ways() {
+        let space = |corners: &[(f64, f64)]| Enclosure {
+            outline: corners.iter().map(|(x, y)| Point2::new(*x, *y)).collect(),
+            islands: vec![],
+        };
+        let left = [(0., 0.), (4., 0.), (4., 1.), (1., 1.), (1., 4.), (0., 4.)];
+        let right = [(0., 0.), (4., 0.), (4., 4.), (3., 4.), (3., 1.), (0., 1.)];
+        let large = |c: [(f64, f64); 6]| c.map(|(x, y)| (x * 1000.0, y * 1000.0));
+        let from = Point2::new(2000.0, 500.0);
+        let [a, b] = [large(left), large(right)].map(|c| lie(&space(&c), from));
+        assert!((a[0] + b[0]).abs() < 1e-6 && a[0] < -500.0, "{a:?} {b:?}");
+        // Another corner first is still the same.
+        let mut turned = large(left);
+        turned.rotate_left(2);
+        let same = lie(&space(&turned), from);
+        assert!(
+            a.iter()
+                .zip(same)
+                .all(|(a, b)| (a - b).abs() <= 1e-9 * a.abs())
+        );
+        // A square about its own middle.
+        let square = [(0., 0.), (6., 0.), (6., 6.), (0., 6.)];
+        let [x, y, spread] = lie(&space(&square), Point2::new(3.0, 3.0));
+        assert!(x.abs() + y.abs() < 1e-9 && (spread - 216.0).abs() < 1e-9);
+    }
 }

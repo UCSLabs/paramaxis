@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::model::Record;
-use crate::{Document, ElementId, Error, ProjectInfo, Result, Transaction};
+use crate::{Color, Document, ElementId, Error, ProjectInfo, Result, Transaction};
 
 /// Anything that an IFC file says, with what it refers to inside it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -189,14 +189,35 @@ pub struct ReceivedType {
     pub predefined: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub data: Vec<ElementId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material: Option<ElementId>,
 }
 
 /// Something that elements share, once for all of them.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Kept {
     /// A set of properties or quantities, or a classification.
+    /// Or a material, with its layers and so on.
     Data(Item),
     Type(ReceivedType),
+    /// What a shape was described with, and the colour of each part of it.
+    Shape(Vec<(Item, Option<Color>)>),
+}
+
+/// How the shape of an element was described, which can say more than the solid
+/// made from it here.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReceivedShape {
+    /// Descriptions, and where each goes in the family made for it here: its
+    /// three axes, and then its origin.
+    pub parts: Vec<(ElementId, [f64; 12])>,
+    /// The type made for it here, or the level of a room.
+    pub kind: ElementId,
+    /// What the corners of that add up to, and the colour of each part, to tell
+    /// whether it has been edited. For a room, the point that it was placed by,
+    /// with how what is round it lies, or else its bottom and top.
+    pub measured: [f64; 7],
+    pub colors: Vec<Color>,
 }
 
 /// What one element came with.
@@ -223,6 +244,14 @@ pub struct Received {
     /// Where it was and how large, to tell whether it has been edited.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub measured: Option<[f64; 7]>,
+    /// What kind of thing it is there, with what only that kind has, if it is
+    /// only a shape here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub class: Option<Item>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material: Option<ElementId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shape: Option<Box<ReceivedShape>>,
     /// The hole that it is in, or is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opening: Option<Box<Received>>,
@@ -244,7 +273,7 @@ impl Received {
 
     fn all_data(&self) -> impl Iterator<Item = ElementId> {
         let hole = self.opening.iter().flat_map(|o| &o.data);
-        self.data.iter().chain(hole).copied()
+        self.data.iter().chain(hole).chain(&self.material).copied()
     }
 
     fn all_ids(&self) -> impl Iterator<Item = &str> {
@@ -276,6 +305,9 @@ pub struct ReceivedProject {
     pub units: Vec<Item>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<Origin>,
+    /// What could not be kept, as people were told when it was opened.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lost: Vec<String>,
 }
 
 /// Whether text can be the identifier of something in an IFC file.
@@ -309,7 +341,7 @@ impl Document {
                 Record::Instance(i) => (i.received.as_deref(), None, None),
                 Record::Received(kept) => match &**kept {
                     Kept::Type(kind) => (None, kind.global_id.as_deref(), None),
-                    Kept::Data(_) => (None, None, None),
+                    Kept::Data(_) | Kept::Shape(_) => (None, None, None),
                 },
                 Record::Project(p) => (None, None, p.received.as_deref()),
                 _ => (None, None, None),
@@ -320,22 +352,30 @@ impl Document {
         })
     }
 
-    pub fn received_data(&self, id: ElementId) -> Option<&Item> {
+    fn kept(&self, id: ElementId) -> Option<&Kept> {
         match self.record(id) {
-            Ok(Record::Received(kept)) => match &**kept {
-                Kept::Data(item) => Some(item),
-                Kept::Type(_) => None,
-            },
+            Ok(Record::Received(kept)) => Some(kept),
+            _ => None,
+        }
+    }
+
+    pub fn received_data(&self, id: ElementId) -> Option<&Item> {
+        match self.kept(id)? {
+            Kept::Data(item) => Some(item),
+            _ => None,
+        }
+    }
+
+    pub fn received_shape(&self, id: ElementId) -> Option<&[(Item, Option<Color>)]> {
+        match self.kept(id)? {
+            Kept::Shape(items) => Some(items),
             _ => None,
         }
     }
 
     pub fn received_type(&self, id: ElementId) -> Option<&ReceivedType> {
-        match self.record(id) {
-            Ok(Record::Received(kept)) => match &**kept {
-                Kept::Type(kind) => Some(kind),
-                Kept::Data(_) => None,
-            },
+        match self.kept(id)? {
+            Kept::Type(kind) => Some(kind),
             _ => None,
         }
     }
@@ -409,6 +449,16 @@ impl Document {
                         continue;
                     };
                     check(received)?;
+                    if received.class.as_ref().is_some_and(|c| !c.is_sound(0)) {
+                        return bad("the kind that an element came as is not valid");
+                    }
+                    if let Some(shape) = &received.shape {
+                        let mut numbers = shape.parts.iter().flat_map(|(_, frame)| frame);
+                        let there = |(id, _): &(ElementId, _)| self.received_shape(*id).is_some();
+                        if !numbers.all(|v| v.is_finite()) || !shape.parts.iter().all(there) {
+                            return bad("the shape that came with an element is not valid");
+                        }
+                    }
                     if let Some([theirs, _]) = received.kind
                         && self.received_type(theirs).is_none()
                     {
@@ -419,11 +469,15 @@ impl Document {
                     Kept::Data(item) if !item.is_sound(0) => {
                         return bad("data that came with an element is not valid");
                     }
+                    Kept::Shape(items) if !items.iter().all(|(i, _)| i.is_sound(0)) => {
+                        return bad("a shape that came with an element is not valid");
+                    }
                     Kept::Type(_) => {
                         let kind = self.received_type(id).expect("it is one");
                         let received = Received {
                             global_id: kind.global_id.clone(),
                             data: kind.data.clone(),
+                            material: kind.material,
                             ..Received::default()
                         };
                         check(&received)?;
@@ -432,7 +486,7 @@ impl Document {
                             return bad("the type that came with an element is not valid");
                         }
                     }
-                    Kept::Data(_) => {}
+                    Kept::Data(_) | Kept::Shape(_) => {}
                 },
                 _ => {}
             }

@@ -116,6 +116,15 @@ pub(crate) fn union(outlines: &[Loop]) -> Vec<Loop> {
     loops.filter(|l| signed_area(l).abs() > 1.0).collect()
 }
 
+/// What loops cover together, where those that run clockwise are holes.
+pub(crate) fn covered(loops: &[Loop]) -> Vec<Loop> {
+    let nothing: Vec<Contour> = vec![];
+    let merged = contours(loops).overlay(&nothing, OverlayRule::Union, FillRule::NonZero);
+    let back = |c: Contour| -> Loop { c.into_iter().map(|[x, y]| Point2::new(x, y)).collect() };
+    let loops = merged.into_iter().flatten().map(back);
+    loops.filter(|l| signed_area(l).abs() > 1.0).collect()
+}
+
 /// Divides a shape until none of its parts has a hole.
 fn without_holes(shape: Vec<Loop>) -> Vec<Loop> {
     let Some(hole) = shape.get(1) else {

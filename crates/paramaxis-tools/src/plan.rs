@@ -436,11 +436,12 @@ pub fn components_on(
             None => {
                 let climbs = matches!(c.category, Category::Stairs | Category::Ramps);
                 let cut = bottom + cut_height;
-                let outline = |p: &Prism| match climbs {
-                    true => below_cut(p, cut),
-                    false => p.outline.clone(),
+                let outlines = |p: &Prism| match climbs {
+                    true => vec![below_cut(p, cut)],
+                    false => p.in_plan_at(cut),
                 };
-                let loops = parts.into_iter().map(|p| (outline(p), p.part));
+                let loops = parts.into_iter();
+                let loops = loops.flat_map(|p| outlines(p).into_iter().map(|l| (l, p.part)));
                 loops.filter(|(l, _)| l.len() > 2).unzip()
             }
         };

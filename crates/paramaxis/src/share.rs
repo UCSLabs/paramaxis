@@ -517,7 +517,10 @@ impl App {
             }
             Page::Revisions => self.review.revisions = crate::revisions::Draft::new(&self.doc),
             Page::Detail => self.review.detail = crate::detail_levels::Draft::new(&self.doc),
-            Page::Ifc => self.review.ifc = Default::default(),
+            Page::Ifc => {
+                self.review.ifc = Default::default();
+                self.find_left_out();
+            }
             Page::Measuring => self.review.measuring = Default::default(),
             Page::CadSetups => self.review.cad = Default::default(),
             // It opens only if there is something to tag.
