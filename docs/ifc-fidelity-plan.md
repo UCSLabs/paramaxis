@@ -88,6 +88,8 @@ need 4. Steps 6 and 7 also need the matching rule from step 5.
 ### Found by the second part of the fourth round (28 December 2026)
 
 A new model from Revit with one of nearly everything, and a copy with six edits.
+The first is a test now (`Sample-Details-IFC4.ifc`), which lists what is still lost: take its numbers
+down with each step.
 
 - Revit does as R5 says: the part of a split wall with its start keeps the GlobalId, and copies get
   new ones, as do their openings.

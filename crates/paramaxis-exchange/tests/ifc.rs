@@ -2530,12 +2530,76 @@ ENDSEC;\nEND-ISO"
     assert!(!is_kept(&doc));
 }
 
+/// A model from Revit with one of nearly everything.
+const DETAILS: &str = include_str!("samples/Sample-Details-IFC4.ifc");
+
+#[test]
+fn one_of_nearly_everything_loses_no_more_than_is_known() {
+    let came = Read::new(DETAILS);
+    // Saved and opened again on the way.
+    let doc = read_ifc(DETAILS).unwrap().doc;
+    let doc = Document::from_file(&doc.to_file()).unwrap();
+    let went = Read::new(&there_and_back(&doc).0);
+    // Things and their types, but not what is said of them.
+    let is_said = |k: &str| {
+        let said = ["IFCREL", "IFCPROPERTY", "IFCPHYSICAL", "IFCELEMENTQ"];
+        said.iter().any(|s| k.starts_with(s)) || k.ends_with("PROPERTIES")
+    };
+    let ours = went.known(|k| !is_said(k));
+    let mut gone: BTreeMap<&str, usize> = BTreeMap::new();
+    for (id, at) in came.known(|k| !is_said(k)) {
+        let (kind, values) = &came.0[&at];
+        // Only what has an identifier has an owner next to it.
+        if values.get(1).is_none_or(|v| v != "#6") {
+            continue;
+        }
+        match ours.get(&id) {
+            Some(at) => assert_eq!(&went.0[at].0, kind, "{id}"),
+            None => *gone.entry(kind).or_default() += 1,
+        }
+    }
+    // Take these down as more is kept: ports and systems, and the parts of
+    // stairs, ramps, curtain walls and trusses.
+    let known = [
+        ("IFCBEAM", 3),
+        ("IFCBEAMTYPE", 1),
+        ("IFCCOVERING", 1),
+        ("IFCCOVERINGTYPE", 1),
+        ("IFCDISTRIBUTIONELEMENTTYPE", 2),
+        ("IFCDISTRIBUTIONPORT", 129),
+        ("IFCDISTRIBUTIONSYSTEM", 17),
+        ("IFCDOOR", 1),
+        ("IFCDOORTYPE", 1),
+        ("IFCGRID", 2),
+        ("IFCGROUP", 3),
+        ("IFCMEMBER", 77),
+        ("IFCMEMBERTYPE", 26),
+        ("IFCOPENINGELEMENT", 2),
+        ("IFCPLATE", 15),
+        ("IFCPLATETYPE", 7),
+        ("IFCRAILING", 14),
+        ("IFCRAILINGTYPE", 1),
+        ("IFCRAMPFLIGHT", 3),
+        ("IFCSLAB", 11),
+        ("IFCSLABTYPE", 3),
+        ("IFCSTAIRFLIGHT", 7),
+        ("IFCSTAIRFLIGHTTYPE", 5),
+    ];
+    assert_eq!(gone, BTreeMap::from(known));
+    // Bars and other round things that are swept are still described so.
+    let swept = |r: &Read| r.0.values().filter(|v| v.0 == "IFCSWEPTDISKSOLID").count();
+    assert_eq!([swept(&came), swept(&went)], [67, 67]);
+}
+
 /// Files for `ci/validate_ifc.py`, which CI runs on them after the tests.
 #[test]
 fn samples_are_written_for_the_validator() {
     let folder = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("ifc");
     std::fs::create_dir_all(&folder).unwrap();
     let mut all = String::new();
+    // Revit gives a slope of nothing as a kind of number that is more than that,
+    // and it goes back so. The validator would only find Revit's mistake.
+    let details = DETAILS.replace("IFCPOSITIVERATIOMEASURE(0.)", "IFCRATIOMEASURE(0.)");
     for (name, doc) in [
         ("starter", starter::house().unwrap()),
         ("house", house()),
@@ -2543,6 +2607,7 @@ fn samples_are_written_for_the_validator() {
         ("odd", read_ifc(ODD).unwrap().doc),
         ("office-ifc4", office("IFC4").doc),
         ("office-ifc2x3", office("IFC2x3").doc),
+        ("details", read_ifc(&details).unwrap().doc),
     ] {
         let text = write_ifc(&doc, &BuildingModel::new(&doc), name, WHEN);
         std::fs::write(folder.join(name).with_extension("ifc"), &text).unwrap();
