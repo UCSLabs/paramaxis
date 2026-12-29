@@ -942,8 +942,8 @@ impl Document {
 
     /// Parameters of a family, in the order they were added.
     pub fn family_parameters(&self, family: ElementId) -> Vec<ElementId> {
-        let parameters = self.user_parameters();
-        let own = parameters.filter(|(_, p)| p.binding == Binding::Family(family));
+        let own = self.in_family(family);
+        let own = own.filter(|(_, r)| matches!(r, Record::Parameter(_)));
         own.map(|(id, _)| id).collect()
     }
 
@@ -966,15 +966,15 @@ impl Document {
         family: ElementId,
         planes: &[FamilyPlane],
     ) -> Result<Vec<Symbol>> {
-        let own = self.user_parameters();
-        let own = own.filter(|(_, p)| p.binding == Binding::Family(family));
-        let mut symbols: Vec<_> = own
-            .map(|(id, p)| Symbol {
+        let own = self.in_family(family).filter_map(|(id, r)| match r {
+            Record::Parameter(p) => Some(Symbol {
                 id,
                 name: p.def.name.clone(),
                 data_type: p.def.data_type,
-            })
-            .collect();
+            }),
+            _ => None,
+        });
+        let mut symbols: Vec<_> = own.collect();
         if self.family_record(family)?.category.is_hosted() {
             let sizes = [
                 (WIDTH, "Width"),

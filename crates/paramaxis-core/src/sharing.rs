@@ -549,6 +549,7 @@ impl Document {
         let mut joined = central.clone();
         joined.records = BTreeMap::new();
         joined.others = BTreeSet::new();
+        joined.in_families = BTreeSet::new();
         for (id, record) in kept {
             joined.put(id, record);
         }

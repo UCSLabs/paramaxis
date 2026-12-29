@@ -57,6 +57,18 @@ fn alters_framing(record: &Record) -> bool {
     }
 }
 
+/// The family that a record is a type or a parameter of.
+fn family_with(record: &Record) -> Option<ElementId> {
+    match record {
+        Record::Type(t) => Some(t.family),
+        Record::Parameter(p) => match p.binding {
+            Binding::Family(family) => Some(family),
+            Binding::Categories(_) => None,
+        },
+        _ => None,
+    }
+}
+
 /// A building model.
 #[derive(Debug, Clone)]
 pub struct Document {
@@ -64,6 +76,8 @@ pub struct Document {
     /// Those that are not elements, such as types and views. What came with
     /// elements is not among them, as there can be thousands.
     pub(crate) others: BTreeSet<ElementId>,
+    /// Each family with a type or parameter of its own, as there can be thousands.
+    pub(crate) in_families: BTreeSet<(ElementId, ElementId)>,
     pub(crate) next_id: u64,
     pub(crate) undo: Vec<Step>,
     pub(crate) redo: Vec<Step>,
@@ -109,6 +123,7 @@ impl Document {
             framing: Default::default(),
             records: BTreeMap::new(),
             others: BTreeSet::new(),
+            in_families: BTreeSet::new(),
             next_id: 1,
             undo: vec![],
             redo: vec![],
@@ -517,6 +532,9 @@ impl Document {
             Some(record) => self.put(id, record),
             None => {
                 let old = self.records.remove(&id);
+                if let Some(family) = old.as_deref().and_then(family_with) {
+                    self.in_families.remove(&(family, id));
+                }
                 if old.is_some_and(|r| alters_framing(&r)) {
                     self.framing.take();
                 }
@@ -532,7 +550,14 @@ impl Document {
             _ => self.others.insert(id),
         };
         let is_framing = alters_framing(&record);
+        let family = family_with(&record);
         let old = self.records.insert(id, record);
+        if let Some(before) = old.as_deref().and_then(family_with) {
+            self.in_families.remove(&(before, id));
+        }
+        if let Some(family) = family {
+            self.in_families.insert((family, id));
+        }
         if is_framing || old.is_some_and(|r| alters_framing(&r)) {
             self.framing.take();
         }
@@ -542,6 +567,16 @@ impl Document {
     pub(crate) fn others(&self) -> impl Iterator<Item = (ElementId, &Record)> {
         let others = self.others.iter();
         others.filter_map(|id| Some((*id, &**self.records.get(id)?)))
+    }
+
+    /// The types and parameters of a family, in order of their numbers.
+    pub(crate) fn in_family(
+        &self,
+        family: ElementId,
+    ) -> impl Iterator<Item = (ElementId, &Record)> {
+        let all = (family, ElementId(0))..=(family, ElementId(u64::MAX));
+        let own = self.in_families.range(all);
+        own.filter_map(|(_, id)| Some((*id, &**self.records.get(id)?)))
     }
 
     /// Becomes another version of the same project, with what differs counted
@@ -886,8 +921,8 @@ impl Document {
     }
 
     pub fn types_of(&self, family: ElementId) -> Vec<ElementId> {
-        self.others()
-            .filter(|(_, r)| matches!(r, Record::Type(t) if t.family == family))
+        self.in_family(family)
+            .filter(|(_, r)| matches!(r, Record::Type(_)))
             .map(|(id, _)| id)
             .collect()
     }
@@ -3464,6 +3499,12 @@ impl Document {
     }
 
     pub(crate) fn validate_everything(&self) -> Result<()> {
+        debug_assert!(
+            self.others()
+                .filter_map(|(id, r)| Some((family_with(r)?, id)))
+                .collect::<BTreeSet<_>>()
+                == self.in_families
+        );
         let instances: Vec<_> = self.instances().map(|(id, _)| id).collect();
         self.validate_instances(&instances, true)
     }

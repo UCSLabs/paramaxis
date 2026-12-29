@@ -774,8 +774,8 @@ engineer to look at the results of the structural and energy checks.
 - IFC export is checked by IfcOpenShell and by this program's own reader. It still needs opening
   in other programs, such as Revit.
 - Openings with nothing in them are cut in imported walls as rectangles, whatever their shape, which is listed. One
-  that would take away the whole wall, alone or with others, is not cut. A large services model of 29 MB takes about 10 seconds to
-  open, as every shape is checked as a family of its own.
+  that would take away the whole wall, alone or with others, is not cut. A large services model of 29 MB takes 3 to 4 seconds to
+  open, or up to 9 on a busy computer, as every shape is checked as a family of its own.
 - DWG and DXF export writes plans, elevations, sections and sheets, with layers and colours from
   named setups (one layer per category, not a separate one for what is cut), in index or true
   colours, five units and the 2007 to 2018 versions. There are no saved sets of views to export
