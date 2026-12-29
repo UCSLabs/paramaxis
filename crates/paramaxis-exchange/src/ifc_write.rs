@@ -11,7 +11,8 @@ use paramaxis_core::{
 
 use crate::described::{extra, has_curves};
 use crate::received::{
-    OWN_SET, colors, is_same, measure, measure_parts, or_none, type_kind, write_item, write_whole,
+    OWN_SET, colors, is_same, measure, measure_parts, measure_room, or_none, type_kind, write_item,
+    write_whole,
 };
 use crate::step::{Ref, Writer, list, real, text};
 
@@ -113,7 +114,8 @@ struct Export<'a> {
     layers: BTreeMap<ElementId, Vec<Ref>>,
     measured: HashMap<ElementId, [f64; 7]>,
     /// Shapes for others to stand for, by what was received or the type here.
-    maps: HashMap<ElementId, Vec<Ref>>,
+    /// By what they show, and the colour of what has none of its own.
+    maps: HashMap<(ElementId, Option<[u8; 3]>), Vec<Ref>>,
     /// How large each type is, and its colours.
     built: HashMap<ElementId, ([f64; 7], Vec<Color>)>,
     /// What came with each material, and the types that were received of blocks.
@@ -942,7 +944,7 @@ impl Export<'_> {
             }
             None => {
                 received.class.as_ref().filter(|_| !is_column)?;
-                let map = match self.maps.get(&kind) {
+                let map = match self.maps.get(&(kind, None)) {
                     Some(maps) => maps[0],
                     None => {
                         // Each can be another size.
@@ -964,7 +966,7 @@ impl Export<'_> {
                         let bodies: Vec<_> = parts.iter().map(body).collect();
                         let shape = self.representation(&bodies, start);
                         let map = self.map(shape);
-                        self.maps.insert(kind, vec![map]);
+                        self.maps.insert((kind, None), vec![map]);
                         map
                     }
                 };
@@ -1016,11 +1018,14 @@ impl Export<'_> {
     /// What was received of a shape, for others to stand for. One representation
     /// cannot mix different kinds of item, so there can be several.
     fn described(&mut self, kept: ElementId, other: Option<Color>) -> Option<Vec<Ref>> {
-        if let Some(maps) = self.maps.get(&kept) {
+        let all = self.doc.received_shape(kept)?;
+        let other = other.filter(|_| all.iter().any(|(_, color)| color.is_none()));
+        let key = (kept, other.map(|c| [c.r, c.g, c.b]));
+        if let Some(maps) = self.maps.get(&key) {
             return Some(maps.clone());
         }
         let mut kinds: BTreeMap<&str, Vec<Ref>> = BTreeMap::new();
-        for (item, color) in self.doc.received_shape(kept)? {
+        for (item, color) in all {
             let Item::Thing(kind, _) = item else {
                 return None;
             };
@@ -1051,7 +1056,7 @@ impl Export<'_> {
             ));
             maps.push(self.map(shape));
         }
-        self.maps.insert(kept, maps.clone());
+        self.maps.insert(key, maps.clone());
         Some(maps)
     }
 
@@ -1771,15 +1776,16 @@ impl Export<'_> {
 
     /// The shape that a room came with, unless it or what is round it was edited.
     fn room_as_received(&mut self, room: &RoomShape) -> Option<Ref> {
-        let received = self.doc.received(room.id)?;
-        let shape = received.shape.as_ref()?;
-        let [x, y, ..] = shape.measured;
-        let moved = (room.position.x - x).hypot(room.position.y - y) > 0.1;
+        let shape = self.doc.received(room.id)?.shape.as_ref()?;
         let is_same = match room.enclosure() {
-            Some(_) => self.is_as_it_was(room.id),
-            None => received.measured.is_none(),
+            Some(_) => {
+                let [x, y, ..] = shape.measured;
+                let moved = (room.position.x - x).hypot(room.position.y - y) > 0.1;
+                !moved && shape.kind == room.level && self.is_as_it_was(room.id)
+            }
+            None => open_as_received(self.doc, room),
         };
-        if !is_same || moved || shape.kind != room.level {
+        if !is_same {
             return None;
         }
         let mut items = vec![];
@@ -1818,6 +1824,29 @@ impl Export<'_> {
         };
         self.shape(&bodies, None, place)
     }
+}
+
+/// Whether a room with nothing all round it is still where it came, and as high.
+fn open_as_received(doc: &Document, room: &RoomShape) -> bool {
+    let is_same = || {
+        let received = doc.received(room.id)?;
+        let shape = received.shape.as_ref()?;
+        let now = measure_room(room, doc.elevation(room.level).ok()?);
+        let is_there = received.measured.is_none() && shape.kind == room.level;
+        Some(is_there && is_same(&now, &shape.measured))
+    };
+    is_same().unwrap_or(false)
+}
+
+/// What came with a shape and is left out now that it has been edited, if anything.
+pub fn left_out(doc: &Document, model: &BuildingModel) -> Option<String> {
+    let rooms = model.rooms().values().filter(|room| {
+        let had_shape = doc.received(room.id).is_some_and(|r| r.shape.is_some());
+        had_shape && room.enclosure().is_none() && !open_as_received(doc, room)
+    });
+    let rooms: Vec<_> = rooms.map(|r| format!("{} {}", r.number, r.name)).collect();
+    let why = "rooms left out, as they were edited and nothing here goes all round";
+    (!rooms.is_empty()).then(|| format!("{why}: {}", rooms.join(", ")))
 }
 
 /// The part of a room that is under one part of its top.

@@ -1461,7 +1461,18 @@ impl<'a> Shapes<'a> {
     /// A round bar along a path, perhaps with a hole all the way.
     fn swept(&self, id: u64) -> Option<Solid> {
         const SIDES: usize = 12;
-        let mut path = self.path(self.value(id, 0).reference()?, 0)?;
+        let along = self.value(id, 0).reference()?;
+        // lean: only a circle or ellipse is cut to where the bar starts and ends.
+        // Revit gives those for every path, and means all of it. Cut others too
+        // once a file has a bar along part of one.
+        let mut path = match self.round(along) {
+            Some((frame, x, y)) => {
+                let angle = |i| self.value(id, i).number().map(|a| a * self.turn);
+                let from = angle(3).unwrap_or(0.0);
+                part_of((&frame, x, y), from, angle(4).unwrap_or(TAU), true)
+            }
+            None => self.path(along, 0)?,
+        };
         path.dedup_by(|a, b| {
             let d = minus(*a, *b);
             dot(d, d) < 1e-4

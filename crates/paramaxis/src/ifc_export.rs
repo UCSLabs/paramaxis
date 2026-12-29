@@ -2,10 +2,10 @@
 
 use std::time::SystemTime;
 
-use iced::widget::{checkbox, column, pick_list, row, space, text};
+use iced::widget::{checkbox, column, container, pick_list, row, scrollable, space, text};
 use iced::{Center, Element, Fill, Task};
 use paramaxis_core::{BuildingModel, Document, ElementId, Moment};
-use paramaxis_exchange::{timestamp, write_ifc};
+use paramaxis_exchange::{left_out, timestamp, write_ifc};
 
 use crate::app::{App, Message as AppMessage};
 use crate::dialog;
@@ -70,8 +70,11 @@ impl App {
     }
 }
 
-pub fn view<'a>(doc: &Document, draft: &Draft) -> Element<'a, Message> {
+pub fn view<'a>(doc: &Document, model: &BuildingModel, draft: &Draft) -> Element<'a, Message> {
     let note = |words: &'static str| text(words).size(TEXT_SIZE).style(text::secondary);
+    let mut lost = doc.project().received.map_or(vec![], |r| r.lost);
+    // lean: goes by what stands now, whichever phase is chosen.
+    lost.extend(left_out(doc, model));
     let phases = named_phases(doc);
     let phase = draft.phase.or_else(|| doc.phases().last().copied());
     let phase = phases.iter().find(|p| Some(p.0) == phase).cloned();
@@ -95,13 +98,11 @@ pub fn view<'a>(doc: &Document, draft: &Draft) -> Element<'a, Message> {
             ))
             .size(TEXT_SIZE)
         }),
-        doc.project()
-            .received
-            .filter(|r| !r.lost.is_empty())
-            .map(|r| {
-                let lost = format!("Not all of it goes back as it came: {}.", r.lost.join("; "));
-                text(lost).size(TEXT_SIZE)
-            }),
+        (!lost.is_empty()).then(|| {
+            let lost = format!("Not all of it goes back as it came: {}.", lost.join("; "));
+            let lost = text(lost).size(TEXT_SIZE).width(Fill);
+            container(scrollable(lost)).max_height(70)
+        }),
         space().height(Fill),
         row![
             space().width(Fill),

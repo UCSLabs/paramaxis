@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use paramaxis_core::*;
-use paramaxis_exchange::{Imported, read_ifc, write_ifc};
+use paramaxis_exchange::{Imported, left_out, read_ifc, write_ifc};
 
 const WHEN: &str = "2026-01-02T03:04:05";
 
@@ -2723,6 +2723,143 @@ fn odd_shapes_go_back_as_they_were_described() {
     assert!(disks.is_empty() && circles.is_empty() && rooms.is_empty());
     // It is still the same bar, of the same kind.
     assert_eq!(bars[0][0], "'0kQjEKvCj50gtVfaj0aF03'");
+}
+
+fn made_of(doc: &Document, class: &str) -> ElementId {
+    let model = BuildingModel::new(doc);
+    let mut all = model.components().keys();
+    let is_it = |id: &&ElementId| {
+        let class_of = doc.received(**id).and_then(|r| r.class.as_ref());
+        class_of.is_some_and(|c| c.is(class))
+    };
+    *all.find(is_it).unwrap()
+}
+
+#[test]
+fn a_material_made_of_itself_is_no_material() {
+    let text = ODD
+        .replace(
+            "#33=IFCDIRECTION((0.,0.28,0.96));",
+            "#33=IFCDIRECTION((0.,0.,1.));",
+        )
+        .replace(
+            "ENDSEC;\nEND-ISO",
+            "#200=IFCMATERIALCONSTITUENTSET('Round',$,(#201));
+#201=IFCMATERIALCONSTITUENT('Again',$,#200,$,$);
+#202=IFCRELASSOCIATESMATERIAL('0kQjEKvCj50gtVfaj0aF0F',$,$,$,(#37),#200);
+ENDSEC;\nEND-ISO",
+        );
+    let doc = read_ifc(&text).unwrap().doc;
+    assert_eq!(BuildingModel::new(&doc).walls().len(), 1);
+}
+
+#[test]
+fn a_shape_as_large_as_the_one_that_came_is_still_another() {
+    let mut doc = read_ifc(ODD).unwrap().doc;
+    let fitting = made_of(&doc, "IFCREINFORCINGBAR");
+    let family = doc.family_of(doc.type_of(fitting).unwrap()).unwrap();
+    let mut solids = doc.solids(family).unwrap().to_vec();
+    let SolidShape::Mesh(mesh) = &solids[0].shape else {
+        panic!("{:?}", solids[0].shape);
+    };
+    // Turned end for end, so that its box and volume stay.
+    let x = || mesh.points().iter().map(|p| p[0]);
+    let ends = x().fold(f64::MAX, f64::min) + x().fold(f64::MIN, f64::max);
+    let points = mesh.points().iter().map(|p| [ends - p[0], p[1], p[2]]);
+    let mut faces = mesh.faces().to_vec();
+    faces.iter_mut().flatten().for_each(|l| l.reverse());
+    let turned = Mesh::new(points.collect(), faces).unwrap();
+    solids[0].shape = SolidShape::Mesh(turned.into());
+    // What was saved and opened is still the same.
+    let same = Document::from_file(&doc.to_file()).unwrap();
+    assert!(there_and_back(&same).0.contains("=IFCSWEPTDISKSOLID("));
+    doc.transact("Edit", |t| t.set_solids(family, solids))
+        .unwrap();
+    assert!(!there_and_back(&doc).0.contains("=IFCSWEPTDISKSOLID("));
+}
+
+#[test]
+fn a_part_given_the_colour_of_the_next_is_edited() {
+    let colors = "#200=IFCCOLOURRGB($,1.,0.,0.);
+#201=IFCCOLOURRGB($,0.,0.,1.);
+#202=IFCSURFACESTYLESHADING(#200,0.);
+#203=IFCSURFACESTYLESHADING(#201,0.);
+#204=IFCSURFACESTYLE($,.BOTH.,(#202));
+#205=IFCSURFACESTYLE($,.BOTH.,(#203));
+#206=IFCSTYLEDITEM(#22,(#204),$);
+#207=IFCSTYLEDITEM(#44,(#204),$);
+#208=IFCSTYLEDITEM(#34,(#205),$);
+ENDSEC;\nEND-ISO";
+    let text = ODD
+        .replace("'AdvancedSweptSolid',(#22)", "'SweptSolid',(#22,#44,#34)")
+        .replace("ENDSEC;\nEND-ISO", colors);
+    let mut doc = read_ifc(&text).unwrap().doc;
+    assert!(there_and_back(&doc).0.contains("=IFCSWEPTDISKSOLID("));
+    let bar = made_of(&doc, "IFCREINFORCINGBAR");
+    let family = doc.family_of(doc.type_of(bar).unwrap()).unwrap();
+    let mut solids = doc.solids(family).unwrap().to_vec();
+    assert!(solids[0].color == solids[1].color && solids[1].color != solids[2].color);
+    solids[1].color = solids[2].color;
+    doc.transact("Paint", |t| t.set_solids(family, solids))
+        .unwrap();
+    assert!(!there_and_back(&doc).0.contains("=IFCSWEPTDISKSOLID("));
+}
+
+#[test]
+fn a_place_that_cannot_be_is_said_to_be_lost() {
+    let text = ODD.replace(
+        "ENDSEC;\nEND-ISO",
+        "#200=IFCSITE('0kQjEKvCj50gtVfaj0aF0G',$,'Site',$,$,#6,$,$,.ELEMENT.,(95,0,0),(0,0,0),0.,$,$);
+ENDSEC;\nEND-ISO",
+    );
+    let lost = read_ifc(&text)
+        .unwrap()
+        .doc
+        .project()
+        .received
+        .unwrap()
+        .lost;
+    let is_said = |l: &String| l.starts_with("where it is in the world was left out");
+    assert!(lost.iter().any(is_said), "{lost:?}");
+}
+
+#[test]
+fn a_room_made_higher_is_not_as_it_came() {
+    let mut doc = read_ifc(ODD).unwrap().doc;
+    let model = BuildingModel::new(&doc);
+    assert_eq!(left_out(&doc, &model), None);
+    let room = *model.rooms().keys().next().unwrap();
+    doc.transact("Raise", |t| {
+        t.set_parameter(room, BuiltIn::BaseOffset, Value::Length(500.0))
+    })
+    .unwrap();
+    assert!(!there_and_back(&doc).0.contains("=IFCSPACE("));
+    let said = left_out(&doc, &BuildingModel::new(&doc)).unwrap();
+    assert!(said.ends_with(": 1 Round"), "{said}");
+}
+
+#[test]
+fn bars_round_a_circle_are_closed_or_go_as_far_as_they_say() {
+    let volume = |limits: &str| {
+        let text = ODD
+            .replace("(#21,10.,$,$,$)", &format!("(#200,10.,$,{limits})"))
+            .replace(
+                "ENDSEC;\nEND-ISO",
+                "#200=IFCCIRCLE(#5,1000.);\nENDSEC;\nEND-ISO",
+            );
+        let doc = read_ifc(&text).unwrap().doc;
+        let bar = made_of(&doc, "IFCREINFORCINGBAR");
+        let model = BuildingModel::new(&doc);
+        let parts = &model.components()[&bar].prisms;
+        let faces = parts[0].mesh.as_ref().unwrap().mesh.faces().len();
+        (parts.iter().map(Prism::volume).sum::<f64>(), faces)
+    };
+    let pi = std::f64::consts::PI;
+    let whole = pi * 100.0 * 2000.0 * pi;
+    let ((all, faces), (quarter, _)) = (volume("$,$"), volume("0.,1.5707963"));
+    assert!((all / whole - 1.0).abs() < 0.05, "{all}");
+    assert_eq!(faces % 12, 0, "it has ends");
+    assert!((quarter / whole - 0.25).abs() < 0.02, "{quarter}");
 }
 
 #[test]

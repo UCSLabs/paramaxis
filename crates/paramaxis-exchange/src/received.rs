@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use paramaxis_core::{BuildingModel, Color, ElementId, Item, Point2, Prism};
+use paramaxis_core::{BuildingModel, Color, ElementId, Item, Point2, Prism, RoomShape};
 
 use crate::step::{Entities, Entity, Ref, Value, Writer, list, text};
 
@@ -411,23 +411,52 @@ pub fn measure(model: &BuildingModel) -> HashMap<ElementId, [f64; 7]> {
     all.collect()
 }
 
-/// The same for the parts of a family.
+/// Numbers that are only alike for parts of a family with the same shape, as two
+/// can be as large as each other. Every corner counts by a different amount.
+/// Sums can be compared with a little to spare, which a hash cannot.
 pub fn measure_parts(parts: &[Prism]) -> [f64; 7] {
-    let mut m = Measured::default();
+    let (mut sums, mut count) = ([0.0; 6], 0.0_f64);
+    let mut add = |values: [f64; 4]| {
+        count += 1.0;
+        let share = 1.0 + (count * 0.618_033_988_749_895).fract();
+        for (sum, v) in sums.iter_mut().zip(values) {
+            *sum += v * share;
+        }
+        sums[4] = count;
+    };
     for p in parts {
-        let (low, high) = p.extent();
-        m.add(&p.outline, low, high);
-        m.1 += p.volume();
+        let Some(mesh) = &p.mesh else {
+            for (on, z) in [(&p.outline[..], p.low), (p.top_outline(), p.high)] {
+                for (q, foot) in on.iter().zip(&p.outline) {
+                    add([q.x, q.y, z + p.rise_at(*foot), 0.0]);
+                }
+            }
+            continue;
+        };
+        for [x, y, z] in mesh.points() {
+            add([x, y, z, 0.0]);
+        }
+        for l in mesh.mesh.faces().iter().flatten() {
+            for i in l {
+                add([0.0, 0.0, 0.0, f64::from(*i)]);
+            }
+            // Where one ends and the next starts.
+            add([0.0, 0.0, 0.0, -1.0]);
+        }
     }
-    let [a, b, c, d, e, f] = m.0.unwrap_or_default();
-    [a, b, c, d, e, f, m.1]
+    let [a, b, c, d, e, f] = sums;
+    [a, b, c, d, e, f, parts.iter().map(Prism::volume).sum()]
 }
 
-/// The colours of the parts of a family, in the order that they come.
+/// Where a room was placed, and its bottom and top from its level.
+pub fn measure_room(room: &RoomShape, elevation: f64) -> [f64; 7] {
+    let [low, high] = [room.bottom, room.top].map(|z| z - elevation);
+    [room.position.x, room.position.y, low, high, 0.0, 0.0, 0.0]
+}
+
+/// The colour of each part of a family.
 pub fn colors(parts: &[Prism]) -> Vec<Color> {
-    let mut all: Vec<_> = parts.iter().map(|p| p.color).collect();
-    all.dedup();
-    all
+    parts.iter().map(|p| p.color).collect()
 }
 
 /// Whether two measurements are of the same thing in the same place.

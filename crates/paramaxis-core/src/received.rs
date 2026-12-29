@@ -213,8 +213,9 @@ pub struct ReceivedShape {
     pub parts: Vec<(ElementId, [f64; 12])>,
     /// The type made for it here, or the level of a room.
     pub kind: ElementId,
-    /// How large that was, and its colours, to tell whether it has been edited.
-    /// For a room, only the point that it was placed by.
+    /// What the corners of that add up to, and the colour of each part, to tell
+    /// whether it has been edited. For a room, the point that it was placed by,
+    /// and its bottom and top from its level.
     pub measured: [f64; 7],
     pub colors: Vec<Color>,
 }

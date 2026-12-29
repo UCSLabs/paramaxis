@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use paramaxis_core::{BuildingModel, Document, ElementId, Moment, starter};
-use paramaxis_exchange::{read_ifc, timestamp, write_gbxml, write_ifc};
+use paramaxis_exchange::{left_out, read_ifc, timestamp, write_gbxml, write_ifc};
 use serde_json::{Value as Json, json};
 
 use args::Args;
@@ -640,6 +640,7 @@ impl Server {
             return Err(already_there(&path));
         }
         let name = path.file_stem().unwrap_or_default().to_string_lossy();
+        let mut edited = None;
         let text = match energy {
             true => {
                 let settings = project.doc.energy();
@@ -674,13 +675,15 @@ impl Server {
                     options: Default::default(),
                 });
                 let model = BuildingModel::at(doc, moment);
+                edited = left_out(doc, &model);
                 write_ifc(doc, &model, &name, &when)
             }
         };
         let newer = project.doc.goes_back_newer().filter(|_| !energy);
         write(&path, text.as_bytes())?;
         let mut done = json!({"exported": path.display().to_string()});
-        let lost = project.doc.project().received.map_or(vec![], |r| r.lost);
+        let mut lost = project.doc.project().received.map_or(vec![], |r| r.lost);
+        lost.extend(edited);
         if !energy && !lost.is_empty() {
             done["not_as_it_came"] = lost.into();
         }

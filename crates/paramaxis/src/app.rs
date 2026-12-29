@@ -8777,7 +8777,7 @@ impl App {
             }))
             .push(
                 self.review
-                    .view(&self.doc, self.view.selected.len())
+                    .view(&self.doc, &self.model, self.view.selected.len())
                     .map(|v| v.map(Message::Review)),
             )
             .push(self.help.as_ref().map(|h| h.view().map(Message::Help)))

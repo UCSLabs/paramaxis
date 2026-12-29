@@ -15,7 +15,9 @@ use paramaxis_core::{
 
 use crate::described::{Descriptions, is_faceted};
 use crate::ifc_write::{LOAD_BEARING, STATUSES, UNSPECIFIED};
-use crate::received::{OWN_SET, Tally, Units, colors, measure, measure_parts, other_units, whole};
+use crate::received::{
+    OWN_SET, Tally, Units, colors, measure, measure_parts, measure_room, other_units, whole,
+};
 use crate::solid::{Frame, Mesh, Part, Shape, Shapes, area, hull, inside, invert, pushed, tidy};
 use crate::step::{self, Entities, Entity, Value};
 
@@ -54,7 +56,7 @@ pub fn read_ifc(text: &str) -> Result<Imported, String> {
     import.schema = schema.split('\'').nth(1).unwrap_or("").to_uppercase();
     let result = doc.transact("Import IFC", |t| import.everything(t));
     result.map_err(|e| e.to_string())?;
-    let unplaced = located(&entities, &mut doc, scale, import.base);
+    import.unplaced = located(&entities, &mut doc, scale, import.base);
     // Rooms go in once there are walls to find around them.
     let model = BuildingModel::new(&doc);
     let roofs = std::mem::take(&mut import.under_roofs);
@@ -71,12 +73,7 @@ pub fn read_ifc(text: &str) -> Result<Imported, String> {
     let moved = moved.then(|| "moved near the origin from a long way off".to_string());
     Ok(Imported {
         doc,
-        notes: import
-            .notes()
-            .into_iter()
-            .chain(moved)
-            .chain(unplaced)
-            .collect(),
+        notes: import.notes().into_iter().chain(moved).collect(),
     })
 }
 
@@ -346,6 +343,8 @@ struct Import<'a> {
     /// Rooms with no shape to write.
     open_rooms: usize,
     lost_sets: BTreeMap<String, usize>,
+    /// Why where the model is could not be kept, if so.
+    unplaced: Option<String>,
     /// How things stand, where the file says.
     statuses: HashMap<u64, PhaseStatus>,
     load_bearing: HashMap<u64, bool>,
@@ -394,6 +393,7 @@ impl<'a> Import<'a> {
             rooms: vec![],
             open_rooms: 0,
             lost_sets: BTreeMap::new(),
+            unplaced: None,
             statuses: HashMap::new(),
             load_bearing: HashMap::new(),
             bearing_parameter: None,
@@ -535,6 +535,7 @@ impl<'a> Import<'a> {
         if !self.lost_sets.is_empty() {
             notes.push(format!("data not kept: {}", list(&self.lost_sets)));
         }
+        notes.extend(self.unplaced.clone());
         notes
     }
 
@@ -977,8 +978,9 @@ impl<'a> Import<'a> {
                 continue;
             };
             let level = room.level;
+            let elevation = t.elevation(level)?;
             let down = Frame {
-                origin: [0.0, 0.0, -t.elevation(level)?],
+                origin: [0.0, 0.0, -elevation],
                 ..Frame::WORLD
             };
             let place = down.then(&self.frame(id));
@@ -994,7 +996,7 @@ impl<'a> Import<'a> {
             let shape = ReceivedShape {
                 parts,
                 kind: level,
-                measured: [room.position.x, room.position.y, 0.0, 0.0, 0.0, 0.0, 0.0],
+                measured: measure_room(room, elevation),
                 colors: vec![],
             };
             let received = Received {
@@ -1362,7 +1364,13 @@ impl<'a> Import<'a> {
         if set.kind != "IFCMATERIALLAYERSET" {
             // One material all the way through.
             let mut only = set;
+            // One can be made of itself.
+            let mut depth = 0;
             while only.kind != "IFCMATERIAL" {
+                depth += 1;
+                if depth > 8 {
+                    return None;
+                }
                 let mut parts = match only.kind.as_str() {
                     "IFCMATERIALLIST" => only.value(0).references(),
                     "IFCMATERIALCONSTITUENTSET" => only.value(2).references(),

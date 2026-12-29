@@ -100,6 +100,17 @@ impl Mesh {
         ]
     }
 
+    /// Whether any edge is not there once each way.
+    fn is_open(&self) -> bool {
+        let mut edges: HashMap<(u32, u32), i32> = HashMap::new();
+        for l in self.faces.iter().flatten() {
+            for (a, b) in l.iter().zip(l.iter().cycle().skip(1)) {
+                *edges.entry((*a.min(b), *a.max(b))).or_default() += if a < b { 1 } else { -1 };
+            }
+        }
+        edges.values().any(|n| *n != 0)
+    }
+
     /// What it covers as seen from above, holes included. Something with no
     /// width in plan is as wide as a line.
     pub(crate) fn shadow(&self) -> Vec<Loop> {
@@ -138,6 +149,24 @@ impl Mesh {
     }
 }
 
+fn apart(a: Point2, b: Point2) -> f64 {
+    (a.x - b.x).hypot(a.y - b.y)
+}
+
+/// A line as something with an area, a millimetre wide.
+fn strip(a: Point2, b: Point2) -> Option<Loop> {
+    let long = apart(a, b);
+    let (x, y) = ((b.x - a.x) / long / 2.0, (b.y - a.y) / long / 2.0);
+    (long > 0.0).then(|| {
+        vec![
+            Point2::new(a.x + y, a.y - x),
+            Point2::new(b.x + y, b.y - x),
+            Point2::new(b.x - y, b.y + x),
+            Point2::new(a.x - y, a.y + x),
+        ]
+    })
+}
+
 /// The part of an outline at heights that are not less than nothing.
 fn clipped(l: Vec<Corner>, over: impl Fn(f64) -> f64) -> Vec<Corner> {
     let mut kept = vec![];
@@ -160,6 +189,8 @@ pub struct PlacedMesh {
     pub mesh: Arc<Mesh>,
     /// What it covers in plan, before it is placed.
     pub(crate) shadow: Arc<Vec<Loop>>,
+    /// Some of it is only a sheet, with nothing behind its faces.
+    pub(crate) is_open: bool,
     pub(crate) at: Point2,
     pub(crate) up: f64,
     /// Which way its x runs, with a length of one.
@@ -180,6 +211,7 @@ impl PlacedMesh {
     pub(crate) fn new(mesh: Arc<Mesh>) -> Self {
         Self {
             shadow: Arc::new(mesh.shadow()),
+            is_open: mesh.is_open(),
             mesh,
             at: Point2::new(0.0, 0.0),
             up: 0.0,
@@ -269,7 +301,7 @@ impl PlacedMesh {
         let mut all = caps.concat();
         for face in &self.mesh.faces {
             let up = self.mesh.normal(face)[2];
-            if up == 0.0 {
+            if up == 0.0 && !self.is_open {
                 continue;
             }
             for l in face {
@@ -280,9 +312,24 @@ impl PlacedMesh {
                 if up < 0.0 {
                     flat.reverse();
                 }
-                if flat.len() >= 3 {
-                    all.push(flat);
+                if flat.len() < 3 {
+                    continue;
                 }
+                // An upright sheet covers no more than a line.
+                if self.is_open {
+                    let far = |from: Point2| {
+                        let by = |a: &&Point2, b: &&Point2| {
+                            apart(from, **a).total_cmp(&apart(from, **b))
+                        };
+                        flat.iter().max_by(by).copied().unwrap_or(from)
+                    };
+                    let a = far(flat[0]);
+                    let b = far(a);
+                    if signed_area(&flat).abs() < apart(a, b) {
+                        all.extend(strip(a, b));
+                    }
+                }
+                all.push(flat);
             }
         }
         let place = |l: Loop| l.into_iter().map(|p| self.place(p)).collect();
@@ -295,7 +342,7 @@ impl PlacedMesh {
     }
 
     /// Its outlines on a plane, given how far a point is from that and where
-    /// it is on it.
+    /// it is on it. A sheet is as wide as a line there.
     pub(crate) fn sliced(
         &self,
         beyond: impl Fn(Corner) -> f64,
@@ -344,10 +391,15 @@ impl PlacedMesh {
             }
         }
         let mut loops = vec![];
-        while let Some(start) = next.keys().next().copied() {
+        // From one end to the other of what is not closed, and then the rest.
+        let ends = next.iter().filter(|(_, to)| to.len() == 1);
+        let mut ends: Vec<Edge> = ends.map(|(edge, _)| *edge).collect();
+        while let Some(start) = ends.pop().or_else(|| next.keys().next().copied()) {
+            if !next.contains_key(&start) {
+                continue;
+            }
             let mut outline: Loop = vec![];
             let mut edge = start;
-            // Something that is not closed ends where it does.
             while let Some(to) = next.get_mut(&edge).and_then(Vec::pop) {
                 outline.push(at[&edge]);
                 if let Some(back) = next.get_mut(&to)
@@ -366,7 +418,12 @@ impl PlacedMesh {
             if edge != start {
                 outline.push(at[&edge]);
             }
-            let near = |a: &Point2, b: &Point2| (a.x - b.x).hypot(a.y - b.y) < 1e-6;
+            // A crack is closed, but there is nothing inside a sheet.
+            if edge != start && apart(at[&start], at[&edge]) > 1.0 {
+                loops.extend(outline.windows(2).filter_map(|w| strip(w[0], w[1])));
+                continue;
+            }
+            let near = |a: &Point2, b: &Point2| apart(*a, *b) < 1e-6;
             outline.dedup_by(|a, b| near(a, b));
             while outline.len() > 1 && near(&outline[0], &outline[outline.len() - 1]) {
                 outline.pop();
@@ -449,6 +506,26 @@ mod tests {
         assert!(mesh.between(2000.0, 2100.0).is_empty());
         // Holes stay.
         assert_eq!(size(&tube().between(30.0, 70.0)), [2e4, 2e4]);
+    }
+
+    #[test]
+    fn sheets_are_as_wide_as_a_line() {
+        // Two upright ones, joined at a right angle.
+        let plan = [(0.0, 0.0), (1000.0, 0.0), (1000.0, 1000.0)];
+        let points = [0.0, 1000.0].map(|z| plan.map(|(x, y)| [x, y, z]));
+        let faces = vec![vec![vec![0, 1, 4, 3]], vec![vec![1, 2, 5, 4]]];
+        let sheets = PlacedMesh::new(Arc::new(Mesh::new(points.concat(), faces).unwrap()));
+        let all = |loops: Vec<Loop>| size(&loops).iter().sum::<f64>();
+        // Cut through, all of it within, and level with it.
+        for area in [
+            all(sheets.between(0.0, 500.0)),
+            all(sheets.between(-100.0, 1100.0)),
+            all(sheets.level_with(500.0)),
+        ] {
+            assert!((area - 2000.0).abs() < 2.0, "{area}");
+        }
+        assert!(sheets.between(1100.0, 1200.0).is_empty());
+        assert!(!tube().is_open);
     }
 
     #[test]
