@@ -1,4 +1,6 @@
-# Roadmap
+# Progress in detail
+
+What each feature is, and how far it is: [ROADMAP.md](ROADMAP.md).
 
 The target is the behaviour in the clean-room `SPEC.md`. Each slice is usable,
 tested and committed before the next begins. Section numbers refer to the spec.

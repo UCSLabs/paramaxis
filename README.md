@@ -26,7 +26,8 @@ watch, with its changes undone like your own.
 
 > **Status: early development.** Releases are for trying out. Each one is on the
 > [Releases page](https://github.com/UCSLabs/paramaxis/releases), with how to install it. What is
-> built and what comes next is in [docs/roadmap.md](docs/roadmap.md).
+> built and what comes next is in [docs/ROADMAP.md](docs/ROADMAP.md), and the detail in
+> [docs/progress.md](docs/progress.md).
 
 ## What works today
 
