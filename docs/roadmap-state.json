@@ -1,0 +1,331 @@
+{
+  "schema_version": 1,
+  "revision": 1,
+  "updated_at": "2026-12-31T09:58:50+00:00",
+  "capabilities": {
+    "MODEL-01": {
+      "status": "done",
+      "note": "In release 0.1.0. Known limits are listed in the roadmap.",
+      "evidence": [
+        "https://github.com/UCSLabs/paramaxis/releases/tag/v0.1.0",
+        "docs/progress.md, Done: items 3, 5, 9, 11, 41, 47 and 210"
+      ],
+      "updated_at": "2026-12-21T22:45:13+00:00"
+    },
+    "MODEL-02": {
+      "status": "done",
+      "note": "In release 0.1.0. Known limits are listed in the roadmap.",
+      "evidence": [
+        "https://github.com/UCSLabs/paramaxis/releases/tag/v0.1.0",
+        "docs/progress.md, Done: items 7, 15, 16, 133 and 248"
+      ],
+      "updated_at": "2026-12-21T22:45:13+00:00"
+    },
+    "MODEL-03": {
+      "status": "done",
+      "note": "In release 0.1.0. Known limits are listed in the roadmap.",
+      "evidence": [
+        "https://github.com/UCSLabs/paramaxis/releases/tag/v0.1.0",
+        "docs/progress.md, Done: items 23, 39, 48, 187 and 188"
+      ],
+      "updated_at": "2026-12-21T22:45:13+00:00"
+    },
+    "MODEL-04": {
+      "status": "done",
+      "note": "In release 0.1.0. Known limits are listed in the roadmap.",
+      "evidence": [
+        "https://github.com/UCSLabs/paramaxis/releases/tag/v0.1.0",
+        "docs/progress.md, Done: items 27 and 251"
+      ],
+      "updated_at": "2026-12-21T22:45:13+00:00"
+    },
+    "MODEL-05": {
+      "status": "done",
+      "note": "In release 0.1.0. Known limits are listed in the roadmap.",
+      "evidence": [
+        "https://github.com/UCSLabs/paramaxis/releases/tag/v0.1.0",
+        "docs/progress.md, Done: items 28, 30 and 284"
+      ],
+      "updated_at": "2026-12-21T22:45:13+00:00"
+    },
+    "MODEL-06": {
+      "status": "done",
+      "note": "Family editor in release 0.1.0. Sweeps and revolves (pull request #14) are on main.",
+      "evidence": [
+        "https://github.com/UCSLabs/paramaxis/releases/tag/v0.1.0",
+        "docs/progress.md, Done: items 22, 54 and 75",
+        "https://github.com/UCSLabs/paramaxis/pull/14 (merged)"
+      ],
+      "updated_at": "2026-12-27T01:10:28+00:00"
+    },
+    "MODEL-07": {
+      "status": "done",
+      "note": "In release 0.1.0. Known limits are listed in the roadmap.",
+      "evidence": [
+        "https://github.com/UCSLabs/paramaxis/releases/tag/v0.1.0",
+        "docs/progress.md, Done: items 12, 18, 129, 246 and 260"
+      ],
+      "updated_at": "2026-12-21T22:45:13+00:00"
+    },
+    "MODEL-08": {
+      "status": "done",
+      "note": "In release 0.1.0. Known limits are listed in the roadmap.",
+      "evidence": [
+        "https://github.com/UCSLabs/paramaxis/releases/tag/v0.1.0",
+        "docs/progress.md, Done: items 26, 252 and 262"
+      ],
+      "updated_at": "2026-12-21T22:45:13+00:00"
+    },
+    "SITE-01": {
+      "status": "done",
+      "note": "In release 0.1.0. Known limits are listed in the roadmap.",
+      "evidence": [
+        "https://github.com/UCSLabs/paramaxis/releases/tag/v0.1.0",
+        "docs/progress.md, Done: items 29, 31, 264 and 275"
+      ],
+      "updated_at": "2026-12-21T22:45:13+00:00"
+    },
+    "VIEW-01": {
+      "status": "done",
+      "note": "In release 0.1.0. Known limits are listed in the roadmap.",
+      "evidence": [
+        "https://github.com/UCSLabs/paramaxis/releases/tag/v0.1.0",
+        "docs/progress.md, Done: items 3, 10, 52, 83, 196 and 197"
+      ],
+      "updated_at": "2026-12-21T22:45:13+00:00"
+    },
+    "VIEW-02": {
+      "status": "done",
+      "note": "In release 0.1.0. Known limits are listed in the roadmap.",
+      "evidence": [
+        "https://github.com/UCSLabs/paramaxis/releases/tag/v0.1.0",
+        "docs/progress.md, Done: items 20, 94, 96, 98 and 276"
+      ],
+      "updated_at": "2026-12-21T22:45:13+00:00"
+    },
+    "VIEW-03": {
+      "status": "done",
+      "note": "In release 0.1.0. Known limits are listed in the roadmap.",
+      "evidence": [
+        "https://github.com/UCSLabs/paramaxis/releases/tag/v0.1.0",
+        "docs/progress.md, Done: items 74, 77, 91 and 124"
+      ],
+      "updated_at": "2026-12-21T22:45:13+00:00"
+    },
+    "DOC-01": {
+      "status": "done",
+      "note": "In release 0.1.0. Known limits are listed in the roadmap.",
+      "evidence": [
+        "https://github.com/UCSLabs/paramaxis/releases/tag/v0.1.0",
+        "docs/progress.md, Done: items 19, 37, 43, 141 and 254"
+      ],
+      "updated_at": "2026-12-21T22:45:13+00:00"
+    },
+    "DOC-02": {
+      "status": "done",
+      "note": "In release 0.1.0. Known limits are listed in the roadmap.",
+      "evidence": [
+        "https://github.com/UCSLabs/paramaxis/releases/tag/v0.1.0",
+        "docs/progress.md, Done: items 13, 36, 184 and 185"
+      ],
+      "updated_at": "2026-12-21T22:45:13+00:00"
+    },
+    "DOC-03": {
+      "status": "done",
+      "note": "In release 0.1.0. Known limits are listed in the roadmap.",
+      "evidence": [
+        "https://github.com/UCSLabs/paramaxis/releases/tag/v0.1.0",
+        "docs/progress.md, Done: items 21, 53, 153 and 175"
+      ],
+      "updated_at": "2026-12-21T22:45:13+00:00"
+    },
+    "CHECK-01": {
+      "status": "done",
+      "note": "In release 0.1.0. Known limits are listed in the roadmap.",
+      "evidence": [
+        "https://github.com/UCSLabs/paramaxis/releases/tag/v0.1.0",
+        "docs/progress.md, Done: item 29"
+      ],
+      "updated_at": "2026-12-21T22:45:13+00:00"
+    },
+    "CHECK-02": {
+      "status": "done",
+      "note": "In release 0.1.0. Results are indicative only, and an engineer has still to look at them (REL-04).",
+      "evidence": [
+        "https://github.com/UCSLabs/paramaxis/releases/tag/v0.1.0",
+        "docs/progress.md, Done: items 33, 42, 46, 51 and 266"
+      ],
+      "updated_at": "2026-12-21T22:45:13+00:00"
+    },
+    "CHECK-03": {
+      "status": "done",
+      "note": "In release 0.1.0. Results are indicative only.",
+      "evidence": [
+        "https://github.com/UCSLabs/paramaxis/releases/tag/v0.1.0",
+        "docs/progress.md, Done: items 32, 62 and 266"
+      ],
+      "updated_at": "2026-12-21T22:45:13+00:00"
+    },
+    "XCH-01": {
+      "status": "done",
+      "note": "In release 0.1.0. Safe round trips of IFC are IFC-01 to IFC-07.",
+      "evidence": [
+        "https://github.com/UCSLabs/paramaxis/releases/tag/v0.1.0",
+        "docs/progress.md, Done: items 24, 154 and 263"
+      ],
+      "updated_at": "2026-12-21T22:45:13+00:00"
+    },
+    "XCH-02": {
+      "status": "done",
+      "note": "In release 0.1.0. Known limits are listed in the roadmap.",
+      "evidence": [
+        "https://github.com/UCSLabs/paramaxis/releases/tag/v0.1.0",
+        "docs/progress.md, Done: items 34, 39, 50 and 63"
+      ],
+      "updated_at": "2026-12-21T22:45:13+00:00"
+    },
+    "TEAM-01": {
+      "status": "done",
+      "note": "In release 0.1.0. The roadmap says it was tested with two copies on one computer and not over a network.",
+      "evidence": [
+        "https://github.com/UCSLabs/paramaxis/releases/tag/v0.1.0",
+        "docs/progress.md, Done: items 29 and 38"
+      ],
+      "updated_at": "2026-12-21T22:45:13+00:00"
+    },
+    "AGENT-01": {
+      "status": "done",
+      "note": "In release 0.1.0. Known limits are listed in the roadmap.",
+      "evidence": [
+        "https://github.com/UCSLabs/paramaxis/releases/tag/v0.1.0",
+        "docs/progress.md, Done: items 25, 57, 161, 274 and 348"
+      ],
+      "updated_at": "2026-12-21T22:45:13+00:00"
+    },
+    "AGENT-02": {
+      "status": "done",
+      "note": "In release 0.1.0. Known limits are listed in the roadmap.",
+      "evidence": [
+        "https://github.com/UCSLabs/paramaxis/releases/tag/v0.1.0",
+        "docs/progress.md, Done: item 58"
+      ],
+      "updated_at": "2026-12-21T22:45:13+00:00"
+    },
+    "APP-01": {
+      "status": "done",
+      "note": "In release 0.1.0. Known limits are listed in the roadmap.",
+      "evidence": [
+        "https://github.com/UCSLabs/paramaxis/releases/tag/v0.1.0",
+        "docs/progress.md, Done: items 59, 67, 72, 269, 270 and 279"
+      ],
+      "updated_at": "2026-12-21T22:45:13+00:00"
+    },
+    "APP-02": {
+      "status": "done",
+      "note": "In release 0.1.0. Known limits are listed in the roadmap.",
+      "evidence": [
+        "https://github.com/UCSLabs/paramaxis/releases/tag/v0.1.0",
+        "docs/progress.md, Done: items 1, 4 and 221"
+      ],
+      "updated_at": "2026-12-21T22:45:13+00:00"
+    },
+    "IFC-01": {
+      "status": "done",
+      "note": "On main, after release 0.1.2.",
+      "evidence": [
+        "https://github.com/UCSLabs/paramaxis/pull/17 (merged)",
+        "docs/progress.md, Done: item 351"
+      ],
+      "updated_at": "2026-12-27T15:15:00+00:00"
+    },
+    "IFC-02": {
+      "status": "done",
+      "note": "Runs in the Build workflow.",
+      "evidence": [
+        "https://github.com/UCSLabs/paramaxis/pull/19 (merged)",
+        "docs/progress.md, Done: item 352"
+      ],
+      "updated_at": "2026-12-27T20:15:02+00:00"
+    },
+    "IFC-03": {
+      "status": "done",
+      "note": "On main, after release 0.1.2. What is not kept is in the known gaps.",
+      "evidence": [
+        "https://github.com/UCSLabs/paramaxis/pull/24 (merged)",
+        "docs/progress.md, Done: item 353"
+      ],
+      "updated_at": "2026-12-28T23:40:06+00:00"
+    },
+    "IFC-04": {
+      "status": "done",
+      "note": "On main, after release 0.1.2. The parts of assemblies, stairs and curtain walls still have no identity or material of their own.",
+      "evidence": [
+        "https://github.com/UCSLabs/paramaxis/pull/25 (merged)",
+        "docs/progress.md, Done: item 354"
+      ],
+      "updated_at": "2026-12-29T08:02:52+00:00"
+    },
+    "IFC-05": {
+      "status": "planned",
+      "note": "Not started in the record.",
+      "evidence": [],
+      "updated_at": "2026-12-29T22:57:41+00:00"
+    },
+    "IFC-06": {
+      "status": "planned",
+      "note": "Not started in the record. The plan asks for lines down the sides of pipes first.",
+      "evidence": [],
+      "updated_at": "2026-12-29T22:57:41+00:00"
+    },
+    "IFC-07": {
+      "status": "planned",
+      "note": "Not started in the record.",
+      "evidence": [],
+      "updated_at": "2026-12-29T22:57:41+00:00"
+    },
+    "REL-01": {
+      "status": "done",
+      "note": "Release 0.1.2 has files for all four systems. The old roadmap still says the Windows and Linux builds are not yet built.",
+      "evidence": [
+        "https://github.com/UCSLabs/paramaxis/releases/tag/v0.1.2",
+        "https://github.com/UCSLabs/paramaxis/pull/10 (merged)",
+        "CHANGES.md, 0.1.2"
+      ],
+      "updated_at": "2026-12-26T22:26:03+00:00"
+    },
+    "REL-02": {
+      "status": "blocked",
+      "note": "The script is ready. It waits for an Apple Developer account.",
+      "evidence": [
+        "docs/releasing.md, Mac with a Developer ID"
+      ],
+      "updated_at": "2026-12-26T22:26:03+00:00"
+    },
+    "REL-03": {
+      "status": "in_progress",
+      "note": "The automated long run is done. A week of use by people is still to come.",
+      "evidence": [
+        "docs/progress.md, Done: item 273"
+      ],
+      "updated_at": "2026-12-27T00:59:01+00:00"
+    },
+    "REL-04": {
+      "status": "in_progress",
+      "note": "IFC has been tried in Revit 2027. The record shows no check yet of the other files, of printing, or by an engineer.",
+      "evidence": [
+        "docs/ifc-fidelity-plan.md, Found by opening our exports in Revit 2027",
+        "https://github.com/UCSLabs/paramaxis/pull/20 (merged)"
+      ],
+      "updated_at": "2026-12-28T08:40:21+00:00"
+    },
+    "PAR-01": {
+      "status": "in_progress",
+      "note": "46% of listings for 0.1.2: 905 built, 138 partial, 1,071 missing, 64 not applicable.",
+      "evidence": [
+        "docs/progress.md, Parity, counted on 27/12/2026",
+        "https://github.com/UCSLabs/paramaxis/pull/13 (merged)"
+      ],
+      "updated_at": "2026-12-27T00:59:01+00:00"
+    }
+  }
+}

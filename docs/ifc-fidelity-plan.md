@@ -2,7 +2,7 @@
 
 Status: approved by Martin Ball, 27 December 2026. Requirement numbers are from `docs/ifc-fidelity-spec.md`.
 
-Each step is one pull request, usable by itself, with its tests, a line in `docs/roadmap.md` and
+Each step is one pull request, usable by itself, with its tests, a line in `docs/progress.md` and
 its known gaps brought up to date. Steps 1 and 2 stand alone. Step 4 needs 3, and steps 5 to 7
 need 4. Steps 6 and 7 also need the matching rule from step 5.
 
@@ -83,7 +83,7 @@ need 4. Steps 6 and 7 also need the matching rule from step 5.
 - Models far away are moved near the origin to be drawn exactly, and that move goes back as the
   placement of the site. Everything is where it was, but a site that was only a little way from the
   origin goes back without a placement of its own.
-- What is not kept is under known gaps in `docs/roadmap.md`.
+- What is not kept is under known gaps in `docs/progress.md`.
 
 ### Found by the second part of the fourth round (28 December 2026)
 

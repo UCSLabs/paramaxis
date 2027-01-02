@@ -62,4 +62,4 @@ will open them.
 - **Getting started.** A starter house under File, a guide to the first hour in Help, and
   pictures in Help of what the main topics are about.
 
-What it does not do yet is listed under Known gaps in `docs/roadmap.md`.
+What it does not do yet is listed under Known gaps in `docs/progress.md`.
